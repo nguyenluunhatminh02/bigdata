@@ -2,10 +2,20 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-RUN pip install --no-cache-dir fastapi uvicorn nltk pydantic requests prometheus_client
+# Runtime deps for the multi-language NLP service.
+# onnxruntime + transformers: only needed to *serve* an exported ONNX model.
+# underthesea: Vietnamese lexicon fallback. fasttext: language routing (optional).
+RUN pip install --no-cache-dir \
+    fastapi uvicorn nltk pydantic requests prometheus_client \
+    onnxruntime transformers tokenizers \
+    underthesea \
+    python-dotenv
 
-COPY nlp/sentiment_service.py /app/nlp/sentiment_service.py
+# Copy the whole nlp/ package (preprocess, language_router, fallback,
+# model_loader, sentiment_service) so imports resolve inside the container.
+COPY nlp/ /app/nlp/
 
+# Download NLTK VADER lexicon (English fallback)
 RUN python -c "import nltk; nltk.download('vader_lexicon', quiet=True)"
 
 EXPOSE 8000

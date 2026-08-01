@@ -1,0 +1,22 @@
+# NLP microservice + fine-tuning dependencies (Phase 2)
+# Runtime (service): onnxruntime + transformers serve the exported model.
+# Export/fine-tune (GPU/Colab, not runtime): optimum, torch, scikit-learn.
+fastapi>=0.100,<1
+uvicorn>=0.23,<1
+nltk>=3.8,<4
+pydantic>=2.0,<3
+requests>=2.31,<3
+prometheus_client>=0.17,<1
+onnxruntime>=1.16,<2
+transformers>=4.36,<5
+tokenizers>=0.15,<1
+underthesea>=6.8,<7
+python-dotenv>=1.0,<2
+
+# Optional: language detection (fasttext) — heuristic fallback used if absent
+# fasttext>=0.9,<1
+
+# Fine-tune / export only (NOT needed at runtime)
+# torch>=2.1
+# scikit-learn>=1.3
+# optimum[onnxruntime]>=1.16
