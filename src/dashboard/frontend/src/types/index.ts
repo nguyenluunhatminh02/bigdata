@@ -1,0 +1,61 @@
+export interface Stats {
+  total: number;
+  positive: number;
+  negative: number;
+  neutral: number;
+  avg_score: number;
+  timestamp: string;
+}
+
+export interface Comment {
+  author: string;
+  body: string;
+  sentiment_label: SentimentLabel;
+  sentiment_score: number;
+  timestamp: string;
+  subreddit?: string;
+}
+
+export type SentimentLabel = 'POSITIVE' | 'NEGATIVE' | 'NEUTRAL';
+
+export type AnomalyType = 'negative_spike' | 'positive_surge';
+
+export interface Anomaly {
+  type: AnomalyType;
+  zscore: number;
+  neg_ratio: number;
+  message: string;
+  timestamp: string;
+}
+
+export interface WSMessage {
+  stats: Stats;
+  comments: Comment[];
+  anomaly: Anomaly | null;
+}
+
+export interface DetailedStats extends Stats {
+  subreddits: Record<string, number>;
+  positive_pct: number;
+  negative_pct: number;
+  neutral_pct: number;
+}
+
+export interface TrendPoint {
+  timestamp: string;
+  avg_score: number;
+  positive_count: number;
+  negative_count: number;
+  neutral_count: number;
+}
+
+export type TimeRange = '1m' | '5m' | '15m' | '1h' | '24h' | 'all';
+
+export const TIME_RANGE_LABELS: Record<TimeRange, string> = {
+  '1m': '1 phút',
+  '5m': '5 phút',
+  '15m': '15 phút',
+  '1h': '1 giờ',
+  '24h': '24 giờ',
+  'all': 'Tất cả',
+};

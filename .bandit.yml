@@ -1,0 +1,10 @@
+exclude_dirs:
+  - tests/
+  - .claude/
+  - __pycache__
+  - node_modules
+  - .kilo/
+skips:
+  - B101  # Allow assert statements in non-test code
+  - B404  # Allow subprocess (needed for some scripts)
+  - B603  # Allow subprocess without shell=True

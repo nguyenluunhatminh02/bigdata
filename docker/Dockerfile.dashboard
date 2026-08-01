@@ -1,0 +1,47 @@
+# =============================================================================
+# Dashboard Server Dockerfile
+# =============================================================================
+# Serves the real-time WebSocket + REST API dashboard.
+# Builds the React frontend inside a multi-stage build, then runs the
+# Python server in a slim runtime.
+# =============================================================================
+
+# ── Stage 1: Build React frontend ──────────────────────────────────────────────
+FROM node:20-alpine AS frontend-builder
+
+WORKDIR /app
+
+COPY src/dashboard/frontend/package.json src/dashboard/frontend/package-lock.json ./
+RUN npm ci
+
+COPY src/dashboard/frontend/ .
+RUN npm run build
+
+# ── Stage 2: Python runtime ───────────────────────────────────────────────────
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Install Python deps
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+
+# Additional dashboard deps
+RUN pip install --no-cache-dir websockets httpx trafilatura beautifulsoup4 lxml
+
+# Copy source code
+COPY src/ ./src/
+
+# Copy React build from stage 1
+COPY --from=frontend-builder /app/dist ./src/dashboard/frontend/dist
+
+# Create non-root user
+RUN useradd -m -u 1000 dashboard && chown -R dashboard:dashboard /app
+USER dashboard
+
+EXPOSE 8008
+
+ENV ES_URL=http://elasticsearch:9200
+ENV WS_PORT=8008
+
+CMD ["python", "-u", "src/dashboard/realtime_server.py"]

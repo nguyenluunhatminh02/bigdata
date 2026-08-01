@@ -1,0 +1,15 @@
+# =============================================================================
+# Python packages for the custom Spark container
+# =============================================================================
+# These run INSIDE the Docker container (Alpine Linux / Python 3.9)
+# Keep versions pinned to avoid breaking the Spark 3.1.1 / pandas 1.x ABI.
+# =============================================================================
+
+pandas==1.5.3
+numpy==1.24.4
+vaderSentiment==3.3.2
+kafka-python==2.0.2
+
+# PyArrow – compatibility range; Alpine provides limited wheels so allow
+# pip to resolve the best available version within this range.
+pyarrow>=8.0.0,<13.0.0

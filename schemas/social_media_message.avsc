@@ -1,0 +1,12 @@
+{
+  "namespace": "com.bigdata.sentiment",
+  "type": "record",
+  "name": "SocialMediaMessage",
+  "fields": [
+    {"name": "comment_id", "type": "string"},
+    {"name": "author", "type": "string"},
+    {"name": "body", "type": "string"},
+    {"name": "created_utc", "type": "double"},
+    {"name": "subreddit", "type": "string"}
+  ]
+}

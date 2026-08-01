@@ -1,0 +1,283 @@
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: #0f172a;
+  color: #e2e8f0;
+}
+
+.header {
+  background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%);
+  padding: 20px 32px;
+  border-bottom: 1px solid #334155;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.header h1 {
+  font-size: 24px;
+  font-weight: 600;
+  background: linear-gradient(135deg, #60a5fa, #a78bfa);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+  background-clip: text;
+}
+
+.controls {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+}
+
+.controls select {
+  background: #1e293b;
+  color: #e2e8f0;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  outline: none;
+}
+
+.controls select:focus {
+  border-color: #60a5fa;
+}
+
+.controls select option {
+  background: #1e293b;
+  color: #e2e8f0;
+}
+
+.badge {
+  padding: 4px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.badge.online {
+  background: #065f46;
+  color: #6ee7b7;
+}
+
+.badge.offline {
+  background: #7f1d1d;
+  color: #fca5a5;
+}
+
+.last-update {
+  font-size: 13px;
+  color: #64748b;
+}
+
+.dashboard {
+  padding: 24px 32px;
+}
+
+.kpi-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.kpi-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 16px;
+  text-align: center;
+}
+
+.kpi-card .value {
+  font-size: 32px;
+  font-weight: 700;
+}
+
+.kpi-card .label {
+  font-size: 12px;
+  color: #94a3b8;
+  margin-top: 4px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.kpi-card .delta {
+  font-size: 13px;
+  margin-top: 6px;
+}
+
+.delta.pos { color: #4ade80; }
+.delta.neg { color: #f87171; }
+.delta.neu { color: #94a3b8; }
+
+.charts-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.chart-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.chart-card h3 {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.chart-card .chart-wrapper {
+  height: 250px;
+}
+
+.bottom-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+}
+
+.alerts-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 16px;
+  max-height: 350px;
+  overflow-y: auto;
+}
+
+.alerts-card h3 {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.alert-item {
+  padding: 8px 12px;
+  margin: 4px 0;
+  border-radius: 6px;
+  font-size: 13px;
+}
+
+.alert-item.negative_spike {
+  background: rgba(248, 113, 113, 0.15);
+  border-left: 3px solid #f87171;
+  color: #fca5a5;
+}
+
+.alert-item.positive_surge {
+  background: rgba(74, 222, 128, 0.15);
+  border-left: 3px solid #4ade80;
+  color: #6ee7b7;
+}
+
+.alert-item .alert-time {
+  font-size: 11px;
+  color: #64748b;
+  margin-left: 8px;
+}
+
+.comments-card {
+  background: #1e293b;
+  border: 1px solid #334155;
+  border-radius: 12px;
+  padding: 16px;
+  max-height: 350px;
+  overflow-y: auto;
+}
+
+.comments-card h3 {
+  font-size: 14px;
+  color: #94a3b8;
+  margin-bottom: 12px;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+.comment-item {
+  padding: 6px 0;
+  border-bottom: 1px solid #1e293b;
+  font-size: 13px;
+  display: flex;
+  gap: 8px;
+  align-items: start;
+}
+
+.comment-item .author {
+  color: #60a5fa;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.comment-item .tag {
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tag.pos {
+  background: #065f46;
+  color: #6ee7b7;
+}
+
+.tag.neg {
+  background: #7f1d1d;
+  color: #fca5a5;
+}
+
+.tag.neu {
+  background: #334155;
+  color: #94a3b8;
+}
+
+.comment-item .text {
+  color: #cbd5e1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 400px;
+}
+
+.empty-state {
+  color: #64748b;
+  font-size: 13px;
+  padding: 8px;
+}
+
+.waiting {
+  text-align: center;
+  color: #64748b;
+  padding: 60px 20px;
+  font-size: 16px;
+}
+
+.waiting .spinner {
+  display: inline-block;
+  width: 40px;
+  height: 40px;
+  border: 3px solid #334155;
+  border-top-color: #60a5fa;
+  border-radius: 50%;
+  animation: spin 1s linear infinite;
+  margin-bottom: 16px;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

@@ -1,0 +1,185 @@
+# =============================================================================
+# Production Override - docker-compose.prod.yml
+# =============================================================================
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
+#
+# Overrides for production deployment:
+#   - Spark Worker replicas: 3 (distributed processing)
+#   - Resource limits aligned with performance-tuning guide
+#   - JSON-file logging with rotation (prevents disk exhaustion)
+#   - Restart policy: always (self-healing)
+#   - Bigdata network with explicit subnet
+# =============================================================================
+
+services:
+  # -----------------------------------------------------------------------
+  # ZOOKEEPER
+  # -----------------------------------------------------------------------
+  zookeeper:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # KAFKA
+  # -----------------------------------------------------------------------
+  kafka:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # SCHEMA REGISTRY
+  # -----------------------------------------------------------------------
+  schema-registry:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # HDFS
+  # -----------------------------------------------------------------------
+  namenode:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  datanode:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # SPARK - 3 workers for parallel processing
+  # -----------------------------------------------------------------------
+  spark-master:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  spark-worker:
+    restart: always
+    deploy:
+      replicas: 3
+      resources:
+        limits:
+          memory: 2560M
+          cpus: '2.0'
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # SPARK-SUBMIT (one-shot, no logging override needed)
+  # -----------------------------------------------------------------------
+
+  # -----------------------------------------------------------------------
+  # ELASTICSEARCH
+  # -----------------------------------------------------------------------
+  elasticsearch:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  kibana:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # MONITORING STACK
+  # -----------------------------------------------------------------------
+  prometheus:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  elasticsearch-exporter:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  cadvisor:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  grafana:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  alertmanager:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # -----------------------------------------------------------------------
+  # APPLICATION SERVICES
+  # -----------------------------------------------------------------------
+  sentiment-service:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  alerting-service:
+    restart: always
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  bigdata_network:
+    name: bigdata_net
+    driver: bridge
+    internal: false
+    ipam:
+      config:
+        - subnet: 172.20.0.0/16

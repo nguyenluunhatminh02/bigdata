@@ -1,0 +1,41 @@
+# =============================================================================
+# Grafana Datasources — Auto-provisioned
+# =============================================================================
+# Grafana loads these on first boot → no manual setup needed.
+# UIDs are fixed so dashboards can reference them reliably.
+#
+# Access: http://localhost:3000  (admin/admin)
+# =============================================================================
+
+apiVersion: 1
+
+datasources:
+  # ---------------------------------------------------------------------------
+  # Prometheus — primary metrics store for all pipeline telemetry
+  # ---------------------------------------------------------------------------
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: true
+    jsonData:
+      timeInterval: "15s"
+
+  # ---------------------------------------------------------------------------
+  # Elasticsearch — document store for sentiment data and business KPIs
+  # ---------------------------------------------------------------------------
+  - name: Elasticsearch
+    uid: elasticsearch
+    type: elasticsearch
+    access: proxy
+    url: http://elasticsearch:9200
+    isDefault: false
+    editable: true
+    jsonData:
+      timeField: "timestamp"
+      esVersion: "8.12.0"
+      maxConcurrentShardRequests: 5
+      logLevelField: ""
+      logMessageField: "body"

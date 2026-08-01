@@ -1,0 +1,254 @@
+"""
+Base Producer Module — shared Kafka + logging boilerplate for all producers.
+
+Usage:
+    from base_producer import BaseProducer
+
+    class MyProducer(BaseProducer):
+        def collect(self) -> list[dict]:
+            ...
+            return [{"comment_id": "…", "body": "…", …}]
+
+Eliminates ~70 % duplicated code across simulated, reddit, youtube,
+hackernews, newsapi, rss, and data_bot producers.
+"""
+
+import json
+import logging
+import os
+import signal
+import sys
+import time
+from collections.abc import Callable
+from datetime import datetime, timezone
+from typing import Any
+
+from kafka import KafkaProducer
+from kafka.errors import KafkaError
+
+# =============================================================================
+# Shared logging
+# =============================================================================
+_LOGGERS: dict[str, logging.Logger] = {}
+
+
+def get_logger(name: str, log_file: str | None = None) -> logging.Logger:
+    """Return a pre-configured logger (one instance per *name*)."""
+    if name in _LOGGERS:
+        return _LOGGERS[name]
+
+    logger = logging.getLogger(name)
+    logger.setLevel(logging.INFO)
+
+    fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+    h_stdout = logging.StreamHandler(sys.stdout)
+    h_stdout.setFormatter(fmt)
+    logger.addHandler(h_stdout)
+
+    if log_file:
+        h_file = logging.FileHandler(log_file, encoding="utf-8")
+        h_file.setFormatter(fmt)
+        logger.addHandler(h_file)
+
+    _LOGGERS[name] = logger
+    return logger
+
+
+# =============================================================================
+# Kafka factory — single reusable config
+# =============================================================================
+_KAFKA_PRODUCERS: list[KafkaProducer] = []
+
+
+def make_producer(
+    bootstrap: str = "localhost:9092",
+    *,
+    use_avro: bool = False,
+    schema_registry_url: str = "",
+    value_schema: object = None,
+) -> KafkaProducer:
+    """Create a KafkaProducer with sensible defaults.
+
+    Supports optional Avro / Schema Registry (experimental).
+    """
+    if use_avro and schema_registry_url and value_schema:
+        # Avro path (currently only used by simulated_producer)
+        try:
+            from confluent_kafka.avro import AvroProducer  # type: ignore
+            import avro.schema  # type: ignore
+
+            parsed = value_schema if isinstance(value_schema, str) else json.dumps(value_schema)
+            schema = avro.schema.Parse(parsed)
+            producer: KafkaProducer = AvroProducer(  # type: ignore[no-redef]
+                {
+                    "bootstrap.servers": bootstrap,
+                    "schema.registry.url": schema_registry_url,
+                    "acks": "all",
+                    "retries": 3,
+                    "compression.type": "gzip",
+                },
+                default_value_schema=schema,
+            )
+        except ImportError:
+            get_logger("base_producer").warning(
+                "Avro libraries not available — falling back to JSON"
+            )
+            use_avro = False  # fall through to JSON
+
+    if not use_avro:
+        producer = KafkaProducer(
+            bootstrap_servers=bootstrap,
+            value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
+            acks="all",
+            retries=3,
+            retry_backoff_ms=200,
+            max_in_flight_requests_per_connection=1,
+            linger_ms=10,
+            batch_size=32768,
+            compression_type="gzip",
+            request_timeout_ms=30000,
+        )
+
+    _KAFKA_PRODUCERS.append(producer)
+    return producer
+
+
+# =============================================================================
+# Send helper
+# =============================================================================
+def send_to_kafka(
+    producer: KafkaProducer,
+    topic: str,
+    data: dict,
+    logger: logging.Logger | None = None,
+) -> bool:
+    """Send *data* to *topic* and wait for ack.  Returns ``True`` on success."""
+    try:
+        producer.send(topic, value=data).get(timeout=10)
+        return True
+    except KafkaError as exc:
+        (logger or get_logger("base_producer")).error("Kafka error: %s", exc)
+        return False
+
+
+# =============================================================================
+# Graceful shutdown (SIGINT / SIGTERM)
+# =============================================================================
+_SHUTDOWN_REQUESTED = False
+
+
+def _signal_handler(signum: int, _frame: object) -> None:
+    global _SHUTDOWN_REQUESTED
+    _SHUTDOWN_REQUESTED = True
+    get_logger("base_producer").warning("Signal %d received — shutting down …", signum)
+
+
+def install_shutdown_hook() -> None:
+    """Install graceful SIGINT / SIGTERM handlers."""
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
+
+
+def shutdown_requested() -> bool:
+    """Check whether a shutdown signal was received (polling loop)."""
+    return _SHUTDOWN_REQUESTED
+
+
+def flush_all(timeout: int = 30) -> None:
+    """Flush & close every registered Kafka producer."""
+    for p in _KAFKA_PRODUCERS:
+        try:
+            p.flush(timeout=timeout)
+            p.close(timeout=timeout)
+        except Exception:
+            pass
+    _KAFKA_PRODUCERS.clear()
+
+
+# =============================================================================
+# Stats tracker
+# =============================================================================
+class StatsTracker:
+    """Thread-safe (single-thread) stats counter."""
+
+    def __init__(self) -> None:
+        self.sent = 0
+        self.errors = 0
+        self.t0 = time.time()
+
+    def ok(self) -> None:
+        self.sent += 1
+
+    def fail(self) -> None:
+        self.errors += 1
+
+    @property
+    def elapsed(self) -> float:
+        return time.time() - self.t0
+
+    @property
+    def rate(self) -> float:
+        e = self.elapsed
+        return self.sent / e if e > 0 else 0.0
+
+    def log_summary(self, logger: logging.Logger) -> None:
+        logger.info(
+            "Stats: sent=%d  errors=%d  elapsed=%.1fs  rate=%.1f msg/s",
+            self.sent,
+            self.errors,
+            self.elapsed,
+            self.rate,
+        )
+
+    def log_every(self, logger: logging.Logger, interval: int = 100) -> None:
+        """Log a summary line every *interval* successful sends."""
+        if self.sent > 0 and self.sent % interval == 0:
+            self.log_summary(logger)
+
+
+# =============================================================================
+# Config validation helper
+# =============================================================================
+def require_env(*names: str) -> dict[str, str]:
+    """Check that *names* exist in ``os.environ``; exit with a message on
+    first missing variable.  Returns a dict of ``{name: value}``."""
+    values: dict[str, str] = {}
+    missing: list[str] = []
+    for n in names:
+        v = os.getenv(n)
+        if v:
+            values[n] = v
+        else:
+            missing.append(n)
+    if missing:
+        logger = get_logger("base_producer")
+        logger.error(
+            "Missing required environment variable(s): %s\n"
+            "  See .env.example for all available settings.",
+            ", ".join(missing),
+        )
+        sys.exit(1)
+    return values
+
+
+# =============================================================================
+# Common record builder helpers
+# =============================================================================
+def build_record(
+    comment_id: str,
+    body: str,
+    *,
+    author: str = "anonymous",
+    subreddit: str = "general",
+    created_utc: float | None = None,
+) -> dict:
+    """Build a standard social-media message dict."""
+    return {
+        "comment_id": comment_id,
+        "author": author,
+        "body": body,
+        "created_utc": created_utc or time.time(),
+        "subreddit": subreddit,
+        "collected_at": datetime.now(timezone.utc).isoformat(),
+    }

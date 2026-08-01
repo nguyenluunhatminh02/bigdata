@@ -1,0 +1,103 @@
+# =============================================================================
+# Security — Weekly Security Scanning
+# =============================================================================
+# Triggers: scheduled weekly (Monday), or manually via workflow_dispatch
+# Scans:
+#   bandit     — Static security analysis of src/ for common vulnerabilities
+#   trufflehog — Secret scanning across the full git commit history
+# =============================================================================
+
+name: Security
+
+on:
+  schedule:
+    # Every Monday at 06:00 UTC
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+env:
+  PYTHON_VERSION: "3.10"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Security Scan
+  # ---------------------------------------------------------------------------
+  scan:
+    name: Security Scan (bandit + trufflehog)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python ${{ env.PYTHON_VERSION }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: "pip"
+
+      # -----------------------------------------------------------------------
+      # Bandit — Python static security analysis
+      # -----------------------------------------------------------------------
+      - name: Install bandit
+        run: pip install bandit
+
+      - name: Run bandit against src/
+        run: |
+          bandit -r src/ \
+            --format custom \
+            --msg-template "{abspath}:{line}: {test_id}[{severity}][{confidence}]: {msg}" \
+            --severity-level low \
+            --confidence-level low || true
+
+      - name: Run bandit with SARIF output
+        run: |
+          pip install bandit-sarif-formatter
+          bandit -r src/ \
+            --format sarif \
+            --output bandit-results.sarif \
+            --severity-level low \
+            --confidence-level low
+        continue-on-error: true
+
+      - name: Upload bandit SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: bandit-results.sarif
+          category: bandit
+        continue-on-error: true
+
+      # -----------------------------------------------------------------------
+      # TruffleHog — Secret scanning in git history
+      # -----------------------------------------------------------------------
+      - name: Run trufflehog on git history
+        uses: trufflesecurity/trufflehog@v3
+        with:
+          extra_args: >
+            --only-verified
+            --results=verified,unknown
+            --no-update
+        continue-on-error: true
+
+      # -----------------------------------------------------------------------
+      # Summary
+      # -----------------------------------------------------------------------
+      - name: Summarize findings
+        if: always()
+        run: |
+          echo "## Security Scan Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "| Tool     | Status |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|--------|" >> $GITHUB_STEP_SUMMARY
+          if [ -f bandit-results.sarif ]; then
+            echo "| bandit   | Completed |" >> $GITHUB_STEP_SUMMARY
+          else
+            echo "| bandit   | Completed (no SARIF) |" >> $GITHUB_STEP_SUMMARY
+          fi
+          echo "| trufflehog | Completed |" >> $GITHUB_STEP_SUMMARY

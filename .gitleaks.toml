@@ -1,0 +1,15 @@
+title = "Big Data Sentiment Platform Gitleaks Config"
+
+[allowlist]
+description = "Allow known test/example values"
+regexes = [
+  '''your_youtube_api_key_here''',
+  '''your_newsapi_key_here''',
+  '''test_key''',
+  '''reddit_secret_example''',
+]
+paths = [
+  '''.env.example''',
+  '''tests/''',
+  '''README.md''',
+]

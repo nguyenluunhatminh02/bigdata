@@ -1,0 +1,169 @@
+# =============================================================================
+# Prometheus Configuration — Big Data Sentiment Pipeline
+# =============================================================================
+# Scrapes metrics from all pipeline services:
+#   - Prometheus itself (self-monitoring)
+#   - Kafka             (JMX Exporter sidecar, port 7071)
+#   - Elasticsearch     (ES Exporter, port 9114)
+#   - Node Exporter     (host OS metrics, port 9100)
+#   - cAdvisor          (Docker container metrics, port 8080)
+#   - Spark Master      (Spark metrics, port 8080 /metrics/prometheus/)
+#   - Zookeeper         (ZooKeeper Exporter, port 8070)
+#   - Sentiment Service (custom FastAPI /metrics, port 8000)
+#   - AlertManager      (alertmanager metrics, port 9093)
+#
+# Access: http://localhost:9090
+# Reload: curl -X POST http://localhost:9090/-/reload
+# =============================================================================
+
+global:
+  scrape_interval:     15s
+  evaluation_interval: 15s
+  scrape_timeout:      10s
+  external_labels:
+    monitor: "bigdata-sentiment-pipeline"
+
+# =============================================================================
+# Alerting — rule files loaded by Prometheus, evaluated at evaluation_interval
+# =============================================================================
+rule_files:
+  - /etc/prometheus/prometheus_alerts.yml
+
+# =============================================================================
+# Scrape Configurations
+# =============================================================================
+scrape_configs:
+
+  # ---------------------------------------------------------------------------
+  # Prometheus self-monitoring
+  # ---------------------------------------------------------------------------
+  - job_name: "prometheus"
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: "monitoring"
+
+  # ---------------------------------------------------------------------------
+  # Kafka — JMX Exporter sidecar metrics (broker, topics, consumers)
+  # ---------------------------------------------------------------------------
+  - job_name: "kafka"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["kafka:7071"]
+        labels:
+          service: "kafka"
+          cluster: "bigdata"
+
+  # ---------------------------------------------------------------------------
+  # Elasticsearch — via Prometheus ES Exporter
+  # ---------------------------------------------------------------------------
+  - job_name: "elasticsearch"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["elasticsearch-exporter:9114"]
+        labels:
+          service: "elasticsearch"
+    # Relabel to expose ES cluster name as a label
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: instance
+        replacement: "elasticsearch:9200"
+
+  # ---------------------------------------------------------------------------
+  # Node Exporter — host-level CPU / memory / disk / network
+  # ---------------------------------------------------------------------------
+  - job_name: "node"
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["node-exporter:9100"]
+        labels:
+          service: "host"
+
+  # ---------------------------------------------------------------------------
+  # cAdvisor — per-container resource metrics (CPU, memory, network, filesystem)
+  # ---------------------------------------------------------------------------
+  - job_name: "cadvisor"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["cadvisor:8080"]
+        labels:
+          service: "containers"
+    # Keep only container name and image labels for manageable cardinality
+    metric_relabel_configs:
+      - source_labels: [container_label_com_docker_compose_service]
+        target_label: container_name
+      - source_labels: [image]
+        target_label: image
+        regex: ".*/(.+)$"
+        replacement: "$1"
+
+  # ---------------------------------------------------------------------------
+  # Spark Master — Spark application metrics
+  # ---------------------------------------------------------------------------
+  - job_name: "spark-master"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /metrics/prometheus/
+    static_configs:
+      - targets: ["spark-master:8080"]
+        labels:
+          service: "spark"
+          spark_role: "master"
+
+  # ---------------------------------------------------------------------------
+  # Zookeeper — cluster coordination metrics (via ZooKeeper Exporter)
+  # ---------------------------------------------------------------------------
+  - job_name: "zookeeper"
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["zookeeper:8070"]
+        labels:
+          service: "zookeeper"
+
+  # ---------------------------------------------------------------------------
+  # Sentiment Service — custom FastAPI metrics (request rate, duration, scores)
+  # ---------------------------------------------------------------------------
+  - job_name: "sentiment-service"
+    scrape_interval: 15s
+    scrape_timeout: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["sentiment-service:8000"]
+        labels:
+          service: "sentiment"
+          component: "nlp"
+    # Scrape /health as a separate target for uptime tracking
+  - job_name: "sentiment-health"
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    metrics_path: /health
+    static_configs:
+      - targets: ["sentiment-service:8000"]
+        labels:
+          service: "sentiment"
+          component: "health"
+
+  # ---------------------------------------------------------------------------
+  # AlertManager — alertmanager's own metrics (firing alerts, notification stats)
+  # ---------------------------------------------------------------------------
+  - job_name: "alertmanager"
+    scrape_interval: 30s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["alertmanager:9093"]
+        labels:
+          service: "alertmanager"

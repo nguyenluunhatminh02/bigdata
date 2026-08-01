@@ -1,0 +1,42 @@
+# =============================================================================
+# Docker Compose Override — Development Settings
+# =============================================================================
+# This file overrides the base docker-compose.yml for local development.
+# Enables hot-reload, debug ports, and relaxed resource limits.
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.override.yml up -d
+# =============================================================================
+
+services:
+  # ── Relax healthcheck strictness in dev ──────────────────────────────────────
+  elasticsearch:
+    healthcheck:
+      start_period: 60s
+      retries: 10
+
+  kafka:
+    healthcheck:
+      start_period: 45s
+
+  # ── Mount source code for live reload ────────────────────────────────────────
+  sentiment-service:
+    volumes:
+      - ./nlp:/app/nlp:ro
+
+  alerting-service:
+    volumes:
+      - ./alerting:/app/alerting:ro
+
+  # ── Dev ports for convenience ───────────────────────────────────────────────
+  grafana:
+    ports:
+      - "3000:3000"
+
+  kibana:
+    ports:
+      - "5601:5601"
+
+  prometheus:
+    ports:
+      - "9090:9090"

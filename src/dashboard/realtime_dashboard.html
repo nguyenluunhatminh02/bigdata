@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Real-Time Sentiment Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+* { margin: 0; padding: 0; box-sizing: border-box; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #0f172a; color: #e2e8f0; }
+.header { background: linear-gradient(135deg, #1e293b 0%, #0f172a 100%); padding: 20px 32px; border-bottom: 1px solid #334155; display: flex; justify-content: space-between; align-items: center; }
+.header h1 { font-size: 24px; font-weight: 600; background: linear-gradient(135deg, #60a5fa, #a78bfa); -webkit-background-clip: text; -webkit-text-fill-color: transparent; }
+.header .status { display: flex; gap: 16px; align-items: center; }
+.badge { padding: 4px 12px; border-radius: 12px; font-size: 12px; font-weight: 500; }
+.badge.online { background: #065f46; color: #6ee7b7; }
+.badge.offline { background: #7f1d1d; color: #fca5a5; }
+.kpi-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 16px; padding: 24px 32px; }
+.kpi-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; text-align: center; }
+.kpi-card .value { font-size: 32px; font-weight: 700; }
+.kpi-card .label { font-size: 12px; color: #94a3b8; margin-top: 4px; text-transform: uppercase; letter-spacing: 1px; }
+.kpi-card .delta { font-size: 13px; margin-top: 6px; }
+.delta.pos { color: #4ade80; } .delta.neg { color: #f87171; } .delta.neu { color: #94a3b8; }
+.charts-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 32px 16px; }
+.chart-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; }
+.chart-card h3 { font-size: 14px; color: #94a3b8; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
+.chart-card canvas { max-height: 250px; }
+.bottom-row { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; padding: 0 32px 32px; }
+.alerts-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; max-height: 300px; overflow-y: auto; }
+.alerts-card h3 { font-size: 14px; color: #94a3b8; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
+.alert-item { padding: 8px 12px; margin: 4px 0; border-radius: 6px; font-size: 13px; }
+.alert-item.negative_spike { background: rgba(248,113,113,0.15); border-left: 3px solid #f87171; color: #fca5a5; }
+.alert-item.positive_surge { background: rgba(74,222,128,0.15); border-left: 3px solid #4ade80; color: #6ee7b7; }
+.comments-card { background: #1e293b; border: 1px solid #334155; border-radius: 12px; padding: 16px; max-height: 300px; overflow-y: auto; }
+.comments-card h3 { font-size: 14px; color: #94a3b8; margin-bottom: 8px; text-transform: uppercase; letter-spacing: 1px; }
+.comment-item { padding: 6px 0; border-bottom: 1px solid #1e293b; font-size: 13px; display: flex; gap: 8px; align-items: start; }
+.comment-item .author { color: #60a5fa; font-weight: 500; white-space: nowrap; }
+.comment-item .tag { padding: 1px 6px; border-radius: 4px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.tag.pos { background: #065f46; color: #6ee7b7; } .tag.neg { background: #7f1d1d; color: #fca5a5; } .tag.neu { background: #334155; color: #94a3b8; }
+.comment-item .text { color: #cbd5e1; overflow: hidden; text-overflow: ellipsis; }
+</style>
+</head>
+<body>
+<div class="header">
+  <h1>Real-Time Sentiment Monitor</h1>
+  <div class="status">
+    <span class="badge online" id="status-badge">● Connected</span>
+    <span id="last-update" style="font-size:13px;color:#64748b;">—</span>
+  </div>
+</div>
+
+<div class="kpi-row" id="kpi-row">
+  <div class="kpi-card"><div class="value" id="kpi-total">0</div><div class="label">Total (1m)</div></div>
+  <div class="kpi-card"><div class="value" style="color:#4ade80" id="kpi-pos">0</div><div class="label">Positive</div><div class="delta pos" id="kpi-pos-pct">0%</div></div>
+  <div class="kpi-card"><div class="value" style="color:#f87171" id="kpi-neg">0</div><div class="label">Negative</div><div class="delta neg" id="kpi-neg-pct">0%</div></div>
+  <div class="kpi-card"><div class="value" style="color:#94a3b8" id="kpi-neu">0</div><div class="label">Neutral</div><div class="delta neu" id="kpi-neu-pct">0%</div></div>
+  <div class="kpi-card"><div class="value" id="kpi-score">0.00</div><div class="label">Avg Sentiment</div></div>
+</div>
+
+<div class="charts-row">
+  <div class="chart-card"><h3>Sentiment Trend (last 60s)</h3><canvas id="trend-chart"></canvas></div>
+  <div class="chart-card"><h3>Sentiment Distribution</h3><canvas id="pie-chart"></canvas></div>
+</div>
+
+<div class="bottom-row">
+  <div class="alerts-card">
+    <h3>Anomaly Alerts</h3>
+    <div id="alerts-list"><div style="color:#64748b;font-size:13px;padding:8px;">Waiting for data…</div></div>
+  </div>
+  <div class="comments-card">
+    <h3>Latest Comments</h3>
+    <div id="comments-list"><div style="color:#64748b;font-size:13px;padding:8px;">Waiting for data…</div></div>
+  </div>
+</div>
+
+<script>
+const WS_URL = `ws://${location.hostname}:${parseInt(location.port) - 1}`;
+let trendChart, pieChart;
+let trendLabels = [], trendPos = [], trendNeg = [], trendNeu = [];
+const MAX_TREND = 30;
+
+function initCharts() {
+  const ctx1 = document.getElementById('trend-chart').getContext('2d');
+  trendChart = new Chart(ctx1, {
+    type: 'line',
+    data: { labels: trendLabels, datasets: [
+      { label: 'Positive', data: trendPos, borderColor: '#4ade80', backgroundColor: 'rgba(74,222,128,0.1)', fill: true, tension: 0.4, pointRadius: 0 },
+      { label: 'Negative', data: trendNeg, borderColor: '#f87171', backgroundColor: 'rgba(248,113,113,0.1)', fill: true, tension: 0.4, pointRadius: 0 },
+      { label: 'Neutral',  data: trendNeu, borderColor: '#94a3b8', backgroundColor: 'rgba(148,163,184,0.1)', fill: true, tension: 0.4, pointRadius: 0 },
+    ]},
+    options: { responsive: true, maintainAspectRatio: false,
+      scales: { x: { display: false }, y: { beginAtZero: true, grid: { color: '#1e293b' } } },
+      plugins: { legend: { labels: { color: '#94a3b8', boxWidth: 12 } } }
+    }
+  });
+
+  const ctx2 = document.getElementById('pie-chart').getContext('2d');
+  pieChart = new Chart(ctx2, {
+    type: 'doughnut',
+    data: {
+      labels: ['Positive', 'Negative', 'Neutral'],
+      datasets: [{ data: [0,0,0], backgroundColor: ['#4ade80','#f87171','#94a3b8'], borderWidth: 0 }]
+    },
+    options: { responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { color: '#94a3b8', boxWidth: 12 } } }
+    }
+  });
+}
+
+function updateDashboard(data) {
+  const s = data.stats;
+  const now = new Date().toLocaleTimeString();
+
+  // KPI
+  document.getElementById('kpi-total').textContent = s.total;
+  document.getElementById('kpi-pos').textContent = s.positive;
+  document.getElementById('kpi-neg').textContent = s.negative;
+  document.getElementById('kpi-neu').textContent = s.neutral;
+  document.getElementById('kpi-score').textContent = s.avg_score.toFixed(4);
+
+  const pctPos = s.total > 0 ? (s.positive/s.total*100).toFixed(1) : 0;
+  const pctNeg = s.total > 0 ? (s.negative/s.total*100).toFixed(1) : 0;
+  const pctNeu = s.total > 0 ? (s.neutral/s.total*100).toFixed(1) : 0;
+  document.getElementById('kpi-pos-pct').textContent = pctPos + '%';
+  document.getElementById('kpi-neg-pct').textContent = pctNeg + '%';
+  document.getElementById('kpi-neu-pct').textContent = pctNeu + '%';
+
+  // Trend chart
+  trendLabels.push(now);
+  trendPos.push(pctPos);
+  trendNeg.push(pctNeg);
+  trendNeu.push(pctNeu);
+  if (trendLabels.length > MAX_TREND) { trendLabels.shift(); trendPos.shift(); trendNeg.shift(); trendNeu.shift(); }
+  trendChart.update();
+
+  // Pie chart
+  pieChart.data.datasets[0].data = [s.positive, s.negative, s.neutral];
+  pieChart.update();
+
+  // Last update
+  document.getElementById('last-update').textContent = now;
+
+  // Anomaly alerts
+  if (data.anomaly) {
+    const el = document.getElementById('alerts-list');
+    const firstChild = el.querySelector('.alert-item');
+    const div = document.createElement('div');
+    div.className = 'alert-item ' + data.anomaly.type;
+    div.textContent = `${data.anomaly.message} (ratio=${data.anomaly.neg_ratio}) @ ${data.anomaly.timestamp.slice(11,19)}`;
+    if (firstChild) el.insertBefore(div, firstChild);
+    else el.prepend(div);
+    while (el.children.length > 20) el.removeChild(el.lastChild);
+  }
+
+  // Comments
+  if (data.comments && data.comments.length > 0) {
+    const el = document.getElementById('comments-list');
+    el.innerHTML = data.comments.slice(0, 10).map(c => {
+      const body = (c.body || '').slice(0, 70);
+      const label = (c.sentiment_label || 'NEUTRAL').toLowerCase();
+      return `<div class="comment-item"><span class="tag ${label}">${c.sentiment_label}</span><span class="author">${c.author || '?'}</span><span class="text">${body}</span></div>`;
+    }).join('');
+  }
+}
+
+function connect() {
+  const ws = new WebSocket(WS_URL);
+  ws.onopen = () => { document.getElementById('status-badge').className = 'badge online'; document.getElementById('status-badge').textContent = '● Connected'; };
+  ws.onclose = () => { document.getElementById('status-badge').className = 'badge offline'; document.getElementById('status-badge').textContent = '● Disconnected'; setTimeout(connect, 2000); };
+  ws.onmessage = (e) => {
+    try { updateDashboard(JSON.parse(e.data)); } catch(ex) { console.error('Parse error:', ex); }
+  };
+}
+
+initCharts();
+connect();
+</script>
+</body>
+</html>

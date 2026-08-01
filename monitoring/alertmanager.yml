@@ -1,0 +1,87 @@
+# =============================================================================
+# AlertManager Configuration — Big Data Sentiment Pipeline
+# =============================================================================
+# Routes alerts from Prometheus to configured receivers (webhook, etc.).
+#
+# Two tiers:
+#   - critical:   paged immediately (1h repeat), for pipeline-blocking issues
+#   - default:    paged every 4h, for non-blocking warnings
+#
+# Access: http://localhost:9093
+# Reload: curl -X POST http://localhost:9093/-/reload
+# =============================================================================
+
+global:
+  # Defaults inherited by all receivers unless overridden
+  resolve_timeout: 5m
+  # Slack / PagerDuty / OpsGenie can be added here with API keys
+  # slack_api_url: 'https://hooks.slack.com/services/...'
+
+# =============================================================================
+# Route Tree
+# =============================================================================
+route:
+  receiver: "default"
+  group_by: ["alertname", "service", "severity"]
+  group_wait:      30s
+  group_interval:  5m
+  repeat_interval: 4h
+  routes:
+    # -----------------------------------------------------------------------
+    # Critical — pipeline health is degraded; page the on-call
+    # -----------------------------------------------------------------------
+    - match:
+        severity: critical
+      receiver: critical
+      repeat_interval: 1h
+      group_wait: 10s
+      group_interval: 1m
+
+    # -----------------------------------------------------------------------
+    # Warning — non-urgent; notify during business hours
+    # -----------------------------------------------------------------------
+    - match:
+        severity: warning
+      receiver: default
+      repeat_interval: 4h
+
+# =============================================================================
+# Receivers
+# =============================================================================
+receivers:
+  # ---------------------------------------------------------------------------
+  # Default receiver — log + webhook to internal alerting service
+  # ---------------------------------------------------------------------------
+  - name: "default"
+    webhook_configs:
+      - url: "http://alerting-service:8000/webhook"
+        send_resolved: true
+        http_config:
+          timeout: 10s
+
+  # ---------------------------------------------------------------------------
+  # Critical receiver — webhook + optional Slack / PagerDuty
+  # ---------------------------------------------------------------------------
+  - name: "critical"
+    webhook_configs:
+      - url: "http://alerting-service:8000/webhook"
+        send_resolved: true
+        http_config:
+          timeout: 10s
+    # Uncomment and configure for Slack notifications:
+    # slack_configs:
+    #   - channel: "#alerts-critical"
+    #     title:   '[{{ .Status | toUpper }}] {{ .GroupLabels.alertname }}'
+    #     text:    "{{ range .Alerts }}{{ .Annotations.summary }}\n{{ end }}"
+    #     send_resolved: true
+
+  # ---------------------------------------------------------------------------
+  # Inhibit — silence low-severity alerts when a higher-severity one fires
+  #           on the same service (optional; uncomment to enable)
+  # ---------------------------------------------------------------------------
+  # inhibit_rules:
+  #   - source_match:
+  #       severity: critical
+  #     target_match:
+  #       severity: warning
+  #     equal: ["service"]

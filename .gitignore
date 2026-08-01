@@ -1,0 +1,52 @@
+# OS
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+*.egg
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+*.log
+
+# Environment
+.env
+.env.local
+
+# Dataset
+sentiment140.csv
+
+# Node
+node_modules/
+npm-debug.log*
+
+# IDE
+.idea/
+.vscode/
+*.sublime-*
+
+# Docker
+.docker/
+
+# Claude
+.kilo/
+
+# Playwright
+.playwright-mcp/
+
+# Reports
+bandit-report.json
+benchmark-report*.md

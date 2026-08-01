@@ -1,0 +1,6 @@
+kafka-python
+praw
+elasticsearch
+streamlit
+plotly
+websockets

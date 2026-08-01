@@ -1,0 +1,606 @@
+"""
+Real-time Dashboard Server with WebSocket + REST API
+
+Features:
+  - WebSocket push to browser (no polling)
+  - REST API for historical data queries
+  - Sentiment KPI streaming (POSITIVE/NEGATIVE/NEUTRAL rates)
+  - Anomaly detection (z-score based on rolling window)
+  - Auto-refresh every 2s
+
+Development:
+    python src/dashboard/realtime_server.py
+    -> http://localhost:9000 (React dev) or serves React build if available
+
+Usage:
+    pip install websockets
+    python src/dashboard/realtime_server.py
+"""
+
+import asyncio
+import json
+import logging
+import math
+import os
+import pathlib
+import random
+import sys
+import time
+from collections import deque
+from datetime import datetime, timezone, timedelta
+from typing import Any, Optional
+import urllib.parse as parse
+from urllib.request import Request, urlopen
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
+logger = logging.getLogger("realtime_server")
+
+# ── Ensure src/ is on sys.path so imports work regardless of CWD ────────────
+_src_path = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+if _src_path not in sys.path:
+    sys.path.insert(0, _src_path)
+    logger.info("Added %s to sys.path", _src_path)
+
+# ── Chatbot & Crawler ───────────────────────────────────────────────────────
+try:
+    from dashboard.chatbot_engine import process_message as _chat_process
+    from crawler.crawler_service import CrawlerService
+    _CHAT_ENABLED = True
+    logger.info("Chatbot + crawler modules loaded")
+except ImportError as exc:
+    logger.warning("Chatbot/crawler modules not available: %s", exc)
+    _CHAT_ENABLED = False
+
+_raw_es_url     = os.getenv("ES_URL", "http://elasticsearch:9200")
+INDEX           = os.getenv("ES_INDEX", "reddit_sentiment_index")
+WS_HOST         = os.getenv("WS_HOST", "0.0.0.0")
+WS_PORT         = int(os.getenv("WS_PORT", "8008"))
+POLL_INTERVAL   = float(os.getenv("POLL_INTERVAL", "2.0"))
+ANOMALY_WINDOW  = int(os.getenv("ANOMALY_WINDOW", "30"))
+ANOMALY_ZSCORE  = float(os.getenv("ANOMALY_ZSCORE", "2.5"))
+
+# Validate ES_URL format
+_parsed = parse.urlparse(_raw_es_url)
+if not _parsed.scheme or not _parsed.netloc:
+    logger.warning("ES_URL '%s' does not look like a valid URL — using default", _raw_es_url)
+    ES_URL = "http://elasticsearch:9200"
+else:
+    ES_URL = _raw_es_url.rstrip("/")
+
+# ---------------------------------------------------------------------------
+# Elasticsearch connection pool (reuses HTTP connections across requests)
+# ---------------------------------------------------------------------------
+try:
+    import urllib3
+    _es_http = urllib3.PoolManager(
+        maxsize=10,
+        retries=urllib3.Retry(total=2, backoff_factor=0.5),
+        timeout=urllib3.Timeout(connect=5.0, read=10.0),
+    )
+    _ES_POOL_BACKEND = "urllib3"
+except ImportError:
+    _es_http = None
+    _ES_POOL_BACKEND = "urllib.request"
+
+logger.info("ES pool backend: %s", _ES_POOL_BACKEND)
+
+neg_ratio_buffer = deque(maxlen=ANOMALY_WINDOW)
+pos_ratio_buffer = deque(maxlen=ANOMALY_WINDOW)
+
+FRONTEND_DIST = pathlib.Path(__file__).parent / "frontend" / "dist"
+FRONTEND_INDEX = FRONTEND_DIST / "index.html"
+
+connected = set()
+_client_peak = 0  # track peak concurrent WebSocket clients
+
+# ---------------------------------------------------------------------------
+# Elasticsearch helpers
+# ---------------------------------------------------------------------------
+def es_post(path: str, body: dict) -> dict:
+    """POST to ES with connection pooling when urllib3 is available."""
+    url = f"{ES_URL}/{path}"
+    if _es_http is not None:
+        resp = _es_http.request(
+            "POST", url,
+            body=json.dumps(body).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        return json.loads(resp.data)
+    req = Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    with urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read())
+
+def es_get(path: str) -> dict:
+    """GET from ES with connection pooling when urllib3 is available."""
+    url = f"{ES_URL}/{path}"
+    if _es_http is not None:
+        resp = _es_http.request("GET", url)
+        return json.loads(resp.data)
+    req = Request(url)
+    with urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read())
+
+def _time_range_query(range_key: str) -> Optional[dict]:
+    if range_key == 'all':
+        return None
+    minutes_map = {'1m': 1, '5m': 5, '15m': 15, '1h': 60, '24h': 1440}
+    mins = minutes_map.get(range_key)
+    if mins is None:
+        return None
+    return {"range": {"timestamp": {"gte": f"now-{mins}m", "lte": "now"}}}
+
+# ---------------------------------------------------------------------------
+# ES query functions
+# ---------------------------------------------------------------------------
+def get_stats(range_key: str = '1m', keyword: Optional[str] = None) -> dict:
+    range_q = _time_range_query(range_key)
+    query_filter = []
+    if range_q:
+        query_filter.append(range_q)
+    if keyword:
+        query_filter.append({"match": {"body": keyword}})
+    query = {"size": 0}
+    if query_filter:
+        query["query"] = {"bool": {"must": query_filter}}
+    query["aggs"] = {
+            "total": {"value_count": {"field": "sentiment_label"}},
+            "labels": {"terms": {"field": "sentiment_label", "size": 10}},
+        "avg_score": {"avg": {"field": "sentiment_score"}},
+            "subreddits": {"terms": {"field": "subreddit", "size": 20}},
+    }
+    r = es_post(f"{INDEX}/_search", query)
+    aggs = r.get("aggregations", {})
+    total = aggs.get("total", {}).get("value", 0)
+    counts = {}
+    for b in aggs.get("labels", {}).get("buckets", []):
+        counts[b["key"]] = b["doc_count"]
+    subs = {}
+    for b in aggs.get("subreddits", {}).get("buckets", []):
+        subs[b["key"]] = b["doc_count"]
+    return {
+        "total": total,
+        "positive": counts.get("POSITIVE", 0),
+        "negative": counts.get("NEGATIVE", 0),
+        "neutral": counts.get("NEUTRAL", 0),
+        "avg_score": round(aggs.get("avg_score", {}).get("value", 0) or 0, 4),
+        "subreddits": subs,
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+    }
+
+def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Optional[str] = None) -> list:
+    query = {"size": limit}
+    must = []
+    if sentiment and sentiment != 'all':
+        must.append({"term": {"sentiment_label": sentiment}})
+    if keyword:
+        must.append({"match": {"body": keyword}})
+    if must:
+        query["query"] = {"bool": {"must": must}}
+    else:
+        query["query"] = {"match_all": {}}
+    query["sort"] = [{"timestamp": {"order": "desc"}}]
+    query["_source"] = ["author", "body", "sentiment_label", "sentiment_score", "timestamp", "subreddit"]
+    r = es_post(f"{INDEX}/_search", query)
+    return [h["_source"] for h in r.get("hits", {}).get("hits", [])]
+
+def get_trend(range_key: str = '1h') -> list:
+    range_q = _time_range_query(range_key)
+    if range_q is None:
+        range_q = {"range": {"timestamp": {"gte": "now-24h", "lte": "now"}}}
+    r = es_post(f"{INDEX}/_search", {
+        "size": 0,
+        "query": range_q,
+        "aggs": {
+            "timeline": {
+                "date_histogram": {"field": "timestamp", "fixed_interval": "30s"},
+                "aggs": {
+                    "avg_score": {"avg": {"field": "sentiment_score"}},
+                    "labels": {"terms": {"field": "sentiment_label", "size": 10}},
+                },
+            }
+        },
+    })
+    buckets = r.get("aggregations", {}).get("timeline", {}).get("buckets", [])
+    result = []
+    for b in buckets:
+        label_counts = {}
+        for lb in b.get("labels", {}).get("buckets", []):
+            label_counts[lb["key"]] = lb["doc_count"]
+        result.append({
+            "timestamp": datetime.fromtimestamp(b["key"] / 1000, tz=timezone.utc).isoformat(),
+            "avg_score": round(b.get("avg_score", {}).get("value", 0) or 0, 4),
+            "positive": label_counts.get("POSITIVE", 0),
+            "negative": label_counts.get("NEGATIVE", 0),
+            "neutral": label_counts.get("NEUTRAL", 0),
+        })
+    return result
+
+def get_score_distribution(range_key: str = '1h', keyword: Optional[str] = None) -> list:
+    range_q = _time_range_query(range_key)
+    query_filter = []
+    if range_q:
+        query_filter.append(range_q)
+    if keyword:
+        query_filter.append({"match": {"body": keyword}})
+    query = {"size": 0}
+    if query_filter:
+        query["query"] = {"bool": {"must": query_filter}}
+    query["aggs"] = {
+        "score_ranges": {
+            "range": {
+                "field": "sentiment_score",
+                "ranges": [
+                    {"key": "very_neg", "from": -1.0, "to": -0.6},
+                    {"key": "neg", "from": -0.6, "to": -0.2},
+                    {"key": "slightly_neg", "from": -0.2, "to": -0.05},
+                    {"key": "neutral", "from": -0.05, "to": 0.05},
+                    {"key": "slightly_pos", "from": 0.05, "to": 0.2},
+                    {"key": "pos", "from": 0.2, "to": 0.6},
+                    {"key": "very_pos", "from": 0.6, "to": 1.0},
+                ],
+            },
+        },
+    }
+    r = es_post(f"{INDEX}/_search", query)
+    buckets = r.get("aggregations", {}).get("score_ranges", {}).get("buckets", [])
+    return [{"key": b["key"], "count": b["doc_count"]} for b in buckets]
+
+def get_health() -> dict:
+    try:
+        info = es_get("")
+        return {
+            "status": "ok",
+            "cluster_name": info.get("cluster_name", ""),
+            "version": info.get("version", {}).get("number", ""),
+        }
+    except Exception as e:
+        return {"status": "error", "message": str(e)}
+
+# ---------------------------------------------------------------------------
+# Anomaly detection
+# ---------------------------------------------------------------------------
+def detect_anomaly(stats: dict) -> Optional[dict]:
+    neg_ratio = stats["negative"] / max(stats["total"], 1)
+    pos_ratio = stats["positive"] / max(stats["total"], 1)
+    neg_ratio_buffer.append(neg_ratio)
+    pos_ratio_buffer.append(pos_ratio)
+
+    if len(neg_ratio_buffer) < 10:
+        return None
+
+    mu = sum(neg_ratio_buffer) / len(neg_ratio_buffer)
+    var = sum((x - mu) ** 2 for x in neg_ratio_buffer) / len(neg_ratio_buffer)
+    std = math.sqrt(var) if var > 0 else 0.001
+    z = (neg_ratio - mu) / std
+
+    if abs(z) > ANOMALY_ZSCORE:
+        return {
+            "type": "negative_spike" if z > 0 else "positive_surge",
+            "zscore": round(z, 2),
+            "neg_ratio": round(neg_ratio, 3),
+            "message": "Negative spike!" if z > 0 else "Positive surge!",
+            "timestamp": stats["timestamp"],
+        }
+    return None
+
+# ---------------------------------------------------------------------------
+# Chatbot & Crawl helpers
+# ---------------------------------------------------------------------------
+
+def _handle_crawl_command(text: str) -> Optional[str]:
+    """Called by chatbot_engine when a crawl command is detected.
+
+    Delegates to CrawlerService. If the command returns a non-None text,
+    that text is the synchronous response to the user.  If text is None,
+    an async task has been spawned and will push updates later.
+    """
+    result = CrawlerService.process_command(text)
+    response_text = result.get("text")
+
+    # If text is None, the command started an async crawl
+    if response_text is None:
+        task_id = result.get("task_id", "")
+        keyword = result.get("_keyword", "")
+        max_results = result.get("_max_results", 5)
+
+        # Spawn the background crawl and schedule the WebSocket push
+        _ = asyncio.create_task(
+            _run_crawl_and_notify(task_id, keyword, max_results)
+        )
+        return f"⏳ Đang crawl **{keyword}** ({max_results} bài)... Tôi sẽ báo khi xong!"
+
+    return response_text
+
+
+async def _run_crawl_and_notify(task_id: str, keyword: str, max_results: int):
+    """Run the crawl in executor, then push result to all connected clients."""
+    logger.info("Async crawl started: task=%s keyword='%s'", task_id, keyword)
+
+    def _run():
+        return CrawlerService._execute_crawl(keyword, max_results, task_id)
+
+    loop = asyncio.get_event_loop()
+    from concurrent.futures import ThreadPoolExecutor
+    executor = ThreadPoolExecutor(max_workers=2)
+
+    try:
+        result = await loop.run_in_executor(executor, _run)
+    except Exception as exc:
+        logger.error("Async crawl failed: %s", exc)
+        result = {
+            "text": f"❌ Crawl '{keyword}' thất bại: {exc}",
+            "type": "crawl_update",
+        }
+
+    # Push result to ALL connected clients (whoever's listening)
+    if connected:
+        payload = json.dumps(result, default=str, ensure_ascii=False)
+        await asyncio.gather(
+            *[c.send(payload) for c in connected if c.state == 1],
+            return_exceptions=True,
+        )
+    logger.info("Async crawl done: task=%s", task_id)
+def make_payload(stats, comments, anomaly):
+    return json.dumps({
+        "stats": stats,
+        "comments": comments,
+        "anomaly": anomaly,
+    }, default=str)
+
+async def poll_loop():
+    logger.info("Polling ES every %.1fs (±20%% jitter)", POLL_INTERVAL)
+    consecutive_errors = 0
+    poll_count = 0
+    while True:
+        poll_count += 1
+        try:
+            stats = get_stats()
+            comments = get_comments()
+            anomaly = detect_anomaly(stats)
+            msg = make_payload(stats, comments, anomaly)
+
+            client_count = len(connected)
+            if connected:
+                await asyncio.gather(*[c.send(msg) for c in connected], return_exceptions=True)
+
+            if anomaly:
+                logger.warning("ANOMALY: %s (z=%.1f)", anomaly["type"], anomaly["zscore"])
+
+            # Log client count metrics every 10th iteration
+            if poll_count % 10 == 0:
+                logger.info(
+                    "Clients: %d connected | peak=%d | errors=%d",
+                    client_count, _client_peak, consecutive_errors,
+                )
+
+            consecutive_errors = 0  # reset on success
+        except Exception as exc:
+            logger.error("Poll: %s", exc)
+            consecutive_errors += 1
+
+        # Exponential backoff on consecutive errors + random jitter
+        if consecutive_errors > 0:
+            delay = min(POLL_INTERVAL * (2 ** consecutive_errors), 60.0)
+            if consecutive_errors > 1:
+                logger.warning("Backoff: %d errors → waiting %.1fs", consecutive_errors, delay)
+        else:
+            delay = POLL_INTERVAL
+
+        jitter = delay * 0.2  # ±20 %
+        actual_delay = delay + random.uniform(-jitter, jitter)
+        await asyncio.sleep(max(actual_delay, 0.5))
+
+# ---------------------------------------------------------------------------
+# WebSocket handler
+# ---------------------------------------------------------------------------
+import websockets
+from websockets.server import serve
+
+async def ws_handler(ws):
+    global _client_peak
+    connected.add(ws)
+    _client_peak = max(_client_peak, len(connected))
+    try:
+        async for raw in ws:
+            if not _CHAT_ENABLED:
+                continue
+
+            # Parse incoming message
+            try:
+                msg = json.loads(raw)
+            except (json.JSONDecodeError, TypeError):
+                continue
+            if not isinstance(msg, dict) or msg.get("type") != "chat":
+                continue
+
+            user_text = msg.get("message", "").strip()
+            if not user_text:
+                continue
+
+            logger.info("Chat[%d chars]: %s", len(user_text), user_text[:60])
+
+            # Process via chatbot engine with crawl capability
+            try:
+                response_text = _chat_process(
+                    user_text,
+                    stats_fn=get_stats,
+                    trend_fn=get_trend,
+                    comments_fn=get_comments,
+                    anomaly_fn=detect_anomaly,
+                    health_fn=get_health,
+                    crawl_fn=_handle_crawl_command,
+                )
+            except Exception as exc:
+                logger.error("Chat error: %s", exc)
+                response_text = f"❌ Lỗi xử lý: {exc}"
+
+            # Send response to THIS client only
+            if response_text:
+                payload = json.dumps({
+                    "type": "chat_response",
+                    "text": response_text,
+                }, default=str, ensure_ascii=False)
+                try:
+                    await ws.send(payload)
+                except Exception:
+                    pass
+
+            # If response_text is None, the crawl_fn already handled it
+            # (async crawl tasks send their own updates)
+
+    finally:
+        connected.discard(ws)
+
+# ---------------------------------------------------------------------------
+# HTTP request router
+# ---------------------------------------------------------------------------
+MIME_TYPES = {
+    ".html": "text/html",
+    ".js": "application/javascript",
+    ".css": "text/css",
+    ".svg": "image/svg+xml",
+    ".png": "image/png",
+    ".json": "application/json",
+    ".woff2": "font/woff2",
+}
+
+async def http_handler(path, request_headers):
+    # Skip WebSocket upgrade requests
+    upgrade = request_headers.get("Upgrade", "").lower()
+    if upgrade == "websocket":
+        return None
+
+    # API routes
+    if path == "/api/health":
+        body = json.dumps(get_health()).encode()
+        return (200, [("Content-Type", "application/json")], body)
+
+    if path.startswith("/api/stats"):
+        range_key = "1m"
+        if "?" in path:
+            qs = path.split("?")[1]
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k == "range":
+                        range_key = v
+        body = json.dumps({"data": get_stats(range_key)}).encode()
+        return (200, [("Content-Type", "application/json")], body)
+
+    if path.startswith("/api/comments"):
+        limit = 10
+        sentiment = "all"
+        keyword = None
+        if "?" in path:
+            qs = path.split("?")[1]
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k == "limit":
+                        limit = int(v)
+                    elif k == "sentiment":
+                        sentiment = v
+                    elif k == "q":
+                        keyword = v
+        body = json.dumps({"data": get_comments(limit, sentiment, keyword)}).encode()
+        return (200, [("Content-Type", "application/json")], body)
+
+    if path.startswith("/api/scores"):
+        range_key = "1h"
+        keyword = None
+        if "?" in path:
+            qs = path.split("?")[1]
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k == "range":
+                        range_key = v
+                    elif k == "q":
+                        keyword = v if v else None
+        body = json.dumps({"data": get_score_distribution(range_key, keyword)}).encode()
+        return (200, [("Content-Type", "application/json")], body)
+
+    if path.startswith("/api/search"):
+        keyword = ""
+        range_key = "all"
+        if "?" in path:
+            qs = path.split("?")[1]
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k == "q":
+                        keyword = v
+                    elif k == "range":
+                        range_key = v
+        if not keyword:
+            return (400, [("Content-Type", "application/json")], json.dumps({"error": "missing q param"}).encode())
+        stats = get_stats(range_key, keyword)
+        comments = get_comments(50, keyword=keyword)
+        body = json.dumps({"stats": stats, "comments": comments}).encode()
+        return (200, [("Content-Type", "application/json")], body)
+
+    if path.startswith("/api/trend"):
+        range_key = "1h"
+        if "?" in path:
+            qs = path.split("?")[1]
+            for part in qs.split("&"):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    if k == "range":
+                        range_key = v
+        body = json.dumps({"data": get_trend(range_key)}).encode()
+        return (200, [("Content-Type", "application/json")], body)
+
+    # Serve React built frontend or assets
+    if FRONTEND_INDEX.exists():
+        if path == "/":
+            return (200, [("Content-Type", "text/html")], FRONTEND_INDEX.read_bytes())
+        requested = path.lstrip("/")
+        file_path = FRONTEND_DIST / requested
+        if file_path.exists() and file_path.is_file():
+            ext = file_path.suffix
+            ctype = MIME_TYPES.get(ext, "application/octet-stream")
+            data = file_path.read_bytes()
+            return (200, [("Content-Type", ctype)], data)
+        return (200, [("Content-Type", "text/html")], FRONTEND_INDEX.read_bytes())
+
+    # Fallback: serve the old HTML directly (legacy)
+    old_html = pathlib.Path(__file__).parent / "realtime_dashboard.html"
+    if path == "/":
+        data = old_html.read_bytes() if old_html.exists() else b"Dashboard not found"
+        return (200, [("Content-Type", "text/html")], data)
+    return None
+
+# ---------------------------------------------------------------------------
+# Main
+# ---------------------------------------------------------------------------
+async def main():
+    logger.info("=" * 50)
+    logger.info("Real-Time Sentiment Dashboard Server")
+    logger.info("  Port  : %d (HTTP + WebSocket)", WS_PORT)
+    logger.info("  ES    : %s/%s", ES_URL, INDEX)
+    logger.info("  Anom  : z>%s (win=%s)", ANOMALY_ZSCORE, ANOMALY_WINDOW)
+    if FRONTEND_INDEX.exists():
+        logger.info("  Front : React production build")
+    else:
+        logger.info("  Front : Legacy HTML (run 'npm run build' in frontend/ for React)")
+    logger.info("=" * 50)
+
+    async with serve(ws_handler, WS_HOST, WS_PORT, process_request=http_handler):
+        logger.info("Ready! Dashboard: http://localhost:%d", WS_PORT)
+        logger.info("  REST  : http://localhost:%d/api/stats?range=1h", WS_PORT)
+        try:
+            await poll_loop()
+        except asyncio.CancelledError:
+            logger.info("Shutdown requested")
+        finally:
+            # Cleanup connected clients
+            if connected:
+                await asyncio.gather(
+                    *[c.close(code=1001, reason="Server shutting down") for c in connected],
+                    return_exceptions=True,
+                )
+                connected.clear()
+
+if __name__ == "__main__":
+    asyncio.run(main())

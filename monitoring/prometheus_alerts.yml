@@ -1,0 +1,116 @@
+# =============================================================================
+# Prometheus Alert Rules — Big Data Sentiment Pipeline
+# =============================================================================
+# These rules are evaluated by Prometheus at `evaluation_interval` (15s).
+# Alerts fire to AlertManager, which routes them to the configured receivers.
+#
+# Alert categories:
+#   - Pipeline Health:  Kafka offline, high latency, no data ingested
+#   - Sentiment:        Negative sentiment spikes
+#   - Performance:      Low throughput, heap pressure
+# =============================================================================
+
+groups:
+  - name: pipeline_alerts
+    interval: 15s
+    rules:
+
+      # -----------------------------------------------------------------------
+      # HIGH NEGATIVE SENTIMENT — sustained negative score below -0.5
+      # -----------------------------------------------------------------------
+      - alert: HighNegativeSentiment
+        expr: |
+          avg(sentiment_score) by (subreddit) < -0.5
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "High negative sentiment detected in '{{ $labels.subreddit }}'"
+          description: >
+            Average sentiment score in subreddit {{ $labels.subreddit }}
+            has been below -0.5 for more than 5 minutes
+            (current value: {{ $value | humanize }}).
+          runbook_url: "https://confluence.example.com/runbooks/high-negative-sentiment"
+
+      # -----------------------------------------------------------------------
+      # LOW THROUGHPUT — Spark processing fewer than 100 records per batch
+      # -----------------------------------------------------------------------
+      - alert: LowThroughput
+        expr: |
+          rate(spark_records_processed[5m]) < 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Spark processing throughput below threshold"
+          description: >
+            Spark is processing fewer than 100 records/5min
+            (current rate: {{ $value | humanize }} records/5min).
+            Possible Kafka consumer lag or source data drought.
+
+      # -----------------------------------------------------------------------
+      # ES HEAP USAGE HIGH — Elasticsearch JVM heap pressure
+      # -----------------------------------------------------------------------
+      - alert: ESHeapUsageHigh
+        expr: |
+          elasticsearch_jvm_memory_used_bytes{area="heap"}
+          /
+          elasticsearch_jvm_memory_max_bytes{area="heap"}
+          * 100 > 85
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Elasticsearch heap usage exceeds 85%"
+          description: >
+            ES JVM heap is at {{ $value | humanize }}% of max.
+            Consider scaling the ES node or increasing heap
+            (current: {{ $labels.area }}).
+
+      # -----------------------------------------------------------------------
+      # KAFKA OFFLINE — broker unreachable or down
+      # -----------------------------------------------------------------------
+      - alert: KafkaOffline
+        expr: |
+          kafka_up == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Kafka broker is unreachable"
+          description: >
+            Kafka broker {{ $labels.instance }} has been unreachable
+            for more than 1 minute. All downstream consumers are stalled.
+            Check the Kafka container and Zookeeper connectivity.
+
+      # -----------------------------------------------------------------------
+      # PIPELINE LATENCY HIGH — end-to-end latency exceeds 30 seconds
+      # -----------------------------------------------------------------------
+      - alert: PipelineLatencyHigh
+        expr: |
+          histogram_quantile(0.9, rate(sentiment_request_duration_seconds_bucket[5m])) > 30
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sentiment service p90 latency exceeds 30s"
+          description: >
+            The p90 request duration for the sentiment service
+            is {{ $value | humanize }}s (threshold: 30s).
+
+      # -----------------------------------------------------------------------
+      # NO DATA INGESTED — no documents indexed in ES for 5 minutes
+      # -----------------------------------------------------------------------
+      - alert: NoDataIngested
+        expr: |
+          rate(elasticsearch_indices_indexing_index_total[5m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: "No data ingested into Elasticsearch"
+          description: >
+            No documents have been indexed in Elasticsearch
+            for the last 5 minutes. The pipeline may be stalled
+            at Kafka, Spark, or the ES exporter.
+            Check connector health and upstream producers.

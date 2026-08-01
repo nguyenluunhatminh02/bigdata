@@ -1,0 +1,13 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: alerting-config
+  namespace: sentiment-platform
+  labels:
+    app: alerting
+data:
+  ALERT_THRESHOLD_NEGATIVE: "-0.5"
+  ALERT_THRESHOLD_POSITIVE: "0.8"
+  ALERT_CHECK_INTERVAL_SECONDS: "60"
+  ALERT_SLACK_WEBHOOK_URL: ""
+  ALERT_EMAIL_ENABLED: "false"
