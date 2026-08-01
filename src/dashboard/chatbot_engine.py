@@ -243,7 +243,7 @@ def _get_handlers() -> list[tuple[str, list[str], IntentHandler]]:
     # ── Intent registry ─────────────────────────────────────────────────────
     # fmt: off
     return [
-        ("greeting",         ["hi", "hello", "chaò", "chao", "xin chào", "xin chao", "hey", "hí", "hi"], _greeting),
+        ("greeting",         ["hello", "chaò", "chao", "xin chào", "xin chao", "hey", "hí", "hi"], _greeting),
         ("help",             ["help", "có thể", "co the", "hướng dẫn", "huong dan", "giúp", "giup", "?", "what", "làm được gì", "lam duoc gi"], _help),
         ("sentiment_summary", ["sentiment", "cảm xúc", "cam xuc", "tình hình", "tinh hinh", "summary", "overview", "tổng quan", "tong quan", "phân tích", "phan tich", "overall", "chung"], _sentiment_summary),
         ("trend",            ["xu hướng", "xu huong", "trend", "thay đổi", "thay doi", "change", "biến động", "bien dong", "fluctuation", "tăng", "tang", "giảm", "giam"], _trend),
@@ -251,6 +251,7 @@ def _get_handlers() -> list[tuple[str, list[str], IntentHandler]]:
         ("anomaly",          ["anomaly", "bất thường", "bat thuong", "spike", "lạ", "la", "alert", "cảnh báo", "canh bao", "dị thường", "di thuong"], _anomaly),
         ("top_sources",      ["nguồn", "nguon", "source", "top", "subreddit", "nhiều nhất", "nhieu nhat", "phân bố", "phan bo", "phân phối", "phan phoi"], _top_sources),
         ("comparison",       ["so sánh", "so sanh", "compare", "vs"], _comparison),
+        ("unknown",          [], _unknown),
     ]
     # fmt: on
 
@@ -262,9 +263,9 @@ def _get_handlers() -> list[tuple[str, list[str], IntentHandler]]:
 
 def extract_range_key(msg: str) -> str:
     ranges = {
-        r"\b1?\s?p[húù]t\b|\b1?\s?phut\b": "1m",
-        r"\b5\s?p[húù]t\b|\b5\s?phut\b": "5m",
-        r"\b15\s?p[húù]t\b|\b15\s?phut\b": "15m",
+        r"\b15\s?ph[úù]t\b|\b15\s?phut\b|\b15p\b": "15m",
+        r"\b5\s?ph[úù]t\b|\b5\s?phut\b|\b5p\b": "5m",
+        r"\b1\s?ph[úù]t\b|\b1\s?phut\b|\b1p\b|\bph[úù]t\b|\bphut\b": "1m",
         r"\b1\s?tiếng\b|\b1\s?tieng\b|\b1\s?giờ\b|\b1\s?gio\b|\b1h\b": "1h",
         r"\b24h\b|\bh[ôô]m nay\b|\bhom nay\b|\bh[ôô]m qua\b|\bhom qua\b|\btoday\b": "24h",
         r"\btuần\b|\btuan\b|\bweek\b|\btháng\b|\bthang\b|\bmonth\b|\btất cả\b|\btat ca\b|\ball\b": "all",
@@ -326,16 +327,19 @@ def process_message(text: str, **deps: Any) -> str:
 
     # ── Classify intent ────────────────────────────────────────────
     handlers = _get_handlers()
-    scores: list[tuple[str, int, IntentHandler]] = []
+    # score = (count of matched keywords, longest matched keyword length).
+    # On ties, prefer the more specific (longer) keyword: e.g. "anomaly"
+    # beats "?" for "có anomaly gì không?".
+    scored: list[tuple[str, int, int, IntentHandler]] = []
 
     msg_lower = msg.lower()
     for name, keywords, handler in handlers:
-        score = sum(1 for kw in keywords if kw in msg_lower)
-        if score > 0:
-            scores.append((name, score, handler))
+        hits = [kw for kw in keywords if kw in msg_lower]
+        if hits:
+            scored.append((name, len(hits), max(len(k) for k in hits), handler))
 
-    scores.sort(key=lambda x: x[1], reverse=True)
-    best = scores[0] if scores else ("unknown", 0, None)
+    scored.sort(key=lambda x: (x[1], x[2]), reverse=True)
+    best = scored[0] if scored else ("unknown", 0, 0, None)
 
     # ── Extract entities ────────────────────────────────────────────
     params: dict[str, Any] = {
@@ -348,10 +352,10 @@ def process_message(text: str, **deps: Any) -> str:
     params.update(deps)  # stats_fn, trend_fn, etc.
 
     # ── Execute handler ─────────────────────────────────────────────
-    handler = best[2]
+    handler = best[3]
     if handler is None:
-        # Fallback: use the last registered handler (unknown)
-        handler = _get_handlers()[-1][2]
+        # Fallback: use the explicitly-registered unknown handler
+        handler = next(h for n, k, h in _get_handlers() if n == "unknown")
 
     return handler(params)
 

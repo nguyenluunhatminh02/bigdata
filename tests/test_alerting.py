@@ -71,6 +71,7 @@ class TestSentimentAlertEsQuery:
             }
         }
         mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
         mock_resp.read.return_value = json.dumps(es_data).encode()
 
         with patch("src.alerting.sentiment_alert.urlopen", return_value=mock_resp) as mk:
@@ -91,6 +92,7 @@ class TestSentimentAlertEsQuery:
     def test_es_query_window_parameter(self):
         """The window parameter is sent in the ES range query."""
         mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
         mock_resp.read.return_value = json.dumps({}).encode()
 
         with patch("src.alerting.sentiment_alert.urlopen", return_value=mock_resp) as mk:
@@ -104,6 +106,7 @@ class TestSentimentAlertEsQuery:
     def test_es_query_zero_results(self):
         """Query returning empty aggregations is handled gracefully."""
         mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
         mock_resp.read.return_value = json.dumps({}).encode()
 
         with patch("src.alerting.sentiment_alert.urlopen", return_value=mock_resp):
@@ -301,6 +304,7 @@ class TestQueryElasticsearchSentiment:
             },
         }
         mock_resp = MagicMock()
+        mock_resp.__enter__.return_value = mock_resp
         mock_resp.read.return_value = json.dumps(es_data).encode()
 
         with patch("urllib.request.urlopen", return_value=mock_resp) as mk:

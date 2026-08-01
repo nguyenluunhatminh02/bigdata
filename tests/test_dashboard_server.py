@@ -41,7 +41,14 @@ from dashboard import realtime_server as rs
 
 @pytest.fixture(autouse=True)
 def _reset_globals():
-    """Reset module-level state between tests so buffers don't leak."""
+    """Reset module-level state between tests so buffers don't leak.
+
+    Also disable the urllib3 connection pool: these tests intercept ES
+    calls by mocking ``rs.urlopen``, which only runs on the
+    ``urllib.request`` fallback path. With urllib3 installed the pool
+    would bypass the mock and hit a real cluster.
+    """
+    rs._es_http = None
     rs.neg_ratio_buffer.clear()
     rs.pos_ratio_buffer.clear()
     rs.connected.clear()
@@ -54,6 +61,7 @@ def mock_es_resp():
 
     def _make(data: dict) -> MagicMock:
         m = MagicMock()
+        m.__enter__.return_value = m  # support `with urlopen(...) as resp`
         m.read.return_value = json.dumps(data).encode()
         return m
 
@@ -248,9 +256,14 @@ class TestGetComments:
 
         req = mk.call_args[0][0]
         body = json.loads(req.data)
-        must = body["query"]["bool"]["must"]
-        sentiment_filters = [m for m in must if isinstance(m, dict) and "term" in m]
-        assert len(sentiment_filters) == 0
+        # When no filters are present the code emits {"query": {"match_all": {}}}.
+        query = body["query"]
+        if "bool" in query:
+            must = query["bool"]["must"]
+            sentiment_filters = [m for m in must if isinstance(m, dict) and "term" in m]
+            assert len(sentiment_filters) == 0
+        else:
+            assert query == {"match_all": {}}
 
 
 # =============================================================================
@@ -476,8 +489,14 @@ class TestDetectAnomaly:
 class TestHttpHandler:
     @pytest.fixture(autouse=True)
     def _mock_frontend_gone(self):
-        """Ensure FRONTEND_INDEX.exists() is False so tests don't depend on build artifacts."""
-        with patch.object(rs.FRONTEND_INDEX, "exists", return_value=False):
+        """Ensure FRONTEND_INDEX.exists() is False so tests don't depend on build artifacts.
+
+        pathlib.Path attributes (like ``exists``) are class-level and can't be
+        patched on an instance — so replace the whole module attribute.
+        """
+        mock_index = MagicMock()
+        mock_index.exists.return_value = False
+        with patch.object(rs, "FRONTEND_INDEX", mock_index):
             yield
 
     def _run(self, path: str, headers: dict | None = None):
@@ -656,7 +675,10 @@ class TestHttpHandler:
         mock_old.exists.return_value = True
         mock_old.read_bytes.return_value = b"<h1>Legacy</h1>"
 
-        with patch.object(rs, "FRONTEND_INDEX", MagicMock(exists=False)), \
+        mock_index = MagicMock()
+        mock_index.exists.return_value = False
+
+        with patch.object(rs, "FRONTEND_INDEX", mock_index), \
              patch("pathlib.Path") as mock_path_cls:
             mock_path_cls.return_value.parent.__truediv__.return_value = mock_old
             status, headers, body = self._run("/")
@@ -673,7 +695,9 @@ class TestHttpHandler:
 
     def test_http_handler_unknown_path(self):
         """An unknown path returns None when no frontend exists."""
-        with patch.object(rs, "FRONTEND_INDEX", MagicMock(exists=False)):
+        mock_index = MagicMock()
+        mock_index.exists.return_value = False
+        with patch.object(rs, "FRONTEND_INDEX", mock_index):
             result = self._run("/api/unknown")
         assert result is None
 

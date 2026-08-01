@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
 import re
+import sys
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -20,6 +22,11 @@ from urllib.parse import quote, urlparse
 from xml.etree import ElementTree
 
 import httpx
+
+# Ensure project root on sys.path so `src.*` imports work from any CWD
+_src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _src_root not in sys.path:
+    sys.path.insert(0, _src_root)
 
 from crawler.web_scraper import scrape_url
 
@@ -146,7 +153,7 @@ def crawl_and_push_keyword(
         {"keyword": str, "found": int, "scraped": int, "pushed": int,
          "articles": [...], "duration": float}
     """
-    from base_producer import build_record, get_logger, make_producer, send_to_kafka
+    from src.producers.base_producer import build_record, get_logger, make_producer, send_to_kafka
 
     t0 = time.time()
     logger.info("Crawl started: keyword='%s' max=%d", keyword, max_results)
@@ -215,7 +222,7 @@ def crawl_and_push_keyword(
         logger.info("Pushed %d/%d articles to Kafka", pushed, len(articles))
     except Exception as exc:
         logger.error("Kafka push failed: %s", exc)
-        from base_producer import get_logger
+        from src.producers.base_producer import get_logger
         get_logger("crawler").error("Kafka push failed: %s", exc)
 
     duration = time.time() - t0

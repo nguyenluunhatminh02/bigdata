@@ -211,7 +211,7 @@ Reference: See `.env.example` in the project root.
 | `ES_URL` | `http://elasticsearch:9200` | Yes (dashboard) | Full ES URL for dashboard |
 | `HDFS_PATH` | `hdfs://namenode:9000/user/hadoop/reddit_data` | Yes | HDFS Parquet path |
 | `CHECKPOINT_PATH` | `hdfs://namenode:9000/user/hadoop/checkpoints` | Yes | Spark checkpoint location |
-| `DATA_FILE` | `sentiment140.csv` | No | Simulator dataset path |
+| `DATA_FILE` | `data/sentiment140.csv` | No | Simulator dataset path |
 | `SEND_INTERVAL` | `0.5` | No | Simulator message interval (seconds) |
 | `REDDIT_CLIENT_ID` | -- | For Reddit | Reddit API client ID |
 | `REDDIT_CLIENT_SECRET` | -- | For Reddit | Reddit API client secret |

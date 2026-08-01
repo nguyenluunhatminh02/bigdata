@@ -134,7 +134,7 @@ jobs:
           KAFKA_SERVERS: localhost:9092
           ES_HOST: localhost
           ES_PORT: "9200"
-          DATA_FILE: sentiment140.csv
+          DATA_FILE: data/sentiment140.csv
           BENCH_DURATION: ${{ github.event.inputs.duration || env.BENCH_DURATION }}
 
       - name: Upload benchmark report as artifact

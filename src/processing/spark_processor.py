@@ -25,7 +25,7 @@ import atexit
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import (
-    col, from_json, regexp_replace, lower, when, concat_ws, to_json, struct
+    col, from_json, regexp_replace, lower, when, concat_ws
 )
 from pyspark.sql.types import (
     StructType, StructField, StringType, DoubleType, TimestampType
@@ -62,27 +62,10 @@ logger.info("  HDFS      : %s", HDFS_PATH)
 logger.info("  ES        : %s:%s/%s", ES_HOST, ES_PORT, ES_INDEX)
 logger.info("  Batch int : %s", BATCH_INTERVAL)
 
-os.environ["PYSPARK_SUBMIT_ARGS"] = (
-    "--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,"
-    "org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 "
-    "pyspark-shell"
-)
-
-spark = (
-    SparkSession.builder
-    .appName("RedditSentimentBigData")
-    .config("spark.driver.memory", "2g")
-    .config("spark.executor.memory", "2g")
-    .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
-    .config("spark.sql.adaptive.enabled", "true")
-    .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
-    .config("spark.sql.shuffle.partitions", "20")
-    .config("spark.sql.streaming.schemaInference", "false")
-    .getOrCreate()
-)
-spark.sparkContext.setLogLevel("WARN")
-logger.info("Spark Session created")
-
+# ---------------------------------------------------------------------------
+# Shared module state (assigned inside main(); read by helper functions)
+# ---------------------------------------------------------------------------
+_spark = None
 _active_query = None
 _dlq_query = None
 
@@ -95,14 +78,13 @@ def _shutdown():
     if _dlq_query and _dlq_query.isActive:
         logger.info("Shutdown signal received - stopping DLQ query")
         _dlq_query.stop()
-    logger.info("Streaming queries stopped")
-    spark.stop()
+    if _spark is not None:
+        logger.info("Streaming queries stopped")
+        _spark.stop()
 
-
-atexit.register(_shutdown)
 
 # ---------------------------------------------------------------------------
-# Schema definition
+# Input schema (matches src/producers/base_producer.build_record + collected_at)
 # ---------------------------------------------------------------------------
 schema = StructType([
     StructField("comment_id",  StringType(), True),
@@ -110,85 +92,12 @@ schema = StructType([
     StructField("body",        StringType(), True),
     StructField("created_utc", DoubleType(), True),
     StructField("subreddit",   StringType(), True),
+    StructField("collected_at", StringType(), True),
 ])
 
-# ---------------------------------------------------------------------------
-# Kafka source with graceful consumer rebalance configuration
-# ---------------------------------------------------------------------------
-kafka_df = (
-    spark.readStream
-    .format("kafka")
-    .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
-    .option("subscribe", KAFKA_TOPIC)
-    .option("startingOffsets", "latest")
-    .option("failOnDataLoss", "false")
-    .option("kafka.group.id", "spark-sentiment-consumer")
-    # Graceful rebalance: allow 45s for a consumer to join before rebalancing
-    .option("kafka.session.timeout.ms", "45000")
-    # Heartbeat every 15s to keep session alive
-    .option("kafka.heartbeat.interval.ms", "15000")
-    # Max 2 min between polls before consumer is considered dead
-    .option("kafka.max.poll.interval.ms", "120000")
-    # Refresh metadata every 60s to detect new partitions/brokers
-    .option("kafka.metadata.max.age.ms", "60000")
-    .load()
-)
-logger.info("Kafka stream source registered (rebalance timeout=45s)")
 
 # ---------------------------------------------------------------------------
-# Parsing & validation
-# ---------------------------------------------------------------------------
-parsed_df = (
-    kafka_df
-    .selectExpr("CAST(value AS STRING) AS json_data")
-    .select(from_json(col("json_data"), schema).alias("data"))
-    .select("data.*")
-)
-
-validated_df = (
-    parsed_df
-    .filter(col("comment_id").isNotNull())
-    .filter(col("body").isNotNull())
-    .filter(col("body") != "")
-    .filter(col("created_utc").isNotNull())
-)
-logger.info("Input records validated")
-
-invalid_df = (
-    parsed_df
-    .filter(
-        col("comment_id").isNull() |
-        col("body").isNull() |
-        (col("body") == "") |
-        col("created_utc").isNull()
-    )
-)
-logger.info("DLQ filter configured for invalid records")
-
-# ---------------------------------------------------------------------------
-# Text cleaning pipeline
-# ---------------------------------------------------------------------------
-cleaned_df = (
-    validated_df
-    .withColumn("cleaned_body", lower(col("body")))
-    .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"http\S+", ""))
-    .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"@\w+", ""))
-    .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"#\w+", ""))
-    .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"[^\w\s]", ""))
-    .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"\s+", " "))
-    .withColumn("timestamp", col("created_utc").cast(TimestampType()))
-    .filter(col("cleaned_body") != "")
-)
-logger.info("Text cleaning complete")
-
-tokenized_df = Tokenizer(inputCol="cleaned_body", outputCol="raw_words").transform(cleaned_df)
-filtered_df  = StopWordsRemover(inputCol="raw_words", outputCol="filtered_words").transform(tokenized_df)
-
-final_df = filtered_df.withColumn("word_cloud_text", concat_ws(" ", col("filtered_words")))
-logger.info("Tokenization complete")
-
-# ---------------------------------------------------------------------------
-# Sentiment scoring via VADER (pandas UDF)
+# Sentiment scoring via VADER (pandas UDF, singleton analyzer)
 # ---------------------------------------------------------------------------
 @pandas_udf(DoubleType())
 def vader_compound(texts: pd.Series) -> pd.Series:
@@ -204,19 +113,6 @@ def vader_compound(texts: pd.Series) -> pd.Series:
             return 0.0
 
     return texts.apply(_score)
-
-
-scored_df = (
-    final_df
-    .withColumn("sentiment_score", vader_compound(col("cleaned_body")))
-    .withColumn(
-        "sentiment_label",
-        when(col("sentiment_score") >=  0.05, "POSITIVE")
-        .when(col("sentiment_score") <= -0.05, "NEGATIVE")
-        .otherwise("NEUTRAL"),
-    )
-)
-logger.info("Sentiment scoring pipeline ready")
 
 
 # ---------------------------------------------------------------------------
@@ -326,22 +222,6 @@ def write_batch(batch_df, batch_id):
 
 
 # ---------------------------------------------------------------------------
-# Main streaming query (sentiment analysis)
-# ---------------------------------------------------------------------------
-logger.info("Starting Structured Streaming query (trigger=%s)", BATCH_INTERVAL)
-
-_active_query = (
-    scored_df.writeStream
-    .foreachBatch(write_batch)
-    .option("checkpointLocation", CHECKPOINT_PATH)
-    .trigger(processingTime=BATCH_INTERVAL)
-    .queryName("sentiment_analysis")
-    .start()
-)
-logger.info("Main query ID: %s | trigger=%s", _active_query.id, BATCH_INTERVAL)
-
-
-# ---------------------------------------------------------------------------
 # Dead-letter queue: route invalid records back to Kafka
 # ---------------------------------------------------------------------------
 def write_dlq_batch(batch_df, batch_id):
@@ -370,25 +250,162 @@ def write_dlq_batch(batch_df, batch_id):
         logger.error("DLQ Batch %d: write FAILED - %s", batch_id, exc)
 
 
-_dlq_query = (
-    invalid_df.writeStream
-    .foreachBatch(write_dlq_batch)
-    .option("checkpointLocation", CHECKPOINT_PATH + "/dlq")
-    .trigger(processingTime="10 seconds")
-    .queryName("dead_letter_queue")
-    .start()
-)
-logger.info("DLQ Query ID: %s", _dlq_query.id)
+# ---------------------------------------------------------------------------
+# Main pipeline
+# ---------------------------------------------------------------------------
+def main():
+    global _spark, _active_query, _dlq_query
 
-# ---------------------------------------------------------------------------
-# Await termination with graceful shutdown on SIGINT/SIGTERM
-# ---------------------------------------------------------------------------
-logger.info("Awaiting termination (Ctrl+C to stop)")
-try:
-    spark.streams.awaitAnyTermination()
-except KeyboardInterrupt:
-    logger.info("KeyboardInterrupt received, initiating graceful shutdown")
-    _shutdown()
-except Exception as exc:
-    logger.error("Stream terminated unexpectedly: %s", exc)
-    _shutdown()
+    os.environ["PYSPARK_SUBMIT_ARGS"] = (
+        "--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,"
+        "org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 "
+        "pyspark-shell"
+    )
+
+    _spark = (
+        SparkSession.builder
+        .appName("RedditSentimentBigData")
+        .config("spark.driver.memory", "2g")
+        .config("spark.executor.memory", "2g")
+        .config("spark.serializer", "org.apache.spark.serializer.KryoSerializer")
+        .config("spark.sql.adaptive.enabled", "true")
+        .config("spark.sql.adaptive.coalescePartitions.enabled", "true")
+        .config("spark.sql.shuffle.partitions", "20")
+        .config("spark.sql.streaming.schemaInference", "false")
+        .getOrCreate()
+    )
+    _spark.sparkContext.setLogLevel("WARN")
+    logger.info("Spark Session created")
+    atexit.register(_shutdown)
+
+    # ---------------------------------------------------------------------------
+    # Kafka source with graceful consumer rebalance configuration
+    # ---------------------------------------------------------------------------
+    kafka_df = (
+        _spark.readStream
+        .format("kafka")
+        .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
+        .option("subscribe", KAFKA_TOPIC)
+        .option("startingOffsets", "latest")
+        .option("failOnDataLoss", "false")
+        .option("kafka.group.id", "spark-sentiment-consumer")
+        # Graceful rebalance: allow 45s for a consumer to join before rebalancing
+        .option("kafka.session.timeout.ms", "45000")
+        # Heartbeat every 15s to keep session alive
+        .option("kafka.heartbeat.interval.ms", "15000")
+        # Max 2 min between polls before consumer is considered dead
+        .option("kafka.max.poll.interval.ms", "120000")
+        # Refresh metadata every 60s to detect new partitions/brokers
+        .option("kafka.metadata.max.age.ms", "60000")
+        .load()
+    )
+    logger.info("Kafka stream source registered (rebalance timeout=45s)")
+
+    # ---------------------------------------------------------------------------
+    # Parsing & validation
+    # ---------------------------------------------------------------------------
+    parsed_df = (
+        kafka_df
+        .selectExpr("CAST(value AS STRING) AS json_data")
+        .select(from_json(col("json_data"), schema).alias("data"))
+        .select("data.*")
+    )
+
+    validated_df = (
+        parsed_df
+        .filter(col("comment_id").isNotNull())
+        .filter(col("body").isNotNull())
+        .filter(col("body") != "")
+        .filter(col("created_utc").isNotNull())
+    )
+    logger.info("Input records validated")
+
+    invalid_df = (
+        parsed_df
+        .filter(
+            col("comment_id").isNull() |
+            col("body").isNull() |
+            (col("body") == "") |
+            col("created_utc").isNull()
+        )
+    )
+    logger.info("DLQ filter configured for invalid records")
+
+    # ---------------------------------------------------------------------------
+    # Text cleaning pipeline
+    # ---------------------------------------------------------------------------
+    cleaned_df = (
+        validated_df
+        .withColumn("cleaned_body", lower(col("body")))
+        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"http\S+", ""))
+        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"@\w+", ""))
+        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"#\w+", ""))
+        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"[^\w\s]", ""))
+        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"\s+", " "))
+        .withColumn("timestamp", col("created_utc").cast(TimestampType()))
+        .filter(col("cleaned_body") != "")
+    )
+    logger.info("Text cleaning complete")
+
+    tokenized_df = Tokenizer(inputCol="cleaned_body", outputCol="raw_words").transform(cleaned_df)
+    filtered_df  = StopWordsRemover(inputCol="raw_words", outputCol="filtered_words").transform(tokenized_df)
+
+    final_df = filtered_df.withColumn("word_cloud_text", concat_ws(" ", col("filtered_words")))
+    logger.info("Tokenization complete")
+
+    scored_df = (
+        final_df
+        .withColumn("sentiment_score", vader_compound(col("cleaned_body")))
+        .withColumn(
+            "sentiment_label",
+            when(col("sentiment_score") >=  0.05, "POSITIVE")
+            .when(col("sentiment_score") <= -0.05, "NEGATIVE")
+            .otherwise("NEUTRAL"),
+        )
+    )
+    logger.info("Sentiment scoring pipeline ready")
+
+    # ---------------------------------------------------------------------------
+    # Main streaming query (sentiment analysis)
+    # ---------------------------------------------------------------------------
+    logger.info("Starting Structured Streaming query (trigger=%s)", BATCH_INTERVAL)
+
+    _active_query = (
+        scored_df.writeStream
+        .foreachBatch(write_batch)
+        .option("checkpointLocation", CHECKPOINT_PATH)
+        .trigger(processingTime=BATCH_INTERVAL)
+        .queryName("sentiment_analysis")
+        .start()
+    )
+    logger.info("Main query ID: %s | trigger=%s", _active_query.id, BATCH_INTERVAL)
+
+    # ---------------------------------------------------------------------------
+    # Dead-letter queue stream
+    # ---------------------------------------------------------------------------
+    _dlq_query = (
+        invalid_df.writeStream
+        .foreachBatch(write_dlq_batch)
+        .option("checkpointLocation", CHECKPOINT_PATH + "/dlq")
+        .trigger(processingTime="10 seconds")
+        .queryName("dead_letter_queue")
+        .start()
+    )
+    logger.info("DLQ Query ID: %s", _dlq_query.id)
+
+    # ---------------------------------------------------------------------------
+    # Await termination with graceful shutdown on SIGINT/SIGTERM
+    # ---------------------------------------------------------------------------
+    logger.info("Awaiting termination (Ctrl+C to stop)")
+    try:
+        _spark.streams.awaitAnyTermination()
+    except KeyboardInterrupt:
+        logger.info("KeyboardInterrupt received, initiating graceful shutdown")
+        _shutdown()
+    except Exception as exc:
+        logger.error("Stream terminated unexpectedly: %s", exc)
+        _shutdown()
+
+
+if __name__ == "__main__":
+    main()

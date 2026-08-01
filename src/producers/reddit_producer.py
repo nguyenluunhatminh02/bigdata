@@ -14,10 +14,17 @@ Usage:
 """
 
 import os
+import sys
 import time
 
 import praw
-from base_producer import (
+
+# Ensure project root on sys.path so `src.*` imports work from any CWD
+_src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _src_root not in sys.path:
+    sys.path.insert(0, _src_root)
+
+from src.producers.base_producer import (
     StatsTracker,
     get_logger,
     install_shutdown_hook,

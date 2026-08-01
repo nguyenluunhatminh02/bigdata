@@ -78,7 +78,7 @@ graph TD
 
 ```bash
 # Prerequisites: Python 3.10+, Docker, 8 GB+ RAM
-# Download sentiment140.csv from Kaggle and place in project root
+# Download sentiment140.csv from Kaggle and place in data/
 
 # 1. Start infrastructure
 docker compose up -d
@@ -247,7 +247,7 @@ See `.env.example` for the full reference. Key variables:
 | `ES_URL` | `http://elasticsearch:9200` | Elasticsearch URL |
 | `ES_INDEX` | `reddit_sentiment_index` | ES index name |
 | `HDFS_PATH` | `hdfs://namenode:9000/user/hadoop/reddit_data` | HDFS Parquet path |
-| `DATA_FILE` | `sentiment140.csv` | Simulator dataset |
+| `DATA_FILE` | `data/sentiment140.csv` | Simulator dataset |
 | `SEND_INTERVAL` | `0.5` | Simulator message interval (s) |
 | `WS_PORT` | `8008` | Dashboard server port |
 | `ANOMALY_ZSCORE` | `2.5` | Anomaly detection threshold |

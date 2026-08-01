@@ -2,12 +2,14 @@
 Base Producer Module — shared Kafka + logging boilerplate for all producers.
 
 Usage:
-    from base_producer import BaseProducer
+    from src.producers.base_producer import (
+        StatsTracker, build_record, get_logger, install_shutdown_hook,
+        make_producer, send_to_kafka, shutdown_requested, flush_all,
+    )
 
-    class MyProducer(BaseProducer):
-        def collect(self) -> list[dict]:
-            ...
-            return [{"comment_id": "…", "body": "…", …}]
+    record = build_record(comment_id="…", body="…", subreddit="…")
+    producer = make_producer("localhost:9092")
+    send_to_kafka(producer, "social-media-topic", record)
 
 Eliminates ~70 % duplicated code across simulated, reddit, youtube,
 hackernews, newsapi, rss, and data_bot producers.

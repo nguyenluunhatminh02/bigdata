@@ -44,7 +44,7 @@ KAFKA_TOPIC     = os.getenv("KAFKA_TOPIC", "social-media-topic")
 ES_HOST         = os.getenv("ES_HOST", "localhost")
 ES_PORT         = os.getenv("ES_PORT", "9200")
 ES_INDEX        = os.getenv("ES_INDEX", "reddit_sentiment_index")
-DATA_FILE       = os.getenv("DATA_FILE", "sentiment140.csv")
+DATA_FILE       = os.getenv("DATA_FILE", "data/sentiment140.csv")
 
 # =============================================================================
 # Data Classes

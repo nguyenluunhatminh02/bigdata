@@ -1,5 +1,6 @@
 # Ignore large dataset (238 MB) — mount at runtime
 sentiment140.csv
+data/
 
 # Version control
 .git

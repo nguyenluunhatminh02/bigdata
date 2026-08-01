@@ -27,7 +27,7 @@ unzip sentiment140.zip -d bigdata/
 
 # Option B: Manual download
 # Open https://www.kaggle.com/datasets/kazanova/sentiment140
-# Download and place sentiment140.csv in the project root
+# Download and place sentiment140.csv in data/
 ```
 
 ---

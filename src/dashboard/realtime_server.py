@@ -260,8 +260,11 @@ def get_health() -> dict:
 # Anomaly detection
 # ---------------------------------------------------------------------------
 def detect_anomaly(stats: dict) -> Optional[dict]:
-    neg_ratio = stats["negative"] / max(stats["total"], 1)
-    pos_ratio = stats["positive"] / max(stats["total"], 1)
+    if stats.get("total", 0) == 0:
+        return None  # no data in window → cannot detect a spike
+
+    neg_ratio = stats["negative"] / stats["total"]
+    pos_ratio = stats["positive"] / stats["total"]
     neg_ratio_buffer.append(neg_ratio)
     pos_ratio_buffer.append(pos_ratio)
 
@@ -279,7 +282,7 @@ def detect_anomaly(stats: dict) -> Optional[dict]:
             "zscore": round(z, 2),
             "neg_ratio": round(neg_ratio, 3),
             "message": "Negative spike!" if z > 0 else "Positive surge!",
-            "timestamp": stats["timestamp"],
+            "timestamp": stats.get("timestamp", datetime.now(timezone.utc).isoformat()),
         }
     return None
 

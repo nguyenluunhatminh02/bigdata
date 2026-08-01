@@ -17,7 +17,12 @@ import random
 import sys
 import time
 
-from base_producer import (
+# Ensure project root on sys.path so `src.*` imports work from any CWD
+_src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _src_root not in sys.path:
+    sys.path.insert(0, _src_root)
+
+from src.producers.base_producer import (
     StatsTracker,
     build_record,
     get_logger,
@@ -35,7 +40,7 @@ logger = get_logger("simulated_producer", log_file="simulated_producer.log")
 # =============================================================================
 KAFKA_BOOTSTRAP = os.getenv("KAFKA_SERVERS", "localhost:9092")
 KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "social-media-topic")
-DATA_FILE = os.getenv("DATA_FILE", "sentiment140.csv")
+DATA_FILE = os.getenv("DATA_FILE", "data/sentiment140.csv")
 SEND_INTERVAL = float(os.getenv("SEND_INTERVAL", "0.5"))
 USE_AVRO = os.getenv("USE_AVRO", "0").lower() in ("1", "true", "yes")
 SCHEMA_REG_URL = os.getenv("SCHEMA_REGISTRY_URL", "http://localhost:8082")

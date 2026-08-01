@@ -23,10 +23,16 @@ import logging
 import os
 import re
 import subprocess
+import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Callable
+
+# Ensure project root on sys.path so `src.*` imports work from any CWD
+_src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _src_root not in sys.path:
+    sys.path.insert(0, _src_root)
 
 from crawler.web_scraper import scrape_url
 
@@ -142,7 +148,7 @@ class CrawlerService:
 
         # Push to Kafka
         try:
-            from base_producer import build_record, make_producer, send_to_kafka
+            from src.producers.base_producer import build_record, make_producer, send_to_kafka
 
             import hashlib
 

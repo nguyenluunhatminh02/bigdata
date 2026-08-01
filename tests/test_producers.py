@@ -18,11 +18,9 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-# Producers use ``from base_producer import …`` (same-directory import).
-# Add the producers dir to sys.path so the imports resolve in tests too.
-_PRODUCERS_DIR = os.path.join(os.path.dirname(__file__), "..", "src", "producers")
-if _PRODUCERS_DIR not in sys.path:
-    sys.path.insert(0, _PRODUCERS_DIR)
+# Producers are now a proper package under src.producers.* (see pyproject.toml).
+# pyproject.toml sets pythonpath=["."] so `src.producers.*` imports resolve from
+# the repo root. No sys.path surgery needed here anymore.
 
 
 # =============================================================================

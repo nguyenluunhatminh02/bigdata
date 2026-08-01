@@ -528,36 +528,6 @@ services:
           memory: 256M
           cpus: '0.25'
 
-  # =========================================================================
-  # ALERTMANAGER - Alert routing & deduplication for Prometheus
-  # =========================================================================
-  alertmanager:
-    image: prom/alertmanager:v0.27.0
-    container_name: alertmanager
-    restart: unless-stopped
-    ports:
-      - "9093:9093"
-    volumes:
-      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-    command:
-      - '--config.file=/etc/alertmanager/alertmanager.yml'
-      - '--storage.path=/alertmanager'
-    networks:
-      - bigdata_network
-    depends_on:
-      prometheus:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://localhost:9093/-/healthy || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-          cpus: '0.25'
 
   # =========================================================================
   # REALTIME DASHBOARD - WebSocket + REST + React Frontend
@@ -589,24 +559,3 @@ services:
       resources:
         limits:
           memory: 512M
-
-  # =========================================================================
-  # ALERTMANAGER - Alert routing & notification
-  # =========================================================================
-  alertmanager:
-    image: prom/alertmanager:v0.27.0
-    container_name: alertmanager
-    restart: unless-stopped
-    ports:
-      - "9093:9093"
-    volumes:
-      - ./monitoring/alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
-      - ./monitoring/prometheus_alerts.yml:/etc/alertmanager/alerts.yml:ro
-    command:
-      - '--config.file=/etc/alertmanager/alertmanager.yml'
-    networks:
-      - bigdata_network
-    deploy:
-      resources:
-        limits:
-          memory: 256M
