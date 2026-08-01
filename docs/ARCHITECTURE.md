@@ -174,20 +174,42 @@ Single Python server that serves both HTTP (REST + static files) and WebSocket o
 - **Chatbot** (`src/dashboard/chatbot_engine.py`): Pattern-matching intent classifier that parses natural language queries (e.g., "show me negative comments", "trend last hour") and returns data from ES aggregations. No external AI dependencies.
 - **Crawler** (`src/crawler/`): Three modes -- keyword crawl (Google News search + scrape), single URL scrape, and RSS feed trigger. Results are sent to Kafka and pushed to dashboard via WebSocket.
 
-### 7. Alerting Service
+### 7. Multi-Language NLP Service
 
-**File**: `src/alerting/sentiment_alert.py`
+**Files**: `nlp/preprocess.py`, `nlp/language_router.py`, `nlp/fallback.py`, `nlp/model_loader.py`, `nlp/sentiment_service.py`
 
-Daemon that polls Elasticsearch every 60 seconds. When the negative sentiment ratio exceeds a threshold (default 30% within a 15-minute window), it:
+- **Primary model**: ONNX-exported XLM-RoBERTa fine-tune (`nlp/models/xlmr-int8.onnx`), served via FastAPI `/predict` + `/batch_predict`.
+- **Language routing**: fastText `lid.176` with a Vietnamese-diacritic heuristic fallback → sets `language` (vn/en/other) on every doc.
+- **Fallback chain**: if the model is unavailable, English → VADER, Vietnamese → underthesea (never VN→VADER silently).
+- **Shared cleaner**: `nlp/preprocess.py` is the canonical Unicode-safe cleaner used by BOTH Spark streaming and the FastAPI service, so scores are path-stable (keeps VN diacritics).
+- **Spark integration**: `src/processing/nlp_client.py` calls the service from `mapInPandas` (batched, pooled HTTP, LRU cache, circuit breaker). Fine-tune/export scripts in `nlp/finetune/` + `scripts/export_onnx.py`.
+
+### 8. Alerting Service
+
+**File**: `src/alerting/sentiment_alert.py` (consolidated — was also `alerting/alert_service.py`)
+
+Daemon that polls Elasticsearch. When the negative sentiment ratio exceeds a threshold, it:
 
 1. Logs a prominent alert to stdout
-2. Sends a webhook notification (Slack / Discord / Telegram) with embed fields
+2. Sends a webhook notification (Slack / Discord) with embed fields
+3. Exposes Prometheus metrics on :9101 (negative ratio by language, alert count, check count)
+4. Supports `--once` mode for tests / single-pass evaluation
 
-### 8. Monitoring
+### 9. Monitoring
 
-- **Prometheus**: Scrapes metrics from Kafka JMX, Elasticsearch Exporter, cAdvisor (Docker containers), Node Exporter, and Spark
+- **Prometheus**: Scrapes metrics from Kafka JMX, Elasticsearch Exporter, cAdvisor, Node Exporter, Spark, NLP service, and the alerting service (:9101)
 - **Grafana**: Pre-provisioned dashboard (`monitoring/grafana-dashboard.json`) for visualizing infrastructure health
-- **Alerting**: Webhook-based notifications via the alerting service
+- **Alert rules**: NLP model-unavailable, high-fallback-rate, negative-spike, ES heap, Kafka offline, low throughput (`monitoring/prometheus_alerts.yml`)
+
+### 10. Cloud Deployment (Phase 5)
+
+**Files**: `docker-compose.cloud.yml`, `deploy/cloud/`
+
+- Managed Kafka = **Confluent Cloud Basic** (SASL_SSL, producers unchanged — `base_producer.make_producer` reads `KAFKA_SASL_*`).
+- Cold storage = **S3** (Parquet, lifecycle → Glacier Instant). Spark runs **local mode** on one VM.
+- Hot storage = self-hosted ES 8.12 on the same VM (auth via `ES_AUTH`).
+- TLS + auth via Caddy (`deploy/cloud/Caddyfile`, `TLS.md`). Budget ~$55-120/mo.
+- Migration: `deploy/cloud/dual_write.md` (zero-downtime cutover), `es_migration.md`.
 
 ### 9. Kibana Setup
 

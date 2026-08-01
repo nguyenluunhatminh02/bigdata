@@ -224,7 +224,7 @@ Reference: See `.env.example` in the project root.
 | `WS_PORT` | `8008` | No | Dashboard server port |
 | `ANOMALY_WINDOW` | `30` | No | Z-score anomaly window size |
 | `ANOMALY_ZSCORE` | `2.5` | No | Z-score anomaly threshold |
-| `ALERT_WEBHOOK_URL` | -- | No | Webhook URL for alerts |
+| `WEBHOOK_URL` | -- | No | Webhook URL for alerts (Slack/Discord) |
 | `THRESHOLD` | `30.0` | No | Alert threshold (% negative) |
 | `WINDOW_MINUTES` | `15` | No | Alert evaluation window |
 | `CHECK_INTERVAL` | `60` | No | Alert check interval (seconds) |
