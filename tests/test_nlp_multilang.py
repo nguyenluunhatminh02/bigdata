@@ -87,6 +87,23 @@ class TestLanguageRouter:
         assert language_code(EN) == "en"
         assert language_code(OTHER) == "other"
 
+    def test_vietnamese_teencode_no_diacritics(self):
+        """No-diacritic VN (teencode) must be detected as VN, not English.
+
+        Regression for the manual test: 'son tung hat qua hay' previously
+        fell through to the English VADER fallback and scored 0.
+        """
+        from nlp.language_router import detect_language, VN
+        assert detect_language("son tung mtp hat qua hay, giong qua ngot") == VN
+        assert detect_language("mv moi cua son tung dep tuyet voi") == VN
+        assert detect_language("bai hat nay hay that su, cam dong qua") == VN
+
+    def test_english_still_english(self):
+        """Short English text with no VN words stays English."""
+        from nlp.language_router import detect_language, EN
+        assert detect_language("I love this product") == EN
+        assert detect_language("This is the best song ever") == EN
+
 
 # =============================================================================
 # Fallback

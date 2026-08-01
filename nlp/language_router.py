@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from functools import lru_cache
 
 from nlp.preprocess import detect_vietnamese
@@ -46,11 +47,28 @@ def _load_fasttext():
     return _ft
 
 
+# Very common Vietnamese words — used to catch teencode/no-diacritic VN text
+# that the diacritic heuristic can't see ("son tung hat qua hay"). Both accented
+# and ASCII-only forms are included.
+_VIET_STOPWORDS = frozenset({
+    # accented
+    "của", "không", "hay", "quá", "thật", "một", "những", "rất", "đẹp", "tốt",
+    "tuyệt", "người", "được", "còn", "đã", "và", "là", "có", "với", "này", "đó",
+    "tôi", "bạn", "em", "anh", "chị", "chúng", "nhưng", "vì", "nên", "thì", "mà",
+    # ASCII-only (teencode)
+    "cua", "khong", "hay", "qua", "that", "mot", "nhung", "rat", "dep", "tot",
+    "tuyet", "nguoi", "duoc", "con", "da", "va", "la", "co", "voi", "nay", "do",
+    "toi", "ban", "em", "anh", "chi", "chung", "nhung", "vi", "nen", "thi", "ma",
+    "khong", "nghe", "hat", "xem", "bai", "bai", "cua", "rat", "gioi", "lam",
+})
+
+
 @lru_cache(maxsize=4096)
 def detect_language(text: str) -> str:
     """Return one of VIETNAMESE / ENGLISH / OTHER.
 
-    Uses fastText when available; falls back to the diacritic heuristic.
+    Uses fastText when available; falls back to heuristics (diacritics OR
+    common Vietnamese stopwords for teencode/no-diacritic text).
     Result is cached (social streams have heavy duplication).
     """
     if not text or not text.strip():
@@ -67,11 +85,19 @@ def detect_language(text: str) -> str:
                 return EN
             return OTHER
         except Exception:
-            pass  # fall through to heuristic
+            pass  # fall through to heuristics
 
-    # Heuristic: Vietnamese diacritics are a strong signal.
+    # Heuristic 1: Vietnamese diacritics are a strong signal.
     if detect_vietnamese(text):
         return VN
+
+    # Heuristic 2: teencode / no-diacritic VN — count common VN words.
+    # Only triggers when there are several (avoid false positives on short EN).
+    words = set(re.findall(r"[a-zà-ỹ]+", text.lower()))
+    hits = len(words & _VIET_STOPWORDS)
+    if len(words) >= 2 and hits >= max(2, len(words) // 3):
+        return VN
+
     return EN  # default to English for unaccented text
 
 
