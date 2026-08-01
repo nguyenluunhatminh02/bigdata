@@ -69,11 +69,24 @@ def make_producer(
     use_avro: bool = False,
     schema_registry_url: str = "",
     value_schema: object = None,
+    security_protocol: str | None = None,
+    sasl_mechanism: str | None = None,
+    sasl_username: str | None = None,
+    sasl_password: str | None = None,
 ) -> KafkaProducer:
     """Create a KafkaProducer with sensible defaults.
 
-    Supports optional Avro / Schema Registry (experimental).
+    Supports optional Avro / Schema Registry (experimental) and SASL/SSL auth
+    for managed Kafka (Confluent Cloud). Auth settings fall back to env vars:
+        KAFKA_SECURITY_PROTOCOL, KAFKA_SASL_MECHANISM,
+        KAFKA_SASL_USERNAME, KAFKA_SASL_PASSWORD
     """
+    # Resolve auth from env if not passed explicitly (cloud migration, Phase 5)
+    security_protocol = security_protocol or os.getenv("KAFKA_SECURITY_PROTOCOL")
+    sasl_mechanism = sasl_mechanism or os.getenv("KAFKA_SASL_MECHANISM")
+    sasl_username = sasl_username or os.getenv("KAFKA_SASL_USERNAME")
+    sasl_password = sasl_password or os.getenv("KAFKA_SASL_PASSWORD")
+
     if use_avro and schema_registry_url and value_schema:
         # Avro path (currently only used by simulated_producer)
         try:
@@ -82,14 +95,22 @@ def make_producer(
 
             parsed = value_schema if isinstance(value_schema, str) else json.dumps(value_schema)
             schema = avro.schema.Parse(parsed)
+            avro_config: dict = {
+                "bootstrap.servers": bootstrap,
+                "schema.registry.url": schema_registry_url,
+                "acks": "all",
+                "retries": 3,
+                "compression.type": "gzip",
+            }
+            if security_protocol and sasl_username and sasl_password:
+                avro_config.update({
+                    "security.protocol": security_protocol,
+                    "sasl.mechanism": sasl_mechanism or "PLAIN",
+                    "sasl.username": sasl_username,
+                    "sasl.password": sasl_password,
+                })
             producer: KafkaProducer = AvroProducer(  # type: ignore[no-redef]
-                {
-                    "bootstrap.servers": bootstrap,
-                    "schema.registry.url": schema_registry_url,
-                    "acks": "all",
-                    "retries": 3,
-                    "compression.type": "gzip",
-                },
+                avro_config,
                 default_value_schema=schema,
             )
         except ImportError:
@@ -99,18 +120,26 @@ def make_producer(
             use_avro = False  # fall through to JSON
 
     if not use_avro:
-        producer = KafkaProducer(
-            bootstrap_servers=bootstrap,
-            value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
-            acks="all",
-            retries=3,
-            retry_backoff_ms=200,
-            max_in_flight_requests_per_connection=1,
-            linger_ms=10,
-            batch_size=32768,
-            compression_type="gzip",
-            request_timeout_ms=30000,
-        )
+        producer_config: dict = {
+            "bootstrap_servers": bootstrap,
+            "value_serializer": lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
+            "acks": "all",
+            "retries": 3,
+            "retry_backoff_ms": 200,
+            "max_in_flight_requests_per_connection": 1,
+            "linger_ms": 10,
+            "batch_size": 32768,
+            "compression_type": "gzip",
+            "request_timeout_ms": 30000,
+        }
+        if security_protocol and sasl_username and sasl_password:
+            producer_config.update({
+                "security_protocol": security_protocol,
+                "sasl_mechanism": sasl_mechanism or "PLAIN",
+                "sasl_plain_username": sasl_username,
+                "sasl_plain_password": sasl_password,
+            })
+        producer = KafkaProducer(**producer_config)
 
     _KAFKA_PRODUCERS.append(producer)
     return producer
