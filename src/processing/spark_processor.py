@@ -60,6 +60,10 @@ ES_PORT         = os.getenv("ES_PORT", "9200")
 ES_INDEX        = os.getenv("ES_INDEX", "reddit_sentiment_index")
 DLQ_TOPIC       = os.getenv("DLQ_TOPIC", "dead-letter-queue")
 
+# ES auth (Phase 6) — set ES_USERNAME/ES_PASSWORD when xpack is enabled.
+ES_USERNAME = os.getenv("ES_USERNAME", "")
+ES_PASSWORD = os.getenv("ES_PASSWORD", "")
+
 # Configurable batch interval (default 5 seconds)
 BATCH_INTERVAL = os.getenv("BATCH_INTERVAL", "5 seconds")
 
@@ -218,7 +222,7 @@ def write_batch(batch_df, batch_id):
 
     # --- Elasticsearch hot storage (upsert) ---
     try:
-        (
+        es_writer = (
             batch_df.write
             .format("org.elasticsearch.spark.sql")
             .option("es.nodes", ES_HOST)
@@ -229,9 +233,13 @@ def write_batch(batch_df, batch_id):
             .option("es.index.auto.create", "true")
             .option("es.batch.size.entries", "1000")
             .option("es.batch.size.bytes", "5mb")
-            .mode("append")
-            .save()
         )
+        if ES_USERNAME and ES_PASSWORD:
+            es_writer = es_writer \
+                .option("es.net.http.auth.user", ES_USERNAME) \
+                .option("es.net.http.auth.pass", ES_PASSWORD) \
+                .option("es.net.ssl.cert.allow.self.signed", "true")
+        es_writer.mode("append").save()
         logger.info("Batch %d: ES write OK (%d rows)", batch_id, record_count)
     except Exception as exc:
         logger.error("Batch %d: ES write FAILED - %s", batch_id, exc)

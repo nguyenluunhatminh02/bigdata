@@ -59,6 +59,16 @@ POLL_INTERVAL   = float(os.getenv("POLL_INTERVAL", "2.0"))
 ANOMALY_WINDOW  = int(os.getenv("ANOMALY_WINDOW", "30"))
 ANOMALY_ZSCORE  = float(os.getenv("ANOMALY_ZSCORE", "2.5"))
 
+# --- Auth (Phase 6: env-driven, off by default for local dev) -----------------
+# Set DASHBOARD_AUTH=on and DASHBOARD_TOKEN=<secret> to require a bearer token
+# on REST + WS handshake (cloud deployment). Local demo stays open.
+DASHBOARD_AUTH = os.getenv("DASHBOARD_AUTH", "off").lower() in ("1", "true", "yes", "on")
+DASHBOARD_TOKEN = os.getenv("DASHBOARD_TOKEN", "")
+
+# ES basic auth (Phase 6): set ES_USERNAME/ES_PASSWORD when xpack enabled.
+ES_USERNAME = os.getenv("ES_USERNAME", "")
+ES_PASSWORD = os.getenv("ES_PASSWORD", "")
+
 # Validate ES_URL format
 _parsed = parse.urlparse(_raw_es_url)
 if not _parsed.scheme or not _parsed.netloc:
@@ -96,27 +106,39 @@ _client_peak = 0  # track peak concurrent WebSocket clients
 # ---------------------------------------------------------------------------
 # Elasticsearch helpers
 # ---------------------------------------------------------------------------
+def _es_headers() -> dict:
+    """Headers for ES calls, including basic auth when configured."""
+    headers: dict = {}
+    if ES_USERNAME:
+        import base64
+        token = base64.b64encode(f"{ES_USERNAME}:{ES_PASSWORD}".encode()).decode()
+        headers["Authorization"] = f"Basic {token}"
+    return headers
+
+
 def es_post(path: str, body: dict) -> dict:
     """POST to ES with connection pooling when urllib3 is available."""
     url = f"{ES_URL}/{path}"
+    headers = {"Content-Type": "application/json", **_es_headers()}
     if _es_http is not None:
         resp = _es_http.request(
             "POST", url,
             body=json.dumps(body).encode(),
-            headers={"Content-Type": "application/json"},
+            headers=headers,
         )
         return json.loads(resp.data)
-    req = Request(url, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"})
+    req = Request(url, data=json.dumps(body).encode(), headers=headers)
     with urlopen(req, timeout=10) as resp:
         return json.loads(resp.read())
 
 def es_get(path: str) -> dict:
     """GET from ES with connection pooling when urllib3 is available."""
     url = f"{ES_URL}/{path}"
+    headers = _es_headers()
     if _es_http is not None:
-        resp = _es_http.request("GET", url)
+        resp = _es_http.request("GET", url, headers=headers)
         return json.loads(resp.data)
-    req = Request(url)
+    req = Request(url, headers=headers)
     with urlopen(req, timeout=10) as resp:
         return json.loads(resp.read())
 
@@ -401,6 +423,18 @@ from websockets.server import serve
 
 async def ws_handler(ws):
     global _client_peak
+
+    # Auth gate on WebSocket handshake (when enabled)
+    if DASHBOARD_AUTH:
+        try:
+            headers = dict(getattr(ws, "request_headers", {}) or {})
+        except Exception:
+            headers = {}
+        if not _auth_ok(headers):
+            logger.warning("WS handshake rejected: missing/invalid token")
+            await ws.close(code=4401, reason="unauthorized")
+            return
+
     connected.add(ws)
     _client_peak = max(_client_peak, len(connected))
     try:
@@ -467,11 +501,24 @@ MIME_TYPES = {
     ".woff2": "font/woff2",
 }
 
+def _auth_ok(headers: dict) -> bool:
+    """Check bearer token on REST/WS handshake. Open when auth is disabled."""
+    if not DASHBOARD_AUTH:
+        return True
+    auth = headers.get("Authorization", "")
+    expected = f"Bearer {DASHBOARD_TOKEN}"
+    return auth == expected
+
 async def http_handler(path, request_headers):
-    # Skip WebSocket upgrade requests
+    # Skip WebSocket upgrade requests (auth handled in ws_handler handshake)
     upgrade = request_headers.get("Upgrade", "").lower()
     if upgrade == "websocket":
         return None
+
+    # Auth gate: protect REST API + frontend when enabled
+    if DASHBOARD_AUTH and not _auth_ok(request_headers):
+        return (401, [("Content-Type", "application/json")],
+                json.dumps({"error": "unauthorized"}).encode())
 
     # API routes
     if path == "/api/health":

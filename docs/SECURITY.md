@@ -37,18 +37,31 @@ All sensitive credentials are stored in a `.env` file at the project root, which
 
 ### TLS / Encryption
 - Current deployment does not enable TLS for inter-service communication
-- Elasticsearch `xpack.security` is disabled -- the cluster is accessible within the Docker network without authentication
-- Kafka uses `PLAINTEXT` listeners
-- For production deployments, enable:
-  - Elasticsearch TLS + authentication
-  - Kafka SSL listeners
-  - TLS termination on the dashboard ingress
+- Elasticsearch `xpack.security` is **off by default** for local dev; enable via
+  `ES_AUTH=true` + `ELASTIC_PASSWORD` in `.env` (Phase 6). When on, all clients
+  (spark writer, dashboard, alerting, kibana) send HTTP Basic auth from
+  `ES_USERNAME`/`ES_PASSWORD`.
+- Kafka uses `PLAINTEXT` locally; the cloud path (Confluent Cloud) uses
+  `SASL_SSL` + PLAIN credentials (Phase 5).
+
+### Phase 6 Security Posture (production / cloud)
+
+| Layer | Control | Config |
+|---|---|---|
+| Elasticsearch | xpack auth (off by default) | `ES_AUTH=true`, `ELASTIC_PASSWORD` |
+| Dashboard REST+WS | Bearer token (401 / WS 4401) | `DASHBOARD_AUTH=on`, `DASHBOARD_TOKEN` |
+| Grafana | admin password from env, anonymous off | `GRAFANA_PASSWORD` |
+| Kafka (cloud) | SASL_SSL + PLAIN | `KAFKA_SECURITY_PROTOCOL/SASL_*` |
+| TLS ingress | Caddy + Let's Encrypt | `deploy/cloud/Caddyfile`, `deploy/cloud/TLS.md` |
+| Secrets | gitleaks in CI + `.env` gitignored | `.gitleaks.toml`, `ci.yml` |
+| NLP service | bearer token when public (Phase 6) | same `DASHBOARD_TOKEN` gate |
 
 ### Production Recommendations
-1. Switch Kafka listeners to `SASL_SSL` or at minimum `SSL`
-2. Enable Elasticsearch security features (`xpack.security.enabled: true`)
-3. Place the dashboard behind a reverse proxy with TLS termination
-4. Restrict host port mappings to only what is necessary
+1. Switch Kafka listeners to `SASL_SSL` (cloud) or at minimum `SSL` (self-hosted)
+2. Enable Elasticsearch security (`ES_AUTH=true` + strong `ELASTIC_PASSWORD`)
+3. Place the dashboard behind Caddy with TLS termination + `DASHBOARD_AUTH=on`
+4. Restrict host port mappings to only what is necessary; keep ES/Kafka internal-only
+5. Never commit `.env`; run `gitleaks detect` before pushing (CI enforces)
 
 ## Data Encryption
 

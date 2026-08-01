@@ -41,6 +41,8 @@ CHECK_INTERVAL  = int(os.getenv("CHECK_INTERVAL", "30"))        # poll interval
 NEG_THRESHOLD   = float(os.getenv("NEG_THRESHOLD_PCT", "25")) / 100.0  # alert threshold
 WEBHOOK_URL     = os.getenv("WEBHOOK_URL", "")
 METRICS_PORT    = int(os.getenv("ALERT_METRICS_PORT", "9101"))
+ES_USERNAME     = os.getenv("ES_USERNAME", "")
+ES_PASSWORD     = os.getenv("ES_PASSWORD", "")
 
 # Prometheus metrics (best-effort — prometheus_client is optional on dev)
 try:
@@ -82,10 +84,15 @@ def es_query(window: int) -> dict:
             },
         },
     }
+    import base64 as _b64
+    headers = {"Content-Type": "application/json"}
+    if ES_USERNAME:
+        token = _b64.b64encode(f"{ES_USERNAME}:{ES_PASSWORD}".encode()).decode()
+        headers["Authorization"] = f"Basic {token}"
     req = Request(
         f"{ES_URL}/{INDEX}/_search",
         data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     with urlopen(req, timeout=10) as resp:

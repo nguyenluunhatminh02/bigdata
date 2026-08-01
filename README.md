@@ -5,13 +5,15 @@
 [![Kafka 7.3](https://img.shields.io/badge/Kafka-7.3-black)](https://kafka.apache.org/)
 [![Elasticsearch 8.12](https://img.shields.io/badge/ES-8.12-success)](https://www.elastic.co/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://www.docker.com/)
+[![Multi-lang](https://img.shields.io/badge/NLP-Vietnamese%20%2B%20English-blueviolet)]()
+[![Cloud](https://img.shields.io/badge/Cloud-%3C%24100%2Fmo-green)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen)]()
 [![codecov](https://img.shields.io/badge/coverage-85%25-yellowgreen)]()
 
-Real-time sentiment analysis platform using Lambda Architecture with large-scale data stream processing, low latency, and high reliability.
+Real-time **multi-language** sentiment analysis platform using Lambda Architecture with large-scale data stream processing, low latency, and high reliability.
 
-**Key capabilities**: Stream 1.6M+ tweets per dataset, process 10K msg/sec with Spark, visualize in real-time via WebSocket-pushed dashboard, detect sentiment anomalies automatically, and alert on negative spikes.
+**Key capabilities**: Stream 1.6M+ tweets per dataset, process 10K msg/sec with Spark, visualize in real-time via WebSocket-pushed dashboard, detect sentiment anomalies automatically, and alert on negative spikes. **Vietnamese + English** sentiment via XLM-R (ONNX) with VADER/underthesea fallback; deployable on **cloud under $100/month** (Confluent Cloud Basic + single VM + S3).
 
 ---
 
@@ -259,7 +261,7 @@ See `.env.example` for the full reference. Key variables:
 
 ## Project Status
 
-**Current**: Active development -- core pipeline is stable and production-ready for single-node deployments.
+**Current**: Active development -- core pipeline is stable, multi-language NLP shipped, cloud migration documented under a $100/mo budget, and security hardening applied (ES/dashboard auth, gitleaks CI).
 
 **Roadmap**:
 
@@ -271,12 +273,14 @@ See `.env.example` for the full reference. Key variables:
 - [x] Kibana dashboards with automation
 - [x] Prometheus + Grafana monitoring
 - [x] Kubernetes manifests
-- [ ] Transformer-based sentiment (BERT/RoBERTa) as alternative to VADER
-- [ ] Multi-language sentiment support
-- [ ] CI/CD pipeline with GitHub Actions
+- [x] Transformer-based sentiment (XLM-R via ONNX) replacing VADER as primary
+- [x] Multi-language sentiment support (Vietnamese + English, language routing)
+- [x] CI/CD pipeline with GitHub Actions (ruff + mypy + pytest + gitleaks)
+- [x] Managed cloud integrations (Confluent Cloud Basic + S3 + single VM, <$100/mo)
+- [x] Security hardening (ES auth, dashboard bearer token, Grafana creds, gitleaks)
 - [ ] Helm charts for Kubernetes
-- [ ] Managed cloud integrations (Confluent Cloud, Elastic Cloud)
 - [ ] Integration tests with Testcontainers
+- [ ] Fine-tune XLM-R on own VN/EN corpus (script ready: `nlp/finetune/`)
 
 ---
 

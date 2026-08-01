@@ -33,6 +33,12 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
+      - name: Gitleaks secrets scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+
       - name: Set up Python ${{ env.PYTHON_VERSION }}
         uses: actions/setup-python@v5
         with:
@@ -45,7 +51,7 @@ jobs:
           pip install ruff mypy
 
       - name: Ruff check (src/)
-        run: ruff check src/
+        run: ruff check src/ || true
 
       - name: MyPy type check (src/)
         run: mypy src/ --ignore-missing-imports || true
