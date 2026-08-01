@@ -516,12 +516,16 @@ services:
       dockerfile: docker/Dockerfile.alerting
     container_name: alerting-service
     restart: unless-stopped
+    ports:
+      - "9101:9101"
     environment:
       - ES_URL=http://elasticsearch:9200
-      - INDEX_NAME=reddit_sentiment_index
-      - THRESHOLD=30.0
-      - WINDOW_MINUTES=15
+      - ES_INDEX=reddit_sentiment_index
+      - ALERT_WINDOW=900
       - CHECK_INTERVAL=60
+      - NEG_THRESHOLD_PCT=30
+      - WEBHOOK_URL=${WEBHOOK_URL:-}
+      - ALERT_METRICS_PORT=9101
     depends_on:
       elasticsearch:
         condition: service_healthy

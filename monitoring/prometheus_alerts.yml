@@ -114,3 +114,55 @@ groups:
             for the last 5 minutes. The pipeline may be stalled
             at Kafka, Spark, or the ES exporter.
             Check connector health and upstream producers.
+
+      # -----------------------------------------------------------------------
+      # NLP MODEL UNAVAILABLE — sentiment service is serving fallback only
+      # -----------------------------------------------------------------------
+      - alert: NlpModelUnavailable
+        expr: |
+          sum(increase(nlp_fallback_total{reason="model_unavailable"}[10m])) > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "NLP sentiment model unavailable — serving fallback"
+          description: >
+            The NLP service handled requests via the fallback chain
+            (model_unavailable) in the last 10 minutes. Check that the
+            ONNX model artifact exists at nlp/models/xlmr-int8.onnx
+            and the service restarted after adding it.
+
+      # -----------------------------------------------------------------------
+      # HIGH FALLBACK RATE — sentiment scoring degraded (model errors / timeouts)
+      # -----------------------------------------------------------------------
+      - alert: NlpFallbackHigh
+        expr: |
+          (
+            sum(rate(nlp_fallback_total[10m]))
+            /
+            max(1, sum(rate(sentiment_requests_total[10m])))
+          ) > 0.5
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Sentiment scoring heavily degraded (fallback rate > 50%)"
+          description: >
+            More than 50% of recent sentiment requests were served by the
+            fallback chain instead of the XLM-R model. Investigate the NLP
+            service (model load, ONNX runtime, memory).
+
+      # -----------------------------------------------------------------------
+      # NEGATIVE SENTIMENT SPIKE (via consolidated alerting daemon)
+      # -----------------------------------------------------------------------
+      - alert: NegativeSentimentSpike
+        expr: |
+          sentiment_neg_ratio{language="all"} > 0.5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Negative sentiment ratio exceeds 50%"
+          description: >
+            Negative sentiment ratio in the alerting window reached
+            {{ $value | humanize }}%. Consider a brand-safety investigation.

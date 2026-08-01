@@ -1,18 +1,12 @@
 """
-Tests for alerting modules:
+Tests for the consolidated alerting daemon: src/alerting/sentiment_alert.py.
 
-  - src/alerting/sentiment_alert.py   (ES query + alert loop)
-  - alerting/alert_service.py         (threshold check + webhook dispatch)
-
-Both modules are tested with fully mocked ES connections (urlopen).
-
-Run:
-    pytest tests/test_alerting.py -v --tb=short
+Covers: es_query parsing, process_alert_check threshold logic, webhook dispatch.
+All ES calls are mocked via urlopen.
 """
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 import sys
@@ -28,11 +22,8 @@ for _p in [_src, _root]:
         sys.path.insert(0, _p)
 
 
-# =============================================================================
-# Import modules
-# =============================================================================
-
-# sentiment_alert.py (under src/) — normal import
+# Consolidated alerting daemon (was sentiment_alert.py + alert_service.py)
+import src.alerting.sentiment_alert as _as
 from src.alerting.sentiment_alert import es_query as sa_es_query
 from src.alerting.sentiment_alert import (
     NEG_THRESHOLD,
@@ -41,17 +32,9 @@ from src.alerting.sentiment_alert import (
     INDEX,
 )
 
-# alert_service.py (at project root) — use importlib to avoid package-name clash
-_alert_spec = importlib.util.spec_from_file_location(
-    "alert_service",
-    os.path.join(_root, "alerting", "alert_service.py"),
-)
-_as = importlib.util.module_from_spec(_alert_spec)
-_alert_spec.loader.exec_module(_as)
-
 
 # =============================================================================
-# 1. sentiment_alert — es_query
+# 1. es_query — ES aggregation parsing
 # =============================================================================
 
 
@@ -110,129 +93,88 @@ class TestSentimentAlertEsQuery:
         mock_resp.read.return_value = json.dumps({}).encode()
 
         with patch("src.alerting.sentiment_alert.urlopen", return_value=mock_resp):
-            result = sa_es_query(window=60)
-
-        # Should not crash; aggregations may be missing
-        assert result == {}
+            result = sa_es_query(window=120)
+        assert "aggregations" not in result or result.get("aggregations", {}).get("total", {}).get("value", 0) == 0
 
 
 # =============================================================================
-# 2. alert_service — process_alert_check
+# 2. process_alert_check — threshold evaluation
 # =============================================================================
 
 
-class TestAlertServiceCheck:
-    def _make_mock_es(self, neg: int, pos: int, neu: int) -> dict:
-        """Create a mock ES aggregation response."""
+class TestProcessAlertCheck:
+    @staticmethod
+    def _es_response(neg: int, pos: int, neu: int) -> dict:
+        """Build an es_query-shaped response."""
         return {
-            "hits": {"total": {"value": neg + pos + neu}},
             "aggregations": {
-                "sentiments": {
+                "total": {"value": neg + pos + neu},
+                "labels": {
                     "buckets": [
                         {"key": "NEGATIVE", "doc_count": neg},
                         {"key": "POSITIVE", "doc_count": pos},
                         {"key": "NEUTRAL", "doc_count": neu},
                     ]
-                }
-            },
+                },
+            }
         }
 
     def test_alert_threshold_triggered(self):
         """Alert fires when negative ratio exceeds threshold (30%)."""
-        es_data = self._make_mock_es(neg=40, pos=30, neu=30)  # 40% negative
-        with patch.object(_as, "query_elasticsearch_sentiment", return_value=es_data):
+        es_data = self._es_response(neg=40, pos=30, neu=30)  # 40% negative
+        with patch.object(_as, "es_query", return_value=es_data):
             with patch.object(_as, "send_webhook_alert") as mock_webhook:
-                _as.process_alert_check(
+                result = _as.process_alert_check(
                     es_url="http://test:9200",
                     index_name="test_idx",
-                    threshold=30.0,  # 30%
+                    threshold=30.0,
                     window_minutes=15,
                     webhook_url="http://hooks.test/alert",
                 )
-                mock_webhook.assert_called_once()
+                assert result is not None
+                assert result["type"] == "negative_spike"
 
     def test_alert_threshold_not_triggered(self):
         """No alert when negative ratio is below threshold."""
-        es_data = self._make_mock_es(neg=10, pos=60, neu=30)  # 10% negative
-        with patch.object(_as, "query_elasticsearch_sentiment", return_value=es_data):
+        es_data = self._es_response(neg=10, pos=60, neu=30)  # 10% negative
+        with patch.object(_as, "es_query", return_value=es_data):
             with patch.object(_as, "send_webhook_alert") as mock_webhook:
-                _as.process_alert_check(
+                result = _as.process_alert_check(
                     es_url="http://test:9200",
                     index_name="test_idx",
                     threshold=30.0,
                     window_minutes=15,
                     webhook_url="http://hooks.test/alert",
                 )
-                mock_webhook.assert_not_called()
+                assert result is None
 
     def test_alert_no_data(self):
         """Empty ES response is handled without error."""
-        with patch.object(_as, "query_elasticsearch_sentiment", return_value={}):
+        with patch.object(_as, "es_query", return_value={}):
             # Should not raise
-            _as.process_alert_check(
+            result = _as.process_alert_check(
                 es_url="http://test:9200",
                 index_name="test_idx",
                 threshold=30.0,
                 window_minutes=15,
             )
+            assert result is None
 
     def test_alert_zero_total(self):
         """Total count of 0 is handled gracefully (no threshold eval)."""
-        es_data = {
-            "hits": {"total": {"value": 0}},
-            "aggregations": {
-                "sentiments": {"buckets": []}
-            },
-        }
-        with patch.object(_as, "query_elasticsearch_sentiment", return_value=es_data):
-            # Should log "Total posts in window: 0" but not raise
-            _as.process_alert_check(
+        es_data = {"aggregations": {"total": {"value": 0}, "labels": {"buckets": []}}}
+        with patch.object(_as, "es_query", return_value=es_data):
+            result = _as.process_alert_check(
                 es_url="http://test:9200",
                 index_name="test_idx",
                 threshold=30.0,
                 window_minutes=15,
             )
-
-    def test_alert_no_webhook_url(self):
-        """Alert without webhook URL does not call send_webhook_alert."""
-        es_data = self._make_mock_es(neg=50, pos=25, neu=25)  # 50% > 30%
-        with patch.object(_as, "query_elasticsearch_sentiment", return_value=es_data):
-            with patch.object(_as, "send_webhook_alert") as mock_webhook:
-                _as.process_alert_check(
-                    es_url="http://test:9200",
-                    index_name="test_idx",
-                    threshold=30.0,
-                    window_minutes=15,
-                    # webhook_url omitted
-                )
-                mock_webhook.assert_not_called()
-
-    def test_alert_fallback_query_on_empty_window(self):
-        """When window query returns 0 hits, the fallback (no range) is used."""
-        # First call returns 0 hits, second call returns data
-        empty_resp = {
-            "hits": {"total": {"value": 0}},
-            "aggregations": {},
-        }
-        data_resp = self._make_mock_es(neg=50, pos=25, neu=25)
-
-        mock_resp_empty = MagicMock()
-        mock_resp_empty.read.return_value = json.dumps(empty_resp).encode()
-        mock_resp_data = MagicMock()
-        mock_resp_data.read.return_value = json.dumps(data_resp).encode()
-
-        with patch("urllib.request.urlopen", side_effect=[mock_resp_empty, mock_resp_data]):
-            # Should not raise; fallback query was executed
-            _as.process_alert_check(
-                es_url="http://test:9200",
-                index_name="test_idx",
-                threshold=30.0,
-                window_minutes=15,
-            )
+            assert result is None
 
 
 # =============================================================================
-# 3. alert_service — send_webhook_alert
+# 3. send_webhook_alert
 # =============================================================================
 
 
@@ -242,94 +184,44 @@ class TestSendWebhookAlert:
         mock_resp = MagicMock()
         mock_resp.status = 200
 
-        with patch("urllib.request.urlopen", return_value=mock_resp) as mk:
-            _as.send_webhook_alert(
-                webhook_url="http://hooks.test/alert",
-                header="ALERT: Negative Sentiment Spike",
-                status_msg="Total: 100 | NEGATIVE: 40 (40.0%)",
-                pct_negative=40.0,
-                total_count=100,
-            )
+        with patch("src.alerting.sentiment_alert.urlopen", return_value=mock_resp) as mk:
+            with patch.object(_as, "WEBHOOK_URL", "http://hooks.test/alert"):
+                ok = _as.send_webhook_alert(
+                    header="ALERT: Negative Sentiment Spike",
+                    status_msg="Total: 100 | NEGATIVE: 40 (40.0%)",
+                    neg_ratio=40.0,
+                    total_count=100,
+                )
+                assert ok is True
 
         mk.assert_called_once()
         req = mk.call_args[0][0]
-
-        # Verify the request target
         assert req.full_url == "http://hooks.test/alert"
 
-        # Verify payload structure
         payload = json.loads(req.data)
-        assert payload["username"] == "Kibana Sentiment Alert Bot"
         assert "ALERT: Negative Sentiment Spike" in payload["content"]
-
-        # Verify embed fields
         embeds = payload["embeds"]
         assert len(embeds) == 1
         assert embeds[0]["color"] == 15158332  # Red
         fields = {f["name"]: f["value"] for f in embeds[0]["fields"]}
         assert fields["Negative Ratio"] == "40.00%"
-        assert fields["Total Window Volume"] == "100"
+        assert fields["Window Volume"] == "100"
+
+    def test_webhook_no_url(self):
+        """No webhook URL configured → no request, returns False."""
+        with patch.object(_as, "WEBHOOK_URL", ""):
+            with patch("src.alerting.sentiment_alert.urlopen") as mk:
+                ok = _as.send_webhook_alert(
+                    header="ALERT", status_msg="test", neg_ratio=50.0, total_count=10
+                )
+                assert ok is False
+                mk.assert_not_called()
 
     def test_webhook_send_network_error(self):
         """A network error during webhook send should not raise (logged)."""
-        with patch("urllib.request.urlopen", side_effect=Exception("Timeout")):
-            # Should not raise; error is logged inside send_webhook_alert
-            _as.send_webhook_alert(
-                webhook_url="http://hooks.test/alert",
-                header="ALERT",
-                status_msg="test",
-                pct_negative=50.0,
-                total_count=10,
-            )
-
-
-# =============================================================================
-# 4. alert_service — query_elasticsearch_sentiment
-# =============================================================================
-
-
-class TestQueryElasticsearchSentiment:
-    def test_query_returns_aggregations(self):
-        """ES aggregation response is parsed correctly."""
-        es_data = {
-            "hits": {"total": {"value": 100}},
-            "aggregations": {
-                "sentiments": {
-                    "buckets": [
-                        {"key": "POSITIVE", "doc_count": 60},
-                        {"key": "NEGATIVE", "doc_count": 25},
-                        {"key": "NEUTRAL", "doc_count": 15},
-                    ]
-                }
-            },
-        }
-        mock_resp = MagicMock()
-        mock_resp.__enter__.return_value = mock_resp
-        mock_resp.read.return_value = json.dumps(es_data).encode()
-
-        with patch("urllib.request.urlopen", return_value=mock_resp) as mk:
-            result = _as.query_elasticsearch_sentiment(
-                es_url="http://test:9200",
-                index_name="test_idx",
-                window_minutes=15,
-            )
-
-        # Verify URL construction
-        req = mk.call_args[0][0]
-        assert "test:9200/test_idx/_search" in req.full_url
-
-        # Verify result parsing
-        buckets = result["aggregations"]["sentiments"]["buckets"]
-        counts = {b["key"]: b["doc_count"] for b in buckets}
-        assert counts["POSITIVE"] == 60
-        assert counts["NEGATIVE"] == 25
-
-    def test_query_handles_connection_error(self):
-        """Connection error returns empty dict, doesn't crash."""
-        with patch("urllib.request.urlopen", side_effect=Exception("Connection refused")):
-            result = _as.query_elasticsearch_sentiment(
-                es_url="http://test:9200",
-                index_name="test_idx",
-                window_minutes=15,
-            )
-        assert result == {}
+        with patch.object(_as, "WEBHOOK_URL", "http://hooks.test/alert"):
+            with patch("src.alerting.sentiment_alert.urlopen", side_effect=Exception("Timeout")):
+                ok = _as.send_webhook_alert(
+                    header="ALERT", status_msg="test", neg_ratio=50.0, total_count=10
+                )
+                assert ok is False

@@ -2,11 +2,15 @@ FROM python:3.10-slim
 
 WORKDIR /app
 
-# Install Python dependencies from pinned requirements
-COPY docker/alerting-requirements.txt /tmp/alerting-requirements.txt
-RUN pip install --no-cache-dir -r /tmp/alerting-requirements.txt && \
-    rm -f /tmp/alerting-requirements.txt
+# Consolidated alerting daemon deps
+RUN pip install --no-cache-dir prometheus_client requests
 
-COPY alerting/alert_service.py /app/alerting/alert_service.py
+# Canonical alerting module (under src/ package)
+COPY src/alerting/sentiment_alert.py /app/src/alerting/sentiment_alert.py
+COPY src/alerting/__init__.py /app/src/alerting/__init__.py
+COPY src/__init__.py /app/src/__init__.py
 
-CMD ["python", "-m", "alerting.alert_service", "--es-url", "http://elasticsearch:9200", "--index", "reddit_sentiment_index", "--threshold", "30.0", "--interval", "60"]
+# Expose Prometheus metrics
+EXPOSE 9101
+
+CMD ["python", "-m", "src.alerting.sentiment_alert"]

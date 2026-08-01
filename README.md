@@ -185,9 +185,12 @@ bigdata/
 │   └── alerting/               # Sentiment alerting
 │       └── sentiment_alert.py
 ├── nlp/
-│   └── sentiment_service.py    # FastAPI NLP microservice (port 8000)
-├── alerting/
-│   └── alert_service.py        # Threshold monitoring daemon
+│   ├── sentiment_service.py    # FastAPI NLP microservice (port 8000)
+│   ├── preprocess.py           # Shared Unicode-safe cleaner (Spark + FastAPI)
+│   ├── language_router.py      # VN/EN language detection
+│   ├── fallback.py             # VADER (EN) / underthesea (VN) fallback
+│   ├── model_loader.py         # ONNX XLM-R model loader
+│   └── finetune/               # Fine-tune + evaluate scripts
 ├── docker/
 │   ├── Dockerfile.sentiment    # FastAPI container
 │   ├── Dockerfile.alerting     # Alerting container

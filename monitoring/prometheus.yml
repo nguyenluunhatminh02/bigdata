@@ -157,6 +157,19 @@ scrape_configs:
           component: "health"
 
   # ---------------------------------------------------------------------------
+  # Alerting Service — consolidated sentiment alerting daemon metrics
+  # ---------------------------------------------------------------------------
+  - job_name: "alerting-service"
+    scrape_interval: 15s
+    scrape_timeout: 5s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["alerting-service:9101"]
+        labels:
+          service: "alerting"
+          component: "sentiment"
+
+  # ---------------------------------------------------------------------------
   # AlertManager — alertmanager's own metrics (firing alerts, notification stats)
   # ---------------------------------------------------------------------------
   - job_name: "alertmanager"

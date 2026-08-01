@@ -176,7 +176,7 @@ Single Python server that serves both HTTP (REST + static files) and WebSocket o
 
 ### 7. Alerting Service
 
-**File**: `alerting/alert_service.py`
+**File**: `src/alerting/sentiment_alert.py`
 
 Daemon that polls Elasticsearch every 60 seconds. When the negative sentiment ratio exceeds a threshold (default 30% within a 15-minute window), it:
 

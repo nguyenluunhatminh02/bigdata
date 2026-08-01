@@ -262,14 +262,14 @@ Import custom dashboards from `monitoring/grafana-dashboard.json`.
 
 ### Alerting Service
 
-The standalone alerting service (`alerting/alert_service.py`) queries Elasticsearch and fires webhooks:
+The standalone alerting service (`src/alerting/sentiment_alert.py`) queries Elasticsearch and fires webhooks:
 
 ```bash
 # Run inside Docker (default)
 docker compose up -d alerting-service
 
 # Run manually
-python alerting/alert_service.py \
+python src/alerting/sentiment_alert.py \
     --es-url http://localhost:9200 \
     --index reddit_sentiment_index \
     --threshold 30.0 \

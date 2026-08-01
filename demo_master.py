@@ -80,7 +80,7 @@ def test_alerting_engine():
     print("="*70)
     
     try:
-        from alerting.alert_service import process_alert_check
+        from src.alerting.sentiment_alert import process_alert_check
         process_alert_check(
             es_url="http://localhost:9200",
             index_name="reddit_sentiment_index",
