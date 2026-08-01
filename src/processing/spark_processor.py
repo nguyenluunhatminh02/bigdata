@@ -25,14 +25,21 @@ import atexit
 
 from pyspark.sql import SparkSession
 from pyspark.sql.functions import (
-    col, from_json, regexp_replace, lower, when, concat_ws
+    col, from_json, concat_ws, udf
 )
 from pyspark.sql.types import (
     StructType, StructField, StringType, DoubleType, TimestampType
 )
-from pyspark.sql.functions import pandas_udf
 from pyspark.ml.feature import Tokenizer, StopWordsRemover
 import pandas as pd
+
+# Ensure project root on sys.path so `nlp.*` / `src.*` imports resolve in executors
+_src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+if _src_root not in sys.path:
+    sys.path.insert(0, _src_root)
+
+from src.processing.nlp_client import get_client
+from nlp.preprocess import clean_text as _clean_text
 
 logging.basicConfig(
     level=logging.INFO,
@@ -97,22 +104,33 @@ schema = StructType([
 
 
 # ---------------------------------------------------------------------------
-# Sentiment scoring via VADER (pandas UDF, singleton analyzer)
+# Sentiment scoring via NLP microservice (batched mapInPandas + local fallback)
 # ---------------------------------------------------------------------------
-@pandas_udf(DoubleType())
-def vader_compound(texts: pd.Series) -> pd.Series:
-    from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
-    analyzer = SentimentIntensityAnalyzer()
 
-    def _score(t):
-        if not t or pd.isna(t):
-            return 0.0
+# UDF wrapper so Spark executors can call the shared cleaner (DRY with FastAPI).
+_clean_udf = udf(lambda t: _clean_text(t or ""), StringType())
+
+
+def _score_partition(iterator):
+    """mapInPandas iterator: batch-call the NLP service per partition.
+
+    Falls back to VADER/underthesea inside ``NlpBatchClient`` when the
+    service is unreachable, so a dead NLP endpoint can never stall a batch.
+    """
+    client = get_client()
+    for pdf in iterator:
+        texts = (pdf["cleaned_body"].astype(str)).tolist()
         try:
-            return analyzer.polarity_scores(str(t))["compound"]
-        except Exception:
-            return 0.0
+            scored = client.predict(texts)
+        except Exception as exc:
+            logger.error("NLP batch scoring failed: %s", exc)
+            scored = [{"score": 0.0, "label": "NEUTRAL", "language": "en"}] * len(texts)
 
-    return texts.apply(_score)
+        out = pdf.copy()
+        out["sentiment_score"] = [r["score"] for r in scored]
+        out["sentiment_label"] = [r["label"] for r in scored]
+        out["language"] = [r["language"] for r in scored]
+        yield out
 
 
 # ---------------------------------------------------------------------------
@@ -332,20 +350,15 @@ def main():
     logger.info("DLQ filter configured for invalid records")
 
     # ---------------------------------------------------------------------------
-    # Text cleaning pipeline
+    # Text cleaning pipeline (uses shared nlp.preprocess cleaner — DRY with FastAPI)
     # ---------------------------------------------------------------------------
     cleaned_df = (
         validated_df
-        .withColumn("cleaned_body", lower(col("body")))
-        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"http\S+", ""))
-        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"@\w+", ""))
-        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"#\w+", ""))
-        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"[^\w\s]", ""))
-        .withColumn("cleaned_body", regexp_replace(col("cleaned_body"), r"\s+", " "))
+        .withColumn("cleaned_body", _clean_udf(col("body")))
         .withColumn("timestamp", col("created_utc").cast(TimestampType()))
         .filter(col("cleaned_body") != "")
     )
-    logger.info("Text cleaning complete")
+    logger.info("Text cleaning complete (shared nlp.preprocess)")
 
     tokenized_df = Tokenizer(inputCol="cleaned_body", outputCol="raw_words").transform(cleaned_df)
     filtered_df  = StopWordsRemover(inputCol="raw_words", outputCol="filtered_words").transform(tokenized_df)
@@ -353,17 +366,13 @@ def main():
     final_df = filtered_df.withColumn("word_cloud_text", concat_ws(" ", col("filtered_words")))
     logger.info("Tokenization complete")
 
-    scored_df = (
-        final_df
-        .withColumn("sentiment_score", vader_compound(col("cleaned_body")))
-        .withColumn(
-            "sentiment_label",
-            when(col("sentiment_score") >=  0.05, "POSITIVE")
-            .when(col("sentiment_score") <= -0.05, "NEGATIVE")
-            .otherwise("NEUTRAL"),
-        )
-    )
-    logger.info("Sentiment scoring pipeline ready")
+    # Batched NLP scoring via mapInPandas (one pooled client per executor)
+    output_schema = final_df.schema \
+        .add("sentiment_score", DoubleType()) \
+        .add("sentiment_label", StringType()) \
+        .add("language", StringType())
+    scored_df = final_df.mapInPandas(_score_partition, schema=output_schema)
+    logger.info("Sentiment scoring pipeline ready (NLP microservice, batched)")
 
     # ---------------------------------------------------------------------------
     # Main streaming query (sentiment analysis)

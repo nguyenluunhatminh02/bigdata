@@ -238,7 +238,8 @@ services:
     networks:
       - bigdata_network
     volumes:
-      - ./src/processing/spark_processor.py:/app/spark_processor.py:ro
+      - ./src:/app/src:ro
+      - ./nlp:/app/nlp:ro
       - ./docker/submit/entrypoint.sh:/entrypoint.sh:ro
     entrypoint: ["/bin/bash", "/entrypoint.sh"]
     environment:
@@ -248,12 +249,16 @@ services:
       - ES_PORT=9200
       - HDFS_PATH=hdfs://namenode:9000/user/hadoop/reddit_data
       - CHECKPOINT_PATH=hdfs://namenode:9000/user/hadoop/checkpoints
+      - NLP_ENDPOINT=http://sentiment-service:8000
+      - NLP_BATCH_SIZE=100
     depends_on:
       spark-master:
         condition: service_started
       kafka:
         condition: service_healthy
       elasticsearch:
+        condition: service_healthy
+      sentiment-service:
         condition: service_healthy
     deploy:
       resources:

@@ -79,9 +79,10 @@ if ($Reddit) {
 # ──────────────────────────────────────────────
 Write-Host "=== Bước 3: Spark Streaming Job ===" -ForegroundColor Cyan
 
-# Copy spark_processor.py (canonical version)
+# Copy src/ + nlp/ so package imports resolve on the master
 docker exec spark-master mkdir -p /opt/bitnami/spark/jobs 2>$null
-docker cp "$ROOT/src/processing/spark_processor.py" spark-master:/opt/bitnami/spark/jobs/spark_processor.py
+docker cp "$ROOT/src" spark-master:/opt/bitnami/spark/jobs/src
+docker cp "$ROOT/nlp" spark-master:/opt/bitnami/spark/jobs/nlp
 
 # Submit spark job (detached)
 docker exec -d -e PYSPARK_PYTHON=python3 spark-master /spark/bin/spark-submit `
@@ -90,8 +91,10 @@ docker exec -d -e PYSPARK_PYTHON=python3 spark-master /spark/bin/spark-submit `
     --conf spark.es.nodes=elasticsearch --conf spark.es.port=9200 `
     --conf spark.es.nodes.wan.only=true --conf spark.es.mapping.id=comment_id `
     --conf spark.pyspark.python=python3 `
+    --conf spark.executorEnv.NLP_ENDPOINT=http://localhost:8000 `
+    --conf spark.executorEnv.NLP_BATCH_SIZE=100 `
     --driver-memory 1g --executor-memory 1g --total-executor-cores 1 `
-    /opt/bitnami/spark/jobs/spark_processor.py
+    /opt/bitnami/spark/jobs/src/processing/spark_processor.py
 
 Write-Host "  Spark job đã submit, đợi khởi tạo..." -ForegroundColor Yellow
 Start-Sleep -Seconds 10

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 MASTER_URL="${SPARK_MASTER_URL:-spark://spark-master:7077}"
-APP_PATH="/app/spark_processor.py"
+APP_PATH="/app/src/processing/spark_processor.py"
 
 echo "==> Waiting for Spark master at ${MASTER_URL} ..."
 for i in $(seq 1 30); do
@@ -16,6 +16,8 @@ for i in $(seq 1 30); do
     sleep 2
 done
 
+NLP_ENDPOINT="${NLP_ENDPOINT:-http://sentiment-service:8000}"
+
 echo "==> Submitting streaming job ..."
 exec /spark/bin/spark-submit \
     --master "${MASTER_URL}" \
@@ -25,6 +27,8 @@ exec /spark/bin/spark-submit \
     --conf spark.sql.shuffle.partitions=20 \
     --conf spark.sql.adaptive.enabled=true \
     --conf spark.sql.adaptive.coalescePartitions.enabled=true \
+    --conf spark.executorEnv.NLP_ENDPOINT="${NLP_ENDPOINT}" \
+    --conf spark.executorEnv.NLP_BATCH_SIZE="${NLP_BATCH_SIZE:-100}" \
     --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,\
 org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
     "${APP_PATH}"

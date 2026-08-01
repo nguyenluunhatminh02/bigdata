@@ -9,7 +9,12 @@ pandas==1.5.3
 numpy==1.24.4
 vaderSentiment==3.3.2
 kafka-python==2.0.2
+requests==2.31.0
 
 # PyArrow – compatibility range; Alpine provides limited wheels so allow
 # pip to resolve the best available version within this range.
 pyarrow>=8.0.0,<13.0.0
+
+# underthesea may not build cleanly on Alpine; it is the VN fallback only.
+# If it fails to install, VN fallback degrades to neutral (no crash).
+underthesea==6.8.2
