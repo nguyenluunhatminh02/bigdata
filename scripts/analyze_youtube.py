@@ -19,6 +19,7 @@ import os
 import sys
 from collections import Counter
 from urllib.parse import parse_qs, urlparse
+import re
 from urllib.request import Request, urlopen
 
 # Ensure project root on path
@@ -26,12 +27,17 @@ _src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
 if _src_root not in sys.path:
     sys.path.insert(0, _src_root)
 
-# Load .env so YOUTUBE_API_KEY works when run directly
-try:
-    from dotenv import load_dotenv
-    load_dotenv(os.path.join(_src_root, ".env"))
-except ImportError:
-    pass
+def _load_env() -> None:
+    """Load .env so YOUTUBE_API_KEY works when run directly (NOT at import).
+
+    Loading at module level would mutate os.environ and pollute other tests /
+    modules in the same process — only load when the script is actually run.
+    """
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(os.path.join(_src_root, ".env"))
+    except ImportError:
+        pass
 
 # Force UTF-8 output on Windows
 if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
@@ -48,6 +54,17 @@ def _json_get(url: str) -> dict:
     req = Request(url, headers={"User-Agent": "BigDataSentiment/1.0"})
     with urlopen(req, timeout=15) as r:
         return json.loads(r.read())
+
+
+def _is_meaningful(text: str) -> bool:
+    """True if the comment has real textual content (letters/digits).
+
+    Filters out emoji-only / symbol-only comments ("❤❤❤", "🔥🔥🔥") that the
+    sentiment models would mis-score as positive. Keeps anything with at least
+    one letter or digit (including Vietnamese diacritics).
+    """
+    stripped = re.sub(r"[\W\s_]+", "", text, flags=re.UNICODE)
+    return bool(stripped)
 
 
 def video_id_from_url(url: str) -> str | None:
@@ -93,7 +110,7 @@ def get_comments(video_id: str, max_comments: int = 100) -> list[str]:
         for it in data.get("items", []):
             snippet = it["snippet"]["topLevelComment"]["snippet"]
             text = snippet.get("textDisplay", "").strip()
-            if len(text) >= 2:
+            if len(text) >= 2 and _is_meaningful(text):
                 comments.append(text)
             if len(comments) >= max_comments:
                 break
@@ -114,6 +131,7 @@ def analyze(text: str) -> tuple[str, str, float]:
 
 
 def main():
+    _load_env()  # only when run directly
     ap = argparse.ArgumentParser(description="Analyze YouTube comments sentiment")
     ap.add_argument("--video", help="video URL or ID")
     ap.add_argument("--search", help="search keyword (analyzes top videos)")

@@ -62,6 +62,28 @@ _VIET_STOPWORDS = frozenset({
     "khong", "nghe", "hat", "xem", "bai", "bai", "cua", "rat", "gioi", "lam",
 })
 
+# Non-Latin script ranges — languages our VADER/PhoBERT models can't score.
+# Includes CJK (Chinese/Japanese/Korean), Cyrillic, Arabic, Thai, Greek,
+# Devanagari, Lao, Hebrew, Georgian. Detected text is routed to OTHER.
+# NOTE: Latin Extended Additional (U+1E00-U+1EFF) holds Vietnamese diacritics
+# (ắ, ộ, ế) and must NOT be included here — the VN heuristic relies on it.
+_NON_LATIN_RE = re.compile(
+    "[Ͱ-Ͽ"        # Greek U+0370-U+03FF
+    "Ѐ-ӿ"         # Cyrillic U+0400-U+04FF
+    "֐-׿"         # Hebrew U+0590-U+05FF
+    "؀-ۿ"         # Arabic U+0600-U+06FF
+    "ऀ-ॿ"         # Devanagari U+0900-U+097F
+    "฀-๿"         # Thai U+0E00-U+0E7F
+    "຀-໿"         # Lao U+0E80-U+0EFF
+    "Ⴀ-ჿ"         # Georgian U+10A0-U+10FF
+    "぀-ヿ"         # Hiragana/Katakana (Japanese) U+3040-U+30FF
+    "㐀-䶿"         # CJK Extension A U+3400-U+4DBF
+    "一-鿿"         # CJK Unified (Chinese/Japanese) U+4E00-U+9FFF
+    "가-힯"         # Hangul (Korean) U+AC00-U+D7AF
+    "豈-﫿"         # CJK Compatibility U+F900-U+FAFF
+    "]"
+)
+
 
 @lru_cache(maxsize=4096)
 def detect_language(text: str) -> str:
@@ -86,6 +108,12 @@ def detect_language(text: str) -> str:
             return OTHER
         except Exception:
             pass  # fall through to heuristics
+
+    # Script check: non-Latin scripts (CJK, Cyrillic, Arabic, Thai, Greek, ...)
+    # cannot be handled by VADER/PhoBERT — route to OTHER so we never mis-score.
+    # This runs BEFORE the VN heuristics (Chinese text must not reach PhoBERT).
+    if _NON_LATIN_RE.search(text):
+        return OTHER
 
     # Heuristic 1: Vietnamese diacritics are a strong signal.
     if detect_vietnamese(text):

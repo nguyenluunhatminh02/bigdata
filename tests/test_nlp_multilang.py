@@ -104,6 +104,24 @@ class TestLanguageRouter:
         assert detect_language("I love this product") == EN
         assert detect_language("This is the best song ever") == EN
 
+    def test_non_latin_scripts_are_other(self):
+        """CJK/Cyrillic/Arabic/Thai must NOT reach VN/EN models (regression).
+
+        Previously a Chinese comment was mis-scored POSITIVE by PhoBERT-VN.
+        """
+        from nlp.language_router import detect_language, OTHER
+        assert detect_language("这是一个很好的产品") == OTHER   # Chinese
+        assert detect_language("この商品は最高です") == OTHER     # Japanese
+        assert detect_language("이 제품은 정말 좋아요") == OTHER   # Korean
+        assert detect_language("Этот продукт отличный") == OTHER  # Russian
+        assert detect_language("هذا المنتج رائع") == OTHER        # Arabic
+
+    def test_vn_diacritics_not_blocked_by_script_check(self):
+        """Vietnamese diacritics are Latin Extended — must stay VN, not OTHER."""
+        from nlp.language_router import detect_language, VN
+        assert detect_language("điện thoại mới mua bị lỗi") == VN
+        assert detect_language("hàng kém chất lượng quá") == VN
+
 
 # =============================================================================
 # Fallback
@@ -145,3 +163,32 @@ class TestFallback:
     def test_fallback_empty(self):
         from nlp.fallback import vader_sentiment
         assert vader_sentiment("")["label"] == "NEUTRAL"
+
+
+# =============================================================================
+# Service-level: OTHER language + emoji-only handling
+# =============================================================================
+
+class TestOtherLanguageAndEmoji:
+    def test_other_language_returns_neutral(self):
+        """CJK text returns NEUTRAL, never guessed by a VN/EN model."""
+        from nlp.sentiment_service import _analyze
+        score, label = _analyze("这是一个很好的产品")
+        assert label == "NEUTRAL"
+        assert score == 0.0
+
+    def test_vn_and_en_still_work(self):
+        """VN + EN routing unaffected by the OTHER guard."""
+        from nlp.sentiment_service import _analyze
+        score_vn, label_vn = _analyze("MV mới của Sơn Tùng đẹp tuyệt vời")
+        assert label_vn == "POSITIVE"
+        score_en, label_en = _analyze("I love this product")
+        assert label_en == "POSITIVE"
+
+    def test_emoji_only_filter(self):
+        """analyze_youtube._is_meaningful rejects emoji-only comments."""
+        from scripts.analyze_youtube import _is_meaningful
+        assert _is_meaningful("❤❤❤") is False
+        assert _is_meaningful("🔥🔥🔥🔥") is False
+        assert _is_meaningful("Hay quá anh ơi") is True
+        assert _is_meaningful("I love this song") is True

@@ -121,6 +121,13 @@ def _analyze(text: str) -> tuple[float, str]:
     lang = language_router.detect_language(text)
     NLP_LANGUAGE_TOTAL.labels(lang=language_router.language_code(lang)).inc()
 
+    # Non-Latin scripts (Chinese/Japanese/Korean/Russian/Arabic...) — neither
+    # PhoBERT-VN nor VADER-EN can score them. Return honest NEUTRAL instead of
+    # feeding CJK text to a VN/EN model that would guess wrong.
+    if lang == language_router.OTHER:
+        NLP_FALLBACK_TOTAL.labels(reason="other_language").inc()
+        return 0.0, "NEUTRAL"
+
     # Vietnamese → specialized PhoBERT sentiment model (best-in-class VN).
     if lang == language_router.VN:
         try:
