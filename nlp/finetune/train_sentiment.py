@@ -93,7 +93,7 @@ def main():
         num_train_epochs=args.epochs,
         per_device_train_batch_size=args.batch,
         per_device_eval_batch_size=args.batch * 2,
-        evaluation_strategy="epoch",
+        eval_strategy="epoch",  # transformers>=4.46 renamed evaluation_strategy
         save_strategy="epoch",
         logging_steps=50,
         load_best_model_at_end=True,
@@ -113,7 +113,7 @@ def main():
         train_dataset=train_ds,
         eval_dataset=eval_ds,
         compute_metrics=compute_metrics,
-        tokenizer=tokenizer,
+        processing_class=tokenizer,  # transformers>=5.0 renamed tokenizer=→processing_class=
     )
     trainer.train()
     trainer.save_model(OUTPUT_DIR)

@@ -23,14 +23,28 @@ If the VN accuracy gap proves unacceptable, options (each needs legal review):
 - `vinai/phobert-base` (original) — license commonly cited MIT but NOT verified
 - `vinai/phobert-base-v2` — AGPL-3.0 (verified on model card)
 
-## To regenerate
+## Vietnamese data + fine-tune (real workflow)
 
 ```bash
-# 1. Prepare data/CSV (text,label[,language]) for VN + EN
-python nlp/finetune/train_sentiment.py --data data/ --epochs 3 --export
-python nlp/finetune/evaluate.py --checkpoint nlp/models/finetuned --data data/test
+# 1. Crawl/collect VN sentiment data (Facebook + e-commerce comments, labeled)
+python nlp/finetune/prepare_vn_data.py --out data/vn/ --max-rows 40000 --balance
+#   -> data/vn/vn_sentiment_train.csv (text,label), ~6K balanced rows
 
-# 2. Move artifacts into place
+# 2. Fine-tune XLM-R on it (CPU works for ~6K rows; GPU/Colab for faster/more)
+python nlp/finetune/train_sentiment.py --data data/vn/ --epochs 3 --export
+
+# 3. Evaluate per-language (add a 'language' column to test CSV for VN/EN split)
+python nlp/finetune/evaluate.py --checkpoint nlp/models/finetuned --data data/vn/
+
+# 4. Move artifacts into place
 #    nlp/models/finetuned/onnx/model.onnx -> nlp/models/xlmr-int8.onnx
-#    nlp/models/finetuned/ -> nlp/models/tokenizer/
+#    nlp/models/finetuned/tokenizer -> nlp/models/tokenizer/
 ```
+
+### Data sources
+- `minhtoan/vietnamese-comment-sentiment` — Facebook + VN news comments
+  (labels: Tích cực/Tiêu cực/Trung lập). This is "crawled Facebook data".
+- `anotherpolarbear/vietnamese-sentiment-analysis` — e-commerce reviews
+  (1-5 Likert → POS/NEG/NEU).
+Both are license-checked public HF datasets; merge + balance + clean in
+`prepare_vn_data.py`.
