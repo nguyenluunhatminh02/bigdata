@@ -121,12 +121,27 @@ def _analyze(text: str) -> tuple[float, str]:
     lang = language_router.detect_language(text)
     NLP_LANGUAGE_TOTAL.labels(lang=language_router.language_code(lang)).inc()
 
+    # Vietnamese → specialized PhoBERT sentiment model (best-in-class VN).
+    if lang == language_router.VN:
+        try:
+            result = model_loader.predict_vn(text)
+            return result["score"], result["label"]
+        except model_loader.VnModelUnavailableError:
+            NLP_FALLBACK_TOTAL.labels(reason="vn_model_unavailable").inc()
+            logger.warning("VN model unavailable — using VN fallback")
+            fb = fallback.fallback_sentiment(text, lang)
+            return fb["score"], fb["label"]
+        except Exception as exc:
+            NLP_FALLBACK_TOTAL.labels(reason="vn_model_error").inc()
+            logger.warning("VN model error (%s) — using VN fallback", exc)
+            fb = fallback.fallback_sentiment(text, lang)
+            return fb["score"], fb["label"]
+
+    # English / other → XLM-R ONNX, then VADER fallback.
     try:
         result = model_loader.predict_one(text)
         return result["score"], result["label"]
     except (model_loader.ModelUnavailableError, Exception) as exc:
-        # Model missing, load failure, or inference error → fallback.
-        # (Catching broad Exception keeps the service resilient.)
         reason = "model_unavailable" if isinstance(exc, model_loader.ModelUnavailableError) else "model_error"
         NLP_FALLBACK_TOTAL.labels(reason=reason).inc()
         logger.warning("Model path failed (%s) — using %s fallback", reason, lang)

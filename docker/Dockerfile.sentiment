@@ -3,7 +3,8 @@ FROM python:3.10-slim
 WORKDIR /app
 
 # Runtime deps for the multi-language NLP service.
-# onnxruntime + transformers: only needed to *serve* an exported ONNX model.
+# transformers: serves the pre-finetuned VN sentiment model (PhoBERT).
+# onnxruntime: serves the exported ONNX XLM-R for English.
 # underthesea: Vietnamese lexicon fallback. fasttext: language routing (optional).
 RUN pip install --no-cache-dir \
     fastapi uvicorn nltk pydantic requests prometheus_client \

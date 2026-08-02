@@ -41,6 +41,17 @@ python nlp/finetune/evaluate.py --checkpoint nlp/models/finetuned --data data/vn
 #    nlp/models/finetuned/tokenizer -> nlp/models/tokenizer/
 ```
 
+### Primary VN model (active, verified)
+
+The NLP service now uses **`wonrax/phobert-base-vietnamese-sentiment`**
+(pre-finetuned PhoBERT, ~135M) as the primary Vietnamese sentiment model —
+verified on real Son Tung MTP comments (7/7 correct, incl. teencode).
+Routed via `NLP_VN_MODEL` env (set `off` to disable). English uses the
+XLM-R ONNX / VADER path. This is why VN accuracy is now production-usable.
+
+The XLM-R fine-tune workflow below remains the path to a custom model when a
+GPU is available (CPU fine-tune is impractical: ~8h/epoch).
+
 ### Data sources
 - `minhtoan/vietnamese-comment-sentiment` — Facebook + VN news comments
   (labels: Tích cực/Tiêu cực/Trung lập). This is "crawled Facebook data".

@@ -25,11 +25,18 @@ logger = logging.getLogger("model_loader")
 
 MODEL_PATH = os.getenv("NLP_MODEL_PATH", "nlp/models/xlmr-int8.onnx")
 TOKENIZER_DIR = os.getenv("NLP_TOKENIZER_DIR", "nlp/models/tokenizer")
+# Pre-finetuned Vietnamese sentiment model (PhoBERT) — best-in-class VN.
+# Set NLP_VN_MODEL=off to disable and use the generic XLM-R path instead.
+VN_MODEL_ID = os.getenv("NLP_VN_MODEL", "wonrax/phobert-base-vietnamese-sentiment")
 MAX_SEQ = int(os.getenv("NLP_MAX_SEQ", "256"))
 MAX_BATCH = int(os.getenv("NLP_MAX_BATCH", "128"))
 BATCH_WINDOW_MS = float(os.getenv("NLP_BATCH_WINDOW_MS", "30"))
 
 POS, NEG, NEU = "POSITIVE", "NEGATIVE", "NEUTRAL"
+
+
+class VnModelUnavailableError(RuntimeError):
+    """Raised when the Vietnamese sentiment model is not loaded."""
 
 
 def _label_from_proba(proba: float) -> str:
@@ -156,6 +163,70 @@ class NlpModelLoader:
 
 
 # ---------------------------------------------------------------------------
+# Vietnamese sentiment model (pre-finetuned PhoBERT — best-in-class VN)
+# ---------------------------------------------------------------------------
+class VnSentimentModel:
+    """Singleton wrapper around a pre-finetuned Vietnamese sentiment model.
+
+    Loads `wonrax/phobert-base-vietnamese-sentiment` (or NLP_VN_MODEL) lazily.
+    Maps its 2/3-class output (POS/NEG/NEU) to our standard dict.
+    """
+
+    _instance: Optional["VnSentimentModel"] = None
+
+    def __new__(cls) -> "VnSentimentModel":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __init__(self) -> None:
+        if getattr(self, "_initialized", False):
+            return
+        self._initialized = True
+        self._pipe = None
+        self._load()
+
+    def _load(self) -> None:
+        if VN_MODEL_ID == "off":
+            logger.info("NLP_VN_MODEL=off — VN transformer disabled")
+            return
+        try:
+            from transformers import pipeline
+            self._pipe = pipeline(
+                "sentiment-analysis", model=VN_MODEL_ID, device=-1,
+            )
+            logger.info("VN model loaded: %s", VN_MODEL_ID)
+        except Exception as exc:
+            logger.warning("VN model load failed (%s) — VN falls back", exc)
+            self._pipe = None
+
+    @property
+    def is_available(self) -> bool:
+        return self._pipe is not None
+
+    def predict(self, texts: list[str]) -> list[dict]:
+        if not self.is_available:
+            raise VnModelUnavailableError("VN model not loaded")
+        out = []
+        for t in texts:
+            try:
+                r = self._pipe(t)[0]
+                raw = str(r.get("label", "NEU")).upper()
+                conf = float(r.get("score", 0.5))
+                if "POS" in raw:
+                    label, score = POS, round(0.6 * conf, 4)
+                elif "NEG" in raw:
+                    label, score = NEG, round(-0.6 * conf, 4)
+                else:
+                    label, score = NEU, 0.0
+                out.append({"score": score, "label": label, "probabilities": []})
+            except Exception as exc:
+                logger.error("VN predict error: %s", exc)
+                out.append({"score": 0.0, "label": NEU, "probabilities": []})
+        return out
+
+
+# ---------------------------------------------------------------------------
 # Module-level convenience API (used by sentiment_service)
 # ---------------------------------------------------------------------------
 @lru_cache(maxsize=8192)
@@ -180,6 +251,14 @@ def predict_one(raw_text: str) -> dict:
         raise
 
 
+def predict_vn(text: str) -> dict:
+    """Vietnamese-specialized predict via the pre-finetuned PhoBERT model."""
+    vn = VnSentimentModel()
+    if not vn.is_available:
+        raise VnModelUnavailableError("VN model not loaded")
+    return vn.predict([text])[0]
+
+
 def predict_batch(texts: list[str]) -> list[dict]:
     """Public batch predict (no per-item cache). Used by Spark client."""
     loader = NlpModelLoader()
@@ -189,8 +268,12 @@ def predict_batch(texts: list[str]) -> list[dict]:
 
 
 def warmup() -> None:
-    """Preload the model at service boot (no-op if unavailable)."""
+    """Preload models at service boot (no-op if unavailable)."""
     loader = NlpModelLoader()
     if loader.is_available:
         _ = loader.predict(["warmup"])
         logger.info("Model warmup complete")
+    vn = VnSentimentModel()
+    if vn.is_available:
+        _ = vn.predict(["dịch vụ tốt"])
+        logger.info("VN model warmup complete")
