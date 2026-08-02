@@ -47,6 +47,14 @@ if sys.stdout.encoding and sys.stdout.encoding.lower() != "utf-8":
         pass
 
 API_KEY = os.getenv("YOUTUBE_API_KEY", "")
+
+
+def get_api_key() -> str:
+    """Return YOUTUBE_API_KEY, refreshing from env after _load_env() runs."""
+    global API_KEY
+    if not API_KEY:
+        API_KEY = os.getenv("YOUTUBE_API_KEY", "")
+    return API_KEY
 API = "https://www.googleapis.com/youtube/v3"
 
 
@@ -85,7 +93,7 @@ def video_id_from_url(url: str) -> str | None:
 def search_videos(keyword: str, max_results: int = 5) -> list[dict]:
     """Search YouTube for videos matching keyword."""
     url = (f"{API}/search?part=snippet&q={keyword}&type=video"
-           f"&maxResults={max_results}&key={API_KEY}")
+           f"&maxResults={max_results}&key={get_api_key()}")
     items = _json_get(url).get("items", [])
     return [
         {
@@ -103,7 +111,7 @@ def get_comments(video_id: str, max_comments: int = 100) -> list[str]:
     page_token = ""
     while len(comments) < max_comments:
         url = (f"{API}/commentThreads?part=snippet&videoId={video_id}"
-               f"&maxResults=100&textFormat=plainText&key={API_KEY}")
+               f"&maxResults=100&textFormat=plainText&key={get_api_key()}")
         if page_token:
             url += f"&pageToken={page_token}"
         data = _json_get(url)
@@ -140,7 +148,7 @@ def main():
     ap.add_argument("--export", default="", help="optional JSON export path")
     args = ap.parse_args()
 
-    if not API_KEY or "your_" in API_KEY:
+    if not get_api_key() or "your_" in get_api_key():
         print("❌ Chua co YOUTUBE_API_KEY. Vui long: (xem huong dan trong cau tra loi)")
         sys.exit(1)
 
