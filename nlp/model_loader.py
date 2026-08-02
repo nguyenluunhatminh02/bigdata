@@ -28,6 +28,10 @@ TOKENIZER_DIR = os.getenv("NLP_TOKENIZER_DIR", "nlp/models/tokenizer")
 # Pre-finetuned Vietnamese sentiment model (PhoBERT) — best-in-class VN.
 # Set NLP_VN_MODEL=off to disable and use the generic XLM-R path instead.
 VN_MODEL_ID = os.getenv("NLP_VN_MODEL", "wonrax/phobert-base-vietnamese-sentiment")
+# Optional ONNX export of the VN model (faster/lighter than the pipeline).
+# If the file exists, VnSentimentModel loads it; otherwise falls back to the
+# transformers pipeline. See scripts/export_vn_onnx.py.
+VN_ONNX_PATH = os.getenv("NLP_VN_ONNX", "nlp/models/vn-phobert-int8.onnx")
 MAX_SEQ = int(os.getenv("NLP_MAX_SEQ", "256"))
 MAX_BATCH = int(os.getenv("NLP_MAX_BATCH", "128"))
 BATCH_WINDOW_MS = float(os.getenv("NLP_BATCH_WINDOW_MS", "30"))
@@ -184,29 +188,69 @@ class VnSentimentModel:
             return
         self._initialized = True
         self._pipe = None
+        self._session = None      # ONNX InferenceSession
+        self._tokenizer = None    # tokenizer for ONNX path
         self._load()
 
     def _load(self) -> None:
         if VN_MODEL_ID == "off":
             logger.info("NLP_VN_MODEL=off — VN transformer disabled")
             return
+
+        # Preferred: ONNX export (faster, lighter). Fallback: pipeline.
+        if os.path.exists(VN_ONNX_PATH):
+            try:
+                import onnxruntime as ort
+                from transformers import AutoTokenizer
+                self._session = ort.InferenceSession(VN_ONNX_PATH, providers=["CPUExecutionProvider"])
+                self._tokenizer = AutoTokenizer.from_pretrained(VN_MODEL_ID)
+                logger.info("VN model loaded via ONNX: %s", VN_ONNX_PATH)
+                return
+            except Exception as exc:
+                logger.warning("VN ONNX load failed (%s) — trying pipeline", exc)
+                self._session = None
+
         try:
             from transformers import pipeline
             self._pipe = pipeline(
                 "sentiment-analysis", model=VN_MODEL_ID, device=-1,
             )
-            logger.info("VN model loaded: %s", VN_MODEL_ID)
+            logger.info("VN model loaded (pipeline): %s", VN_MODEL_ID)
         except Exception as exc:
             logger.warning("VN model load failed (%s) — VN falls back", exc)
             self._pipe = None
 
     @property
     def is_available(self) -> bool:
-        return self._pipe is not None
+        return self._pipe is not None or self._session is not None
+
+    def _predict_onnx(self, texts: list[str]) -> list[dict]:
+        enc = self._tokenizer(
+            texts, padding=True, truncation=True, max_length=MAX_SEQ, return_tensors="np",
+        )
+        logits = self._session.run(None, {
+            "input_ids": enc["input_ids"],
+            "attention_mask": enc["attention_mask"],
+        })[0]
+        import numpy as np
+        out = []
+        for row in logits:
+            idx = int(np.argmax(row))
+            # id2label: {0: NEG, 1: POS, 2: NEU}
+            if idx == 0:
+                label, score = NEG, round(-0.6 * float(np.max(row)), 4)
+            elif idx == 1:
+                label, score = POS, round(0.6 * float(np.max(row)), 4)
+            else:
+                label, score = NEU, 0.0
+            out.append({"score": score, "label": label, "probabilities": []})
+        return out
 
     def predict(self, texts: list[str]) -> list[dict]:
         if not self.is_available:
             raise VnModelUnavailableError("VN model not loaded")
+        if self._session is not None:
+            return self._predict_onnx(texts)
         out = []
         for t in texts:
             try:
