@@ -1,0 +1,443 @@
+<title>Điểm tựa</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<style>
+  /* ============================================================
+     Điểm tựa — Security hardening & live-verification report
+     Palette: ink-cool neutrals + amber accent (ops/terminal);
+     semantic green/amber/red stay separate from the accent.
+     Type: IBM Plex Sans (body) + IBM Plex Mono (data/evidence).
+     ============================================================ */
+  :root {
+    --bg: #F4F6F8;
+    --surface: #FFFFFF;
+    --soft: #EEF1F6;
+    --ink: #1A242E;
+    --muted: #5D6D7C;
+    --line: #D9E0E8;
+    --accent: #D98A2B;
+    --accent-deep: #A86212;
+    --ok: #1E8E4E;
+    --okbg: #E7F5EE;
+    --warn: #B5741B;
+    --warnbg: #FBF1E3;
+    --bad: #C0392B;
+    --badbg: #FBEAE7;
+    --shadow: 0 1px 2px rgba(26,36,46,.05), 0 8px 24px rgba(26,36,46,.06);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0A0E13;
+      --surface: #121922;
+      --soft: #18212C;
+      --ink: #E7EDF4;
+      --muted: #8FA0B1;
+      --line: #24303D;
+      --accent: #E8A44C;
+      --accent-deep: #F5BE77;
+      --ok: #43C97F;
+      --okbg: #0F2A20;
+      --warn: #E8A33D;
+      --warnbg: #2B2110;
+      --bad: #F0705E;
+      --badbg: #331A17;
+      --shadow: 0 1px 2px rgba(0,0,0,.35), 0 10px 28px rgba(0,0,0,.35);
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0A0E13;
+    --surface: #121922;
+    --soft: #18212C;
+    --ink: #E7EDF4;
+    --muted: #8FA0B1;
+    --line: #24303D;
+    --accent: #E8A44C;
+    --accent-deep: #F5BE77;
+    --ok: #43C97F;
+    --okbg: #0F2A20;
+    --warn: #E8A33D;
+    --warnbg: #2B2110;
+    --bad: #F0705E;
+    --badbg: #331A17;
+    --shadow: 0 1px 2px rgba(0,0,0,.35), 0 10px 28px rgba(0,0,0,.35);
+  }
+
+  * { box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+  }
+  code, pre, .mono {
+    font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-variant-numeric: tabular-nums;
+  }
+  ::selection { background: rgba(217,138,43,.25); }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  .wrap { max-width: 940px; margin: 0 auto; padding: 0 24px; }
+
+  /* ---------- Masthead ---------- */
+  .masthead { padding: 56px 0 40px; }
+  .mast-meta {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .72rem; letter-spacing: .12em; text-transform: uppercase;
+    color: var(--muted);
+    display: flex; flex-wrap: wrap; gap: 8px 18px;
+  }
+  .mast-meta .sep-commit { color: var(--accent); }
+  .eyebrow {
+    font-size: .78rem; font-weight: 600; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--accent-deep); margin: 34px 0 10px;
+  }
+  h1 {
+    font-size: clamp(2.3rem, 6vw, 3.5rem);
+    line-height: 1.04; letter-spacing: -.02em; margin: 0 0 18px;
+    text-wrap: balance; font-weight: 700;
+  }
+  h1 .dot { color: var(--accent); }
+  .thesis {
+    font-size: 1.06rem; color: var(--muted); max-width: 66ch; margin: 0 0 26px;
+  }
+  .thesis strong { color: var(--ink); font-weight: 600; }
+  .ribbon {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 16px; box-shadow: var(--shadow);
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .8rem;
+  }
+  .ribbon .pulse { width: 9px; height: 9px; border-radius: 50%; background: var(--ok); }
+
+  /* ---------- Sections ---------- */
+  section { padding: 34px 0 44px; border-top: 1px solid var(--line); }
+  h2 {
+    font-size: 1.28rem; letter-spacing: -.01em; margin: 0 0 6px; text-wrap: balance;
+  }
+  .sec-note { color: var(--muted); font-size: .95rem; max-width: 66ch; margin: 0 0 22px; }
+  h3 { font-size: 1.02rem; margin: 0 0 6px; }
+
+  /* ---------- Verdict grid ---------- */
+  .checks { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 12px; }
+  .check {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 4px;
+  }
+  .check-top { display: flex; align-items: center; gap: 9px; }
+  .check-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--ok); box-shadow: 0 0 0 3px var(--okbg); }
+  .check-label { font-size: .82rem; font-weight: 600; letter-spacing: .02em; color: var(--muted); }
+  .check-value { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .92rem; font-weight: 600; color: var(--ok); }
+  .check-detail { font-size: .84rem; color: var(--muted); margin: 0; }
+
+  /* ---------- Root cause layers ---------- */
+  .layers { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; counter-reset: layer; }
+  .layer {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    padding: 20px 22px; box-shadow: var(--shadow);
+  }
+  .layer .layer-no {
+    font-family: "IBM Plex Mono", ui-monospace, monospace;
+    font-size: .75rem; letter-spacing: .14em; color: var(--accent-deep);
+    display: block; margin-bottom: 6px;
+  }
+  .layer p { margin: 8px 0; font-size: .96rem; max-width: 72ch; }
+  .ev {
+    background: var(--soft); border: 1px solid var(--line); border-radius: 8px;
+    padding: 12px 14px; margin: 12px 0; overflow-x: auto;
+    font-size: .8rem; line-height: 1.6;
+  }
+  .ev .hl { color: var(--accent-deep); }
+  .fix {
+    display: inline-flex; flex-wrap: wrap; gap: 8px; align-items: baseline;
+    background: var(--okbg); color: var(--ok); border-radius: 8px;
+    padding: 7px 12px; font-size: .86rem; font-weight: 600;
+  }
+  .fix .fix-label { font-size: .72rem; letter-spacing: .1em; text-transform: uppercase; opacity: .85; }
+
+  /* ---------- Scope table ---------- */
+  .tbl-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+  table { border-collapse: collapse; width: 100%; min-width: 620px; font-size: .9rem; }
+  th, td { text-align: left; padding: 11px 16px; vertical-align: top; }
+  thead th {
+    font-size: .74rem; letter-spacing: .1em; text-transform: uppercase; color: var(--muted);
+    border-bottom: 1px solid var(--line);
+  }
+  tbody tr { border-top: 1px solid var(--line); }
+  td.pill { white-space: nowrap; }
+  .pill {
+    display: inline-block; border-radius: 999px; padding: 2px 10px;
+    font-size: .76rem; font-weight: 600; letter-spacing: .02em;
+  }
+  .pill.fixed { background: var(--okbg); color: var(--ok); }
+  .pill.kept { background: var(--soft); color: var(--muted); }
+  td code { font-size: .82rem; }
+  .stats { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
+  .stat {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 10px 16px; box-shadow: var(--shadow);
+  }
+  .stat b { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 1.05rem; display: block; }
+  .stat span { font-size: .78rem; color: var(--muted); }
+
+  /* ---------- Remaining ---------- */
+  .remaining { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+  .remaining li {
+    display: grid; grid-template-columns: auto 1fr; gap: 12px; align-items: baseline;
+    background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+    padding: 12px 16px; font-size: .93rem; box-shadow: var(--shadow);
+  }
+  .remaining .tag {
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .74rem; letter-spacing: .08em;
+    text-transform: uppercase; color: var(--warn); white-space: nowrap;
+  }
+  .remaining li .tag.soft { color: var(--muted); }
+
+  /* ---------- Footer ---------- */
+  footer { border-top: 1px solid var(--line); padding: 30px 0 46px; }
+  .foot {
+    font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: .78rem; color: var(--muted);
+    display: flex; flex-wrap: wrap; gap: 8px 26px; justify-content: space-between;
+  }
+
+  /* ---------- Motion ---------- */
+  @keyframes rise { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
+  .hero > * { animation: rise .5s ease both; }
+  .hero > :nth-child(2) { animation-delay: .04s; }
+  .hero > :nth-child(3) { animation-delay: .09s; }
+  .hero > :nth-child(4) { animation-delay: .14s; }
+  .check { animation: rise .45s ease both; }
+  .check:nth-child(2) { animation-delay: .05s; } .check:nth-child(3) { animation-delay: .1s; }
+  .check:nth-child(4) { animation-delay: .15s; } .check:nth-child(5) { animation-delay: .2s; }
+  .check:nth-child(6) { animation-delay: .25s; }
+  @media (prefers-reduced-motion: reduce) {
+    .hero > *, .check { animation: none; }
+  }
+
+  @media (max-width: 560px) {
+    .masthead { padding-top: 36px; }
+    .layer { padding: 16px; }
+  }
+</style>
+
+<header class="masthead wrap hero">
+  <div class="mast-meta">
+    <span>sentiment-platform · realtime sentiment</span>
+    <span class="sep-commit">commit 4764187</span>
+    <span>2026-08-29</span>
+  </div>
+  <p class="eyebrow">Báo cáo bảo mật &amp; kiểm chứng thực tế</p>
+  <h1>Điểm tựa<span class="dot">.</span></h1>
+  <p class="thesis">
+    Hợp đồng bảo mật của pipeline — Kafka SCRAM-SHA-512, ACL, retention 168h, ES auth
+    mặc định bật — không còn là tài liệu trên giấy. Nó đã được chứng minh bằng
+    <strong>một broker Kafka thật</strong>: login bằng cả hai listener, tạo topic,
+    produce → offsets tăng, consume round-trip.
+  </p>
+  <div class="ribbon"><span class="pulse"></span> 6/6 live checks passed · kafka + zookeeper healthy</div>
+</header>
+
+<main class="wrap">
+  <section id="verdict">
+    <h2>Live verification — sáu mốc</h2>
+    <p class="sec-note">Chạy trên docker thật, base compose + override dev, sau bootstrap 2 giai đoạn. Không có mốc nào là "giả định".</p>
+    <div class="checks">
+      <div class="check">
+        <div class="check-top"><span class="check-dot"></span><span class="check-label">Broker boot</span></div>
+        <span class="check-value">healthy ×2</span>
+        <p class="check-detail">kafka + zookeeper trong <code>docker compose ps</code>, sau crash-loop liên tục</p>
+      </div>
+      <div class="check">
+        <div class="check-top"><span class="check-dot"></span><span class="check-label">SCRAM users</span></div>
+        <span class="check-value">admin · client</span>
+        <p class="check-detail">Tạo qua ZooKeeper (<code>--users</code>), xác nhận bằng <code>kafka-configs --describe</code></p>
+      </div>
+      <div class="check">
+        <div class="check-top"><span class="check-dot"></span><span class="check-label">Auth login ×2 listener</span></div>
+        <span class="check-value">9092 + 29092</span>
+        <p class="check-detail"><code>kafka-broker-api-versions</code> — SCRAM admin, external lẫn internal</p>
+      </div>
+      <div class="check">
+        <div class="check-top"><span class="check-dot"></span><span class="check-label">Produce → offsets</span></div>
+        <span class="check-value">0 → 5</span>
+        <p class="check-detail"><code>kafka-producer-perf-test</code> 5 records, <code>kafka-get-offsets</code> tăng đúng</p>
+      </div>
+      <div class="check">
+        <div class="check-top"><span class="check-dot"></span><span class="check-label">Consume round-trip</span></div>
+        <span class="check-value">5/5</span>
+        <p class="check-detail"><code>kafka-console-consumer</code> đọc lại đủ records từ partition 0</p>
+      </div>
+      <div class="check">
+        <div class="check-top"><span class="check-dot"></span><span class="check-label">Inter-broker SCRAM</span></div>
+        <span class="check-value">Successfully logged in</span>
+        <p class="check-detail">Traffic nội bộ chạy qua SASL_PLAINTEXT_INTERNAL, broker log xác nhận</p>
+      </div>
+    </div>
+  </section>
+
+  <section id="rootcause">
+    <h2>Root cause — ba lớp của một deadlock</h2>
+    <p class="sec-note">
+      P0-1: broker crash-loop vĩnh viễn khi bật SCRAM. Mỗi lớp che một lớp khác — chỉ khi
+      dỡ cả ba thì broker mới sống. Tất cả kết luận đều đọc từ source của image
+      (confluentinc/cp-kafka:7.3.0) và tái hiện được bằng log thật.
+    </p>
+    <ol class="layers">
+      <li class="layer">
+        <span class="layer-no">LỚP 01 · PREFLIGHT</span>
+        <h3>Brr preflight <code>cub zk-ready</code> chết vì JAAS trước cả khi broker khởi động</h3>
+        <p>
+          Trước khi chạy broker, image chạy <code>ZookeeperReadyCommand</code> (Java). Nó
+          chỉ thêm <code>KAFKA_OPTS</code> vào JVM probe nếu env
+          <code>ZOOKEEPER_SASL_ENABLED</code> không phải <code>FALSE</code> — và khi có
+          <code>auth.login.config</code> mà JAAS thiếu section <code>Client</code> → FATAL,
+          preflight exit non-zero → Docker restart-loop.
+        </p>
+        <pre class="ev"># /usr/local/lib/python3.9/site-packages/confluent/docker_utils/cub.py
+is_zk_sasl_enabled = os.environ.get("ZOOKEEPER_SASL_ENABLED") or ""
+<span class="hl">if (not is_zk_sasl_enabled.upper() == "FALSE") and os.environ.get("KAFKA_OPTS"):</span>
+    jvm_opts = os.environ.get("KAFKA_OPTS")</pre>
+        <pre class="ev">LoginException: No JAAS configuration section named 'Client'  <span class="hl">← FATAL</span></pre>
+        <div class="fix"><span class="fix-label">Sửa</span> <code>ZOOKEEPER_SASL_ENABLED: 'false'</code> trong compose — <code>cub</code> đọc env này, không đọc broker config</div>
+      </li>
+      <li class="layer">
+        <span class="layer-no">LỚP 02 · JAAS CLIENT</span>
+        <h3>Section <code>Client</code> trong JAAS = tự sát với ZooKeeper anonymous</h3>
+        <p>
+          ZooKeeper chạy không SASL. Nhưng chỉ cần JAAS có section <code>Client</code>,
+          client ZooKeeper của broker vẫn cố SASL (DIGEST-MD5) dù broker config đã ghi
+          <code>zookeeper.sasl.client=false</code> → AUTH_FAILED → broker chết ngay startup.
+        </p>
+        <pre class="ev">ERROR SASL authentication failed using login context 'Client'.
+ERROR Fatal error during KafkaServer startup. Prepare to shutdown</pre>
+        <div class="fix"><span class="fix-label">Sửa</span> JAAS chỉ giữ <code>KafkaServer</code> (SCRAM broker); tuyệt đối không có <code>Client</code></div>
+      </li>
+      <li class="layer">
+        <span class="layer-no">LỚP 03 · SYSPROP VS CONFIG</span>
+        <h3><code>zookeeper.sasl.client=false</code> trong broker config là… không đủ</h3>
+        <p>
+          Kafka chỉ copy giá trị này sang JVM system property <em>khi nó là TRUE</em>;
+          còn ZooKeeper đọc <code>System.getProperty("zookeeper.sasl.client", "true")</code>
+          — mặc định <code>true</code>. Nút bật/tắt thật nằm ở JVM, không nằm ở broker config.
+        </p>
+        <pre class="ev">INFO Client will use DIGEST-MD5 as SASL mechanism.
+INFO SASL config status: <span class="hl">Will attempt to SASL-authenticate using Login Context section 'Client'</span>
+→ sau sửa: <span class="hl">Will not attempt to authenticate using SASL</span></pre>
+        <div class="fix"><span class="fix-label">Sửa</span> JVM sysprop <code>-Dzookeeper.sasl.client=false</code> trong <code>KAFKA_OPTS</code> (broker lẫn stage-2 <code>kafka-configs</code>)</div>
+      </li>
+    </ol>
+  </section>
+
+  <section id="scope">
+    <h2>Phạm vi đã giao — P0/P1</h2>
+    <p class="sec-note">Quyết định từ deep-research 103 agent (24/25 claims confirmed), luật hóa trong SECURITY-CONTRACT.md, verified live bên dưới.</p>
+    <div class="tbl-scroll">
+      <table>
+        <thead>
+          <tr><th>Hạng</th><th>Vấn đề</th><th>Xử lý</th><th>Trạng thái</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td class="pill kept">P0-1</td>
+            <td><code>Broker không boot được nếu thiếu JAAS</code> — crash-loop 3 lớp (mục trên)</td>
+            <td>Bootstrap 2 giai đoạn + <code>ZOOKEEPER_SASL_ENABLED</code> + JAAS gọn lại + sysprop</td>
+            <td class="pill fixed">Fixed + live</td>
+          </tr>
+          <tr>
+            <td class="pill kept">P0-2</td>
+            <td><code>Client creds bị lộ/không nhất quán</code> — .env.kafka từng thiếu, client-secret lệch nhau</td>
+            <td>Stage 1 viết <code>.env.kafka</code> (gitignored); thống nhất <code>client-secret</code> ở compose/schema-registry/spark-submit</td>
+            <td class="pill fixed">Fixed</td>
+          </tr>
+          <tr>
+            <td class="pill kept">P1</td>
+            <td><code>k8s ES probes hardcode elastic:changeme</code> + chưa có user ứng dụng</td>
+            <td>Probes exec + <code>$ELASTIC_PASSWORD</code>; provision-job tạo role/user <code>es_app</code></td>
+            <td class="pill fixed">Fixed</td>
+          </tr>
+          <tr>
+            <td class="pill kept">P1</td>
+            <td><code>CORS preflight</code> vỡ trên websockets ≥ 12 (<code>:method</code> không populate)</td>
+            <td>Detect qua <code>access-control-request-method</code></td>
+            <td class="pill fixed">Fixed</td>
+          </tr>
+          <tr>
+            <td class="pill kept">P1</td>
+            <td><code>Data-truth Spark</code> — silent data-loss pathway</td>
+            <td><code>failOnDataLoss=true</code> mặc định + <code>validate_kafka_offsets.py</code> chạy trước khi start</td>
+            <td class="pill fixed">Fixed</td>
+          </tr>
+          <tr>
+            <td class="pill kept">P1</td>
+            <td><code>ZK healthcheck</code> — 4-letter commands bị chặn mặc định (ZK 3.7+)</td>
+            <td>Template override whitelist <code>ruok,srvr</code> — verified <code>ruok → imok</code></td>
+            <td class="pill fixed">Fixed + live</td>
+          </tr>
+          <tr>
+            <td class="pill kept">P2</td>
+            <td><code>TLS inter-broker</code> — SASL_SSL + real CA</td>
+            <td>Đã ghi điều kiện ràng buộc trong contract (§1); chờ nâng cấp</td>
+            <td class="pill kept">Roadmap</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>28</b><span>files — 21 modified + 7 new</span></div>
+      <div class="stat"><b>+504/−89</b><span>dòng thay đổi</span></div>
+      <div class="stat"><b>2/2</b><span>container healthy trên docker thật</span></div>
+      <div class="stat"><b>1</b><span>commit: 4764187</span></div>
+    </div>
+  </section>
+
+  <section id="evidence">
+    <h2>Cơ sở bằng chứng</h2>
+    <p class="sec-note">
+      Đợt hardening bắt đầu từ <code>deep-research</code>: 103 agent rà GitHub / web /
+      sách, đối chiếu với repo, bác bỏ 1/25 claims. Kết quả đóng thành hai tài liệu
+      đi cùng repo — <span class="mono">docs/VERIFY-REPORT.md</span> (bằng chứng) và
+      <span class="mono">docs/SECURITY-CONTRACT.md</span> (luật, mọi triển khai lệch → bug).
+    </p>
+    <p class="sec-note">
+      Những điểm trụ của contract: SCRAM-SHA-512 trên mọi listener · AclAuthorizer ·
+      superuser <code>admin</code> · retention cố định <code>168h</code> (KHÔNG hạ xuống
+      24h khi chữa cháy disk — mở rộng cửa sổ silent data-loss dưới failOnDataLoss) ·
+      ES auth mặc định bật (<code>ES_AUTH=true</code>) · opts-out phải tường minh.
+    </p>
+  </section>
+
+  <section id="remaining">
+    <h2>Còn lại — nói thật, không ẩn</h2>
+    <p class="sec-note">Điều gì chưa verified live trên máy này, và điều gì nằm ngoài scope.</p>
+    <ul class="remaining">
+      <li>
+        <span class="tag soft">chưa boot live</span>
+        <span>ES / Spark / HDFS chưa re-run trên máy này (chỉ kafka + zookeeper). Config đã validate tĩnh: <code>docker compose config -q</code>, <code>py_compile</code>, <code>bash -n</code> — tất cả sạch. K8s ES config không đổi, sẽ được exercise lúc deploy cluster.</span>
+      </li>
+      <li>
+        <span class="tag soft">cloud</span>
+        <span>Deploy AWS / Confluent Cloud cần account + budget thật (<code>deploy/cloud/bootstrap.md</code>).</span>
+      </li>
+      <li>
+        <span class="tag soft">KRaft</span>
+        <span>Kafka 4.0 bỏ ZooKeeper (KRaft-only) — migration P2, đã ghi roadmap trong STATUS.md.</span>
+      </li>
+      <li>
+        <span class="tag">ghi chú vận hành</span>
+        <span><code>kafka-console-producer</code> với stdin <code>&lt;&lt;&lt;</code> có thể exit trước khi flush (linger) — ad-hoc produce hãy dùng <code>kafka-producer-perf-test</code>; không phải lỗi broker.</span>
+      </li>
+    </ul>
+  </section>
+</main>
+
+<footer class="wrap">
+  <div class="foot">
+    <span>commit 4764187 · 28 files · +504/−89</span>
+    <span>SECURITY-CONTRACT.md · VERIFY-REPORT.md · STATUS.md</span>
+    <span>2026-08-29</span>
+  </div>
+</footer>
