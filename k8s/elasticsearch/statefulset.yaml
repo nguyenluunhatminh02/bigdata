@@ -29,8 +29,14 @@ spec:
           env:
             - name: discovery.type
               value: "single-node"
+            # Security ON by default (SECURITY-CONTRACT §2) — opt out explicitly.
             - name: xpack.security.enabled
-              value: "false"
+              value: "true"
+            - name: ELASTIC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: sentiment-secrets
+                  key: elastic-password
             - name: ES_JAVA_OPTS
               value: "-Xms1g -Xmx1g"
           resources:
@@ -43,16 +49,25 @@ spec:
           volumeMounts:
             - name: elasticsearch-data
               mountPath: /usr/share/elasticsearch/data
+          # Probes must authenticate — xpack.security.enabled=true means a plain
+          # GET /_cluster/health returns 401 and the pod would never be Ready.
+          # exec probes run INSIDE the container, so they can use the real
+          # $ELASTIC_PASSWORD from the secret (lifecycle hook puts it there for
+          # the bootstrap password; the env block above provides it otherwise).
           livenessProbe:
-            httpGet:
-              path: /_cluster/health
-              port: 9200
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - 'curl -sf -u "elastic:${ELASTIC_PASSWORD:-}" http://localhost:9200/_cluster/health >/dev/null || curl -sf http://localhost:9200/_cluster/health >/dev/null'
             initialDelaySeconds: 60
             periodSeconds: 10
           readinessProbe:
-            httpGet:
-              path: /_cluster/health
-              port: 9200
+            exec:
+              command:
+                - /bin/bash
+                - -c
+                - 'curl -sf -u "elastic:${ELASTIC_PASSWORD:-}" http://localhost:9200/_cluster/health >/dev/null || curl -sf http://localhost:9200/_cluster/health >/dev/null'
             initialDelaySeconds: 30
             periodSeconds: 5
   volumeClaimTemplates:

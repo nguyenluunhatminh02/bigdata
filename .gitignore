@@ -25,6 +25,7 @@ coverage.xml
 # Environment
 .env
 .env.local
+.env.kafka
 
 # Dataset
 sentiment140.csv
@@ -57,3 +58,6 @@ bandit-report.json
 benchmark-report*.md
 youtube_report.html
 *.png
+
+# Kafka security (P0) — JAAS + generated certs (dev)
+kafka-ssl/

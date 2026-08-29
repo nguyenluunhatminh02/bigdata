@@ -509,21 +509,36 @@ def _auth_ok(headers: dict) -> bool:
     expected = f"Bearer {DASHBOARD_TOKEN}"
     return auth == expected
 
+_CORS_HEADERS = [
+    ("Access-Control-Allow-Origin", "*"),
+    ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
+    ("Access-Control-Allow-Headers", "Content-Type, Authorization"),
+]
+
+
 async def http_handler(path, request_headers):
     # Skip WebSocket upgrade requests (auth handled in ws_handler handshake)
     upgrade = request_headers.get("Upgrade", "").lower()
     if upgrade == "websocket":
         return None
 
+    # CORS preflight — websockets ≥12 discards the request-line method, so
+    # `:method` is never populated. `Access-Control-Request-Method` is present
+    # ONLY on browser preflight requests (cross-origin POST with Authorization
+    # etc.), so keying on it is exact — no method needed, and the frontend's
+    # GET + WS traffic (no ACA-Request-Method) never lands here.
+    if request_headers.get("access-control-request-method"):
+        return (204, _CORS_HEADERS, b"")
+
     # Auth gate: protect REST API + frontend when enabled
     if DASHBOARD_AUTH and not _auth_ok(request_headers):
-        return (401, [("Content-Type", "application/json")],
+        return (401, [("Content-Type", "application/json"), *_CORS_HEADERS],
                 json.dumps({"error": "unauthorized"}).encode())
 
     # API routes
     if path == "/api/health":
         body = json.dumps(get_health()).encode()
-        return (200, [("Content-Type", "application/json")], body)
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/stats"):
         range_key = "1m"
@@ -535,7 +550,7 @@ async def http_handler(path, request_headers):
                     if k == "range":
                         range_key = v
         body = json.dumps({"data": get_stats(range_key)}).encode()
-        return (200, [("Content-Type", "application/json")], body)
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/comments"):
         limit = 10
@@ -553,7 +568,7 @@ async def http_handler(path, request_headers):
                     elif k == "q":
                         keyword = v
         body = json.dumps({"data": get_comments(limit, sentiment, keyword)}).encode()
-        return (200, [("Content-Type", "application/json")], body)
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/scores"):
         range_key = "1h"
@@ -568,7 +583,7 @@ async def http_handler(path, request_headers):
                     elif k == "q":
                         keyword = v if v else None
         body = json.dumps({"data": get_score_distribution(range_key, keyword)}).encode()
-        return (200, [("Content-Type", "application/json")], body)
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/search"):
         keyword = ""
@@ -583,11 +598,11 @@ async def http_handler(path, request_headers):
                     elif k == "range":
                         range_key = v
         if not keyword:
-            return (400, [("Content-Type", "application/json")], json.dumps({"error": "missing q param"}).encode())
+            return (400, [("Content-Type", "application/json"), *_CORS_HEADERS], json.dumps({"error": "missing q param"}).encode())
         stats = get_stats(range_key, keyword)
         comments = get_comments(50, keyword=keyword)
         body = json.dumps({"stats": stats, "comments": comments}).encode()
-        return (200, [("Content-Type", "application/json")], body)
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/trend"):
         range_key = "1h"
@@ -599,7 +614,7 @@ async def http_handler(path, request_headers):
                     if k == "range":
                         range_key = v
         body = json.dumps({"data": get_trend(range_key)}).encode()
-        return (200, [("Content-Type", "application/json")], body)
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     # Serve React built frontend or assets
     if FRONTEND_INDEX.exists():

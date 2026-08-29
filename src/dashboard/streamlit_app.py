@@ -128,7 +128,7 @@ def render(df: pd.DataFrame) -> None:
             "# Terminal 1 – data source\n"
             "python src/producers/simulated_producer.py\n\n"
             "# Terminal 2 – Spark processor\n"
-            "spark-submit --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,"
+            "spark-submit --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,"
             "org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 src/processing/spark_processor.py\n"
             "```"
         )

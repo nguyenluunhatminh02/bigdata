@@ -1,7 +1,7 @@
 # Big Data Sentiment Analysis Platform
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![Spark 3.1.1](https://img.shields.io/badge/Spark-3.1.1-orange)](https://spark.apache.org/)
+[![Spark 3.4.1](https://img.shields.io/badge/Spark-3.4.1-orange)](https://spark.apache.org/)
 [![Kafka 7.3](https://img.shields.io/badge/Kafka-7.3-black)](https://kafka.apache.org/)
 [![Elasticsearch 8.12](https://img.shields.io/badge/ES-8.12-success)](https://www.elastic.co/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://www.docker.com/)
@@ -82,8 +82,13 @@ graph TD
 # Prerequisites: Python 3.10+, Docker, 8 GB+ RAM
 # Download sentiment140.csv from Kaggle and place in data/
 
-# 1. Start infrastructure
+# 1. Start infrastructure (bootstrap writes Kafka JAAS — required BEFORE first up)
+#    Verified end-to-end 2026-08-29: kafka/zookeeper healthy + SCRAM login on
+#    both listeners (see docs/STATUS.md "Kafka SCRAM security").
+./scripts/bootstrap_kafka_security.sh   # first run only: writes kafka-ssl/ + .env.kafka
 docker compose up -d
+# then create the SCRAM users once the broker is up:
+./scripts/bootstrap_kafka_security.sh --users
 
 # 2. Run the full pipeline (auto)
 .\run_pipeline.ps1
@@ -106,6 +111,17 @@ docker compose up -d
 | [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker Compose, K8s, production considerations |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations, troubleshooting, recovery procedures |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Development setup, coding standards, PR workflow |
+
+---
+
+## Security
+
+Security and data-truth decisions are pinned in two authoritative documents:
+
+- **[docs/SECURITY-CONTRACT.md](docs/SECURITY-CONTRACT.md)** — binding contract for the security/data-truth layer: Kafka **SASL/SCRAM** auth + ACLs (no unauthenticated PLAINTEXT listeners), Elasticsearch auth **default-on** (opt out only via explicit `ES_AUTH=false`), Spark `failOnDataLoss=true` + startup offset validation, Kafka retention pinned at 168h.
+- **[docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)** — deep-research verification report behind the contract (103 agents, 24/25 claims confirmed against code/config).
+
+Stack: **Spark 3.4.1**, **Elasticsearch 8.12**, Kafka (Confluent 7.3) authenticated via SASL/SCRAM.
 
 ---
 
@@ -261,7 +277,7 @@ See `.env.example` for the full reference. Key variables:
 
 ## Project Status
 
-**Current**: Active development -- core pipeline is stable, multi-language NLP shipped, cloud migration documented under a $100/mo budget, and security hardening applied (ES/dashboard auth, gitleaks CI).
+**Current**: Active development -- core pipeline is stable, multi-language NLP shipped, cloud migration documented under a $100/mo budget, and security hardening applied (Kafka SASL/SCRAM + ES auth per [SECURITY-CONTRACT](docs/SECURITY-CONTRACT.md), dashboard auth, gitleaks CI). Kafka SCRAM stack verified live end-to-end 2026-08-29 (broker+ZK healthy, both listeners authed, produce/consume proven).
 
 **Roadmap**:
 

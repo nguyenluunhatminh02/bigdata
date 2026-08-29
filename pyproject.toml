@@ -10,17 +10,37 @@ readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = [
+    "pyspark==3.4.1",
+    "pandas>=1.5,<3",
+    "numpy>=1.22,<2",
     "kafka-python>=2.0,<3",
-    "elasticsearch>=8.0,<9",
+    "praw>=7.7,<9",
     "vaderSentiment>=3.3,<4",
+    "elasticsearch>=8.0,<9",
+    "streamlit>=1.24,<2",
+    "plotly>=5.15,<6",
     "python-dotenv>=1.0,<2",
 ]
 
 [project.optional-dependencies]
 dev = [
     "pytest>=7.4,<9",
+    "pytest-cov",
+    "pytest-timeout",
     "ruff",
     "mypy",
+]
+nlp = [
+    "fastapi>=0.100,<1",
+    "uvicorn>=0.23,<1",
+    "nltk>=3.8,<4",
+    "pydantic>=2.0,<3",
+    "requests>=2.31,<3",
+    "prometheus_client>=0.17,<1",
+    "onnxruntime>=1.16,<2",
+    "transformers>=4.36,<5",
+    "tokenizers>=0.15,<1",
+    "underthesea>=6.8,<7",
 ]
 
 [tool.setuptools.packages.find]

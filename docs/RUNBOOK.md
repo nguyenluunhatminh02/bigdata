@@ -20,8 +20,13 @@ This script handles dependency ordering, waits for health checks, creates the ES
 
 ```bash
 # Step 1: Infrastructure
+# Kafka SCRAM bootstrap — MUST run before the first kafka start (broker refuses
+# to boot without the JAAS file; SECURITY-CONTRACT.md §5.3).
+./scripts/bootstrap_kafka_security.sh
 docker compose up -d zookeeper
 docker compose up -d kafka
+# Create the SCRAM users (via ZooKeeper — works while the broker is starting).
+./scripts/bootstrap_kafka_security.sh --users
 docker compose up -d namenode datanode
 docker compose up -d elasticsearch
 docker compose up -d spark-master spark-worker
@@ -52,11 +57,42 @@ After startup, verify:
 1. http://localhost:9200/_cluster/health      → status: "yellow" or "green"
 2. http://localhost:8080                       → Spark Master UI visible
 3. http://localhost:9870                       → HDFS NameNode UI visible
-4. docker exec kafka kafka-broker-api-versions --bootstrap-server kafka:29092
-                                               → Returns API versions
+4. docker compose ps                           → kafka + zookeeper "healthy"
 5. http://localhost:8008/api/health            → status: "ok"
 6. http://localhost:8008                       → Dashboard loads
 ```
+
+Kafka SCRAM smoke test (verified working 2026-08-29):
+
+```bash
+# SCRAM login as admin on the external listener (uses the bootstrap-generated
+# client_admin.properties; -e KAFKA_OPTS keeps the ZK client anonymous)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-broker-api-versions --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties
+
+# List / describe topics
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-topics --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties --list
+
+# Produce a few records reliably (kafka-console-producer with <<< stdin can
+# exit before its linger window flushes — use perf-test or --batch-size 1 for
+# ad-hoc sends)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-producer-perf-test --producer-props bootstrap.servers=localhost:9092 \
+    --topic social-media-topic --num-records 5 --record-size 100 \
+    --throughput -1 --producer.config /etc/kafka/client_admin.properties
+
+# Offsets advance + records readable back
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-consumer-groups --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties --list
+```
+
+> Note: all admin CLI examples below use `localhost:9092` without auth. With
+> SCRAM enforced (contract §1) they need `--command-config /etc/kafka/
+> client_admin.properties` like the smoke test above.
 
 ---
 
@@ -90,15 +126,22 @@ curl -s http://localhost:9200/reddit_sentiment_index/_stats
 ### Kafka Health
 
 ```bash
-# List topics
-docker exec kafka kafka-topics --bootstrap-server localhost:9092 --list
+# All CLI tools need SCRAM credentials (security.contract §1).
+# Option A: the one-liner with inline env (KAFKA_OPTS keeps ZK anonymous)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-topics --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties --list
 
-# Describe topic
+# Option B: set it once in your shell
+export KAFKA_OPTS='-Dzookeeper.sasl.client=false'
 docker exec kafka kafka-topics --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties \
     --describe --topic social-media-topic
 
 # Consumer group status
-docker exec kafka kafka-consumer-groups --bootstrap-server localhost:9092 \
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-consumer-groups --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties \
     --describe --group spark-sentiment-consumer
 ```
 
@@ -187,9 +230,13 @@ docker exec kafka env | grep ADVERTISED
 
 ```bash
 # Verify package versions match Spark version
-# Spark 3.1.1 requires:
-#   org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1
+# Spark 3.4.1 requires:
+#   org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1
 #   org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0
+
+# If the Spark job fails with ClassNotFoundException, also confirm the
+# connector version matches BOTH docker/submit/entrypoint.sh AND
+# run_pipeline.ps1 (all must be 3.4.1).
 
 # If running outside Docker, check local Spark version
 spark-submit --version
@@ -207,8 +254,10 @@ docker exec spark-master rm -rf /root/.ivy2/
 **Debugging Steps**:
 
 ```bash
-# 1. Check producer is sending
-docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 \
+# 1. Check producer is sending (SCRAM-auth required, contract §1)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-console-consumer --bootstrap-server localhost:9092 \
+    --consumer.config /etc/kafka/client_admin.properties \
     --topic social-media-topic --from-beginning --max-messages 5
 
 # 2. Check Spark is consuming
@@ -248,9 +297,10 @@ ES_JAVA_OPTS=-Xms2g -Xmx2g
 # Edit spark_processor.py
 .config("spark.executor.memory", "4g")
 
-# For Kafka, reduce retention
-KAFKA_LOG_RETENTION_HOURS: 24
-KAFKA_LOG_RETENTION_BYTES: 536870912  # 512 MB
+# For Kafka: DO NOT lower retention below the 168h contract window
+# (SECURITY-CONTRACT.md §1.6) — it widens silent data-loss under
+# failOnDataLoss. Prefer pruning old Parquet on HDFS instead:
+#   hdfs dfs -rm -r /user/hadoop/reddit_data/$(date -d '7 days ago' +%Y%m%d)
 ```
 
 ### 6. Disk Space Full
@@ -479,8 +529,10 @@ docker compose --profile submit run spark-submit \
 # 1. Stop and remove all containers (data volumes preserved)
 docker compose down
 
-# 2. Restart infrastructure
+# 2. Restart infrastructure (re-run Kafka bootstrap if kafka-ssl/ was removed)
+./scripts/bootstrap_kafka_security.sh
 docker compose up -d zookeeper kafka namenode datanode elasticsearch
+./scripts/bootstrap_kafka_security.sh --users
 
 # 3. Restore ES from snapshot
 # 4. Start remaining services

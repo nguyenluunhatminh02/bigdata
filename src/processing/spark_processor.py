@@ -13,7 +13,7 @@ Usage (Docker):
 
 Usage (host):
     spark-submit \
-        --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,\
+        --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,\
                    org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
         src/processing/spark_processor.py
 """
@@ -40,6 +40,8 @@ if _src_root not in sys.path:
 
 from src.processing.nlp_client import get_client
 from nlp.preprocess import clean_text as _clean_text
+from nlp.fallback import vader_sentiment, underthesea_sentiment
+from nlp.language_router import detect_language, VN
 
 logging.basicConfig(
     level=logging.INFO,
@@ -64,6 +66,21 @@ DLQ_TOPIC       = os.getenv("DLQ_TOPIC", "dead-letter-queue")
 ES_USERNAME = os.getenv("ES_USERNAME", "")
 ES_PASSWORD = os.getenv("ES_PASSWORD", "")
 
+# Kafka SASL auth (SECURITY-CONTRACT section 1) — enabled only when SCRAM
+# credentials are set. Mechanism default SCRAM-SHA-512, protocol default
+# SASL_PLAINTEXT (loopback dev); SASL_SSL for internal/TLS deployments.
+KAFKA_SASL_MECHANISM = os.getenv("KAFKA_SASL_MECHANISM", "SCRAM-SHA-512")
+KAFKA_SECURITY_PROTOCOL = os.getenv("KAFKA_SECURITY_PROTOCOL", "SASL_PLAINTEXT")
+KAFKA_SASL_USERNAME = os.getenv("KAFKA_SASL_USERNAME", "")
+KAFKA_SASL_PASSWORD = os.getenv("KAFKA_SASL_PASSWORD", "")
+KAFKA_SASL_ENABLED = bool(KAFKA_SASL_USERNAME and KAFKA_SASL_PASSWORD)
+
+# Streaming positions (SECURITY-CONTRACT section 3 / VERIFY-REPORT P1-1).
+# Run scripts/validate_kafka_offsets.py before start whenever a checkpoint
+# exists or failOnDataLoss is disabled.
+STARTING_OFFSETS = os.getenv("STARTING_OFFSETS", "latest")
+FAIL_ON_DATA_LOSS = os.getenv("FAIL_ON_DATA_LOSS", "true").strip().lower() in ("1", "true", "yes", "on")
+
 # Configurable batch interval (default 5 seconds)
 BATCH_INTERVAL = os.getenv("BATCH_INTERVAL", "5 seconds")
 
@@ -72,6 +89,11 @@ logger.info("  Kafka     : %s topic=%s", KAFKA_BOOTSTRAP, KAFKA_TOPIC)
 logger.info("  HDFS      : %s", HDFS_PATH)
 logger.info("  ES        : %s:%s/%s", ES_HOST, ES_PORT, ES_INDEX)
 logger.info("  Batch int : %s", BATCH_INTERVAL)
+logger.info("  SASL      : %s (protocol=%s mechanism=%s user=%s)",
+            "enabled" if KAFKA_SASL_ENABLED else "disabled",
+            KAFKA_SECURITY_PROTOCOL, KAFKA_SASL_MECHANISM, KAFKA_SASL_USERNAME or "-")
+logger.info("  Stream    : startingOffsets=%s failOnDataLoss=%s",
+            STARTING_OFFSETS, FAIL_ON_DATA_LOSS)
 
 # ---------------------------------------------------------------------------
 # Shared module state (assigned inside main(); read by helper functions)
@@ -128,7 +150,13 @@ def _score_partition(iterator):
             scored = client.predict(texts)
         except Exception as exc:
             logger.error("NLP batch scoring failed: %s", exc)
-            scored = [{"score": 0.0, "label": "NEUTRAL", "language": "en"}] * len(texts)
+            scored = []
+            for t in texts:
+                lang = "vn" if detect_language(t) == VN else "en"
+                if lang == "vn":
+                    scored.append({"score": underthesea_sentiment(t)["score"], "label": underthesea_sentiment(t)["label"], "language": "vn"})
+                else:
+                    scored.append({"score": vader_sentiment(t)["score"], "label": vader_sentiment(t)["label"], "language": "en"})
 
         out = pdf.copy()
         out["sentiment_score"] = [r["score"] for r in scored]
@@ -259,7 +287,7 @@ def write_dlq_batch(batch_df, batch_id):
             "DLQ Batch %d: %d invalid records -> topic '%s'",
             batch_id, count, DLQ_TOPIC,
         )
-        (
+        dlq_writer = (
             batch_df
             .selectExpr(
                 "CAST(comment_id AS STRING) AS key",
@@ -269,11 +297,35 @@ def write_dlq_batch(batch_df, batch_id):
             .format("kafka")
             .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
             .option("topic", DLQ_TOPIC)
-            .save()
         )
+        if KAFKA_SASL_ENABLED:
+            dlq_writer = dlq_writer.options(**kafka_sasl_options())
+        dlq_writer.save()
         logger.info("DLQ Batch %d: write OK (%d rows)", batch_id, count)
     except Exception as exc:
         logger.error("DLQ Batch %d: write FAILED - %s", batch_id, exc)
+
+
+# ---------------------------------------------------------------------------
+# Kafka SASL client options (shared by source reader and DLQ writer)
+# ---------------------------------------------------------------------------
+def kafka_sasl_options() -> dict:
+    """Return Kafka client options for SASL auth; {} when SASL is disabled.
+
+    Applied to BOTH the source reader and the DLQ Kafka writer so both the
+    main pipeline and the retry path authenticate identically. Passing an
+    empty dict to .options()/.option() is a no-op.
+    """
+    if not KAFKA_SASL_ENABLED:
+        return {}
+    return {
+        "kafka.security.protocol": KAFKA_SECURITY_PROTOCOL,
+        "kafka.sasl.mechanism": KAFKA_SASL_MECHANISM,
+        "kafka.sasl.jaas.config": (
+            "org.apache.kafka.common.security.scram.ScramLoginModule required "
+            f'username="{KAFKA_SASL_USERNAME}" password="{KAFKA_SASL_PASSWORD}";'
+        ),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -283,7 +335,7 @@ def main():
     global _spark, _active_query, _dlq_query
 
     os.environ["PYSPARK_SUBMIT_ARGS"] = (
-        "--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,"
+        "--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,"
         "org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 "
         "pyspark-shell"
     )
@@ -312,9 +364,11 @@ def main():
         .format("kafka")
         .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
         .option("subscribe", KAFKA_TOPIC)
-        .option("startingOffsets", "latest")
-        .option("failOnDataLoss", "false")
+        .option("startingOffsets", STARTING_OFFSETS)
+        .option("failOnDataLoss", str(FAIL_ON_DATA_LOSS).lower())
         .option("kafka.group.id", "spark-sentiment-consumer")
+        # SASL auth when KAFKA_SASL_USERNAME/PASSWORD are set
+        .options(**kafka_sasl_options())
         # Graceful rebalance: allow 45s for a consumer to join before rebalancing
         .option("kafka.session.timeout.ms", "45000")
         # Heartbeat every 15s to keep session alive
@@ -325,7 +379,11 @@ def main():
         .option("kafka.metadata.max.age.ms", "60000")
         .load()
     )
-    logger.info("Kafka stream source registered (rebalance timeout=45s)")
+    logger.info(
+        "Kafka stream source registered (startingOffsets=%s failOnDataLoss=%s "
+        "sasl=%s rebalance timeout=45s)",
+        STARTING_OFFSETS, FAIL_ON_DATA_LOSS, KAFKA_SASL_ENABLED,
+    )
 
     # ---------------------------------------------------------------------------
     # Parsing & validation

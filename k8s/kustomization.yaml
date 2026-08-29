@@ -4,6 +4,7 @@ namespace: sentiment-platform
 
 resources:
   - namespace.yaml
+  - secret.yaml
   - zookeeper/
   - kafka/
   - elasticsearch/

@@ -19,15 +19,46 @@ Set-Location $ROOT
 # 1. DOCKER STACK
 # ──────────────────────────────────────────────
 Write-Host "=== Bước 1: Khởi động Docker stack ===" -ForegroundColor Cyan
+
+# 1a. Kafka SCRAM bootstrap (P0 — SECURITY-CONTRACT). Stage 1 writes the JAAS
+#     + client config files BEFORE the broker boots (the broker refuses to start
+#     without a JAAS file on a fresh clone).
+if (Test-Path "kafka-ssl/kafka_jaas.conf") {
+    Write-Host "  Kafka SCRAM JAAS đã có sẵn (kafka-ssl/)" -ForegroundColor Green
+} else {
+    Write-Host "  Bootstrap Kafka SCRAM config (JAAS + client env)..." -ForegroundColor Yellow
+    bash ./scripts/bootstrap_kafka_security.sh
+}
+
 docker compose up -d 2>&1 | Out-Null
 Write-Host "  Đang đợi services ready..." -ForegroundColor Yellow
 
-# Wait for ES
+# 1b. Kafka SCRAM users (admin/client) — via ZooKeeper, so it needs no broker
+#     auth and the broker already has its JAAS file from step 1a.
+bash ./scripts/bootstrap_kafka_security.sh --users
+
+# Load broker-created credentials (kafka-ssl/../.env.kafka) if present
+if (Test-Path ".env.kafka") {
+    Get-Content ".env.kafka" | ForEach-Object {
+        if ($_ -match "^\s*([A-Z0-9_]+)\s*=\s*(.+)\s*$") {
+            Set-Item -Path "env:$($matches[1])" -Value $matches[2]
+        }
+    }
+}
+
+# Wait for ES (auth on by default: health via app creds if set)
 Write-Host "  Đợi Elasticsearch..." -NoNewline
+$esAuth = ""
+if ($env:ES_PASSWORD) {
+    $pair = "${env:ES_USERNAME}:$env:ES_PASSWORD"
+    $esAuth = "Basic $([Convert]::ToBase64String([Text.Encoding]::ASCII.GetBytes($pair)))"
+}
 $maxWait = 60
 while ($maxWait -gt 0) {
     try {
-        $r = Invoke-WebRequest -Uri "http://localhost:9200/_cluster/health" -TimeoutSec 3 -UseBasicParsing
+        $headers = @{}
+        if ($esAuth) { $headers["Authorization"] = $esAuth }
+        $r = Invoke-WebRequest -Uri "http://localhost:9200/_cluster/health" -Headers $headers -TimeoutSec 3 -UseBasicParsing
         if ($r.Content -match "yellow|green") {
             Write-Host " OK" -ForegroundColor Green
             break
@@ -84,15 +115,33 @@ docker exec spark-master mkdir -p /opt/bitnami/spark/jobs 2>$null
 docker cp "$ROOT/src" spark-master:/opt/bitnami/spark/jobs/src
 docker cp "$ROOT/nlp" spark-master:/opt/bitnami/spark/jobs/nlp
 
-# Submit spark job (detached)
-docker exec -d -e PYSPARK_PYTHON=python3 spark-master /spark/bin/spark-submit `
+# Submit spark job (detached). Client mode → driver IS the spark-submit process,
+# so `docker exec -e` env vars reach the driver's os.getenv (Kafka SASL + ES creds);
+# executors get theirs via spark.executorEnv below.
+docker exec -d `
+    -e PYSPARK_PYTHON=python3 `
+    -e KAFKA_SASL_USERNAME=$env:KAFKA_SASL_USERNAME `
+    -e KAFKA_SASL_PASSWORD=$env:KAFKA_SASL_PASSWORD `
+    -e KAFKA_SASL_MECHANISM=$env:KAFKA_SASL_MECHANISM `
+    -e KAFKA_SECURITY_PROTOCOL=$env:KAFKA_SECURITY_PROTOCOL `
+    -e ES_USERNAME=$env:ES_USERNAME `
+    -e ES_PASSWORD=$env:ES_PASSWORD `
+    spark-master /spark/bin/spark-submit `
     --master spark://spark-master:7077 `
-    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 `
+    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 `
     --conf spark.es.nodes=elasticsearch --conf spark.es.port=9200 `
     --conf spark.es.nodes.wan.only=true --conf spark.es.mapping.id=comment_id `
+    --conf "spark.es.net.http.auth.user=$env:ES_USERNAME" `
+    --conf "spark.es.net.http.auth.pass=$env:ES_PASSWORD" `
     --conf spark.pyspark.python=python3 `
     --conf spark.executorEnv.NLP_ENDPOINT=http://localhost:8000 `
     --conf spark.executorEnv.NLP_BATCH_SIZE=100 `
+    --conf "spark.executorEnv.KAFKA_SASL_USERNAME=$env:KAFKA_SASL_USERNAME" `
+    --conf "spark.executorEnv.KAFKA_SASL_PASSWORD=$env:KAFKA_SASL_PASSWORD" `
+    --conf "spark.executorEnv.KAFKA_SASL_MECHANISM=$env:KAFKA_SASL_MECHANISM" `
+    --conf "spark.executorEnv.KAFKA_SECURITY_PROTOCOL=$env:KAFKA_SECURITY_PROTOCOL" `
+    --conf "spark.executorEnv.ES_USERNAME=$env:ES_USERNAME" `
+    --conf "spark.executorEnv.ES_PASSWORD=$env:ES_PASSWORD" `
     --driver-memory 1g --executor-memory 1g --total-executor-cores 1 `
     /opt/bitnami/spark/jobs/src/processing/spark_processor.py
 
@@ -109,7 +158,7 @@ npm run build 2>&1 | Out-Null
 Set-Location $ROOT
 
 $env:ES_URL = "http://localhost:9200"
-Start-Process powershell -ArgumentList "-NoExit -Command `$env:ES_URL='http://localhost:9200'; python src/dashboard/realtime_server.py" -WindowStyle Normal
+Start-Process powershell -ArgumentList "-NoExit -Command `$env:ES_URL='http://localhost:9200'; `$env:ES_USERNAME='$env:ES_USERNAME'; `$env:ES_PASSWORD='$env:ES_PASSWORD'; python src/dashboard/realtime_server.py" -WindowStyle Normal
 
 Write-Host ""
 Write-Host "╔══════════════════════════════════════════════╗" -ForegroundColor Green

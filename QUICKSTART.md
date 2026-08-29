@@ -10,7 +10,7 @@ Get the Real-Time Sentiment Analysis pipeline up and running in under 10 minutes
 |---|---|---|
 | Python | 3.10+ | 3.8+ works but 3.10+ recommended |
 | Docker & Docker Compose | v2+ | For infrastructure services |
-| Apache Spark | 3.x | Spark 3.1.1 used in Docker images |
+| Apache Spark | 3.4.x | Spark 3.4.1 used in Docker images |
 | Java | 8 or 11 | Required by Spark |
 | RAM | 8 GB+ | 16 GB recommended for all services |
 | Disk | 10 GB+ | For Docker images, HDFS, and ES data |
@@ -56,17 +56,27 @@ copy .env.example .env
 # (Run as Administrator in PowerShell)
 wsl -d docker-desktop sysctl -w vm.max_map_count=262144
 
-# Start all Docker services
+# Start all Docker services (bootstrap JAAS FIRST — the broker refuses to boot
+# without it; SECURITY-CONTRACT.md §5.3. run_pipeline.ps1 does all of this
+# automatically, so this manual sequence is only for step-by-step setups)
+./scripts/bootstrap_kafka_security.sh
 docker compose up -d
+./scripts/bootstrap_kafka_security.sh --users
 ```
 
 Wait 1-2 minutes for services to become healthy. Verify:
 
 ```bash
 docker compose ps
+
+# Kafka SCRAM smoke test (admin creds from bootstrap stage 1)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-broker-api-versions --bootstrap-server localhost:9092 \
+    --command-config /etc/kafka/client_admin.properties
 ```
 
-All 13+ services should show `Up` or `healthy`.
+Kafka + zookeeper should show `healthy` (verified end-to-end 2026-08-29;
+see docs/STATUS.md). All 13+ services should show `Up` or `healthy`.
 
 | Service | URL | Expected Status |
 |---|---|---|
@@ -151,7 +161,7 @@ docker compose --profile submit run spark-submit
 # Or manually inside the Spark container
 docker exec -e PYSPARK_PYTHON=python3 spark-master /spark/bin/spark-submit \
     --master spark://spark-master:7077 \
-    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
+    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
     --conf spark.es.nodes=elasticsearch --conf spark.es.port=9200 \
     --conf spark.es.nodes.wan.only=true --conf spark.es.mapping.id=comment_id \
     --conf spark.pyspark.python=python3 \
@@ -205,8 +215,10 @@ The `run_pipeline.ps1` script automates Steps 3-7:
 After starting the pipeline, verify data is flowing:
 
 ```bash
-# Check Kafka topic
-docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 \
+# Check Kafka topic (SCRAM-auth required — consumer.config from bootstrap)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-console-consumer --bootstrap-server localhost:9092 \
+    --consumer.config /etc/kafka/client_admin.properties \
     --topic social-media-topic --from-beginning --max-messages 3
 
 # Check Elasticsearch index
@@ -270,8 +282,10 @@ docker exec kafka kafka-broker-api-versions --bootstrap-server kafka:29092
 # Check Spark processor logs
 docker exec spark-master cat /opt/bitnami/spark/jobs/spark_processor.log | grep ERROR
 
-# Verify Kafka has messages
-docker exec kafka kafka-console-consumer --bootstrap-server localhost:9092 \
+# Verify Kafka has messages (SCRAM-auth required — see Quick Verification above)
+docker exec -e KAFKA_OPTS='-Dzookeeper.sasl.client=false' kafka \
+    kafka-console-consumer --bootstrap-server localhost:9092 \
+    --consumer.config /etc/kafka/client_admin.properties \
     --topic social-media-topic --from-beginning --max-messages 3
 ```
 

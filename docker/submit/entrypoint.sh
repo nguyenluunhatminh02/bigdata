@@ -29,6 +29,6 @@ exec /spark/bin/spark-submit \
     --conf spark.sql.adaptive.coalescePartitions.enabled=true \
     --conf spark.executorEnv.NLP_ENDPOINT="${NLP_ENDPOINT}" \
     --conf spark.executorEnv.NLP_BATCH_SIZE="${NLP_BATCH_SIZE:-100}" \
-    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.1.1,\
+    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,\
 org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
     "${APP_PATH}"

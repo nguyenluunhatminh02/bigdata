@@ -77,15 +77,26 @@ def make_producer(
     """Create a KafkaProducer with sensible defaults.
 
     Supports optional Avro / Schema Registry (experimental) and SASL/SSL auth
-    for managed Kafka (Confluent Cloud). Auth settings fall back to env vars:
+    for managed Kafka (Confluent Cloud) and the SASL-protected local cluster
+    (SECURITY-CONTRACT section 1). Auth settings fall back to env vars:
         KAFKA_SECURITY_PROTOCOL, KAFKA_SASL_MECHANISM,
         KAFKA_SASL_USERNAME, KAFKA_SASL_PASSWORD
+    SCRAM credentials without an explicit KAFKA_SECURITY_PROTOCOL default to
+    SASL_PLAINTEXT (local loopback listener) — so producers can authenticate
+    via env alone, and the default local bootstrap (no env, no args) still
+    connects in plaintext without auth.
     """
-    # Resolve auth from env if not passed explicitly (cloud migration, Phase 5)
+    # Resolve auth from env if not passed explicitly (cloud migration, Phase 5).
     security_protocol = security_protocol or os.getenv("KAFKA_SECURITY_PROTOCOL")
     sasl_mechanism = sasl_mechanism or os.getenv("KAFKA_SASL_MECHANISM")
     sasl_username = sasl_username or os.getenv("KAFKA_SASL_USERNAME")
     sasl_password = sasl_password or os.getenv("KAFKA_SASL_PASSWORD")
+
+    # SCRAM creds without an explicit protocol must still authenticate: default
+    # to SASL_PLAINTEXT (SECURITY-CONTRACT 1.1, loopback dev listener). No creds
+    # -> no auth on plaintext local bootstrap; cloud explicitly sets SASL_SSL.
+    if sasl_username and sasl_password and not security_protocol:
+        security_protocol = os.getenv("KAFKA_SECURITY_PROTOCOL", "") or "SASL_PLAINTEXT"
 
     if use_avro and schema_registry_url and value_schema:
         # Avro path (currently only used by simulated_producer)
@@ -133,9 +144,12 @@ def make_producer(
             "request_timeout_ms": 30000,
         }
         if security_protocol and sasl_username and sasl_password:
+            # Mechanism default SCRAM-SHA-512, not PLAIN: PLAIN is only a
+            # backwards-compat alias for legacy Confluent Cloud (SECURITY-CONTRACT
+            # 1.2) and kafka-python maps *all* mechanisms onto sasl_plain_*.
             producer_config.update({
                 "security_protocol": security_protocol,
-                "sasl_mechanism": sasl_mechanism or "PLAIN",
+                "sasl_mechanism": sasl_mechanism or "SCRAM-SHA-512",
                 "sasl_plain_username": sasl_username,
                 "sasl_plain_password": sasl_password,
             })
