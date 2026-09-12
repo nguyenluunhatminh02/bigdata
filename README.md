@@ -9,7 +9,7 @@
 [![Cloud](https://img.shields.io/badge/Cloud-%3C%24100%2Fmo-green)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen)]()
-[![codecov](https://img.shields.io/badge/coverage-85%25-yellowgreen)]()
+[![codecov](https://img.shields.io/badge/coverage-48%25-yellowgreen)]()
 
 Real-time **multi-language** sentiment analysis platform using Lambda Architecture with large-scale data stream processing, low latency, and high reliability.
 
@@ -240,20 +240,28 @@ bigdata/
 
 ## Test Coverage
 
+**2026-09-12 measured: 322 passed / 8 skipped, coverage 48%** (not the 85% a
+badge once claimed — corrected). Notable suites:
+
 ```text
-tests/test_base_producer.py    27 tests -- StatsTracker, make_producer, send_to_kafka,
-                                          shutdown hooks, record builder, config validation
-tests/test_producers.py        10 tests -- simulated CSV parsing, Reddit auth, YouTube,
-                                          NewsAPI, HackerNews, RSS data collection
-tests/test_crawler.py           5 tests -- URL scraping, HTML parsing, crawl orchestration
+tests/test_security.py            31 tests -- SSRF allowlist, WS upgrade auth,
+                                             path traversal, rate limits, input caps
+tests/test_base_producer.py       27 tests -- StatsTracker, make_producer, send_to_kafka,
+                                             shutdown hooks, record builder, config validation
+tests/test_producers.py           14 tests -- simulated CSV parsing, Reddit auth, YouTube,
+                                             NewsAPI, HackerNews, RSS data collection
+tests/test_crawler.py              5 tests -- URL scraping, HTML parsing, crawl orchestration
+tests/test_streamlit_app.py        8 tests -- dashboard module (fake streamlit/ES/plotly)
+tests/test_batch_analysis.py      12 tests -- Spark batch pipeline (stubbed pyspark)
+tests/test_ml_train_pipeline.py   21 tests -- training pipeline (stubbed pyspark)
 ```
 
 ```bash
 # Run all tests
-pytest tests/ -v
+pytest tests/ -q
 
 # With coverage
-pytest tests/ -v --cov=src/ --cov-report=term-missing
+pytest tests/ -q --cov=src --cov=nlp --cov=scripts --cov-report=term
 ```
 
 ---

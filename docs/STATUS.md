@@ -1,10 +1,21 @@
 # Project Status — Honest Summary
 
-Date: 2026-08-29
+Date: 2026-09-12
 
 This document is the single source of truth for what is DONE, what is BLOCKED,
 and what still needs a decision. It exists so a future session (or collaborator)
 can pick up without re-deriving everything.
+
+## Current verified numbers (2026-09-12)
+
+- Test suite: **322 passed / 8 skipped** (56 new tests since 2026-08-29;
+  coverage **48%** — the README "85%" claim was WRONG and is corrected below).
+- Security regression suite (`tests/test_security.py`): **31/31** — SSRF
+  allowlist, WS upgrade auth, path traversal, rate limits, input caps
+  ([verified] 2026-09-12 security review pass).
+- Frontend: `tsc -b` 0 errors + `vite build` clean; entry chunk 586 kB → 33.5 kB
+  via `recharts` manualChunks.
+- Git: 61 files modified since last commit, +1786/−651 lines (uncommitted).
 
 ## What is DONE (verified)
 
@@ -35,7 +46,7 @@ can pick up without re-deriving everything.
   - Spark `failOnDataLoss=true` (default) + startup offset validation
     (`scripts/validate_kafka_offsets.py`); Kafka retention pinned at 168h.
   - ES auth (env-driven), dashboard bearer token, Grafana creds, gitleaks in CI.
-    247+ tests pass.
+    322 tests pass (2026-09-12).
 
 ### Multi-language NLP (verified on real data)
 - **Primary VN model**: `wonrax/phobert-base-vietnamese-sentiment` (pre-finetuned
@@ -76,6 +87,36 @@ can pick up without re-deriving everything.
   **45.8% POS / 9.3% NEG / 45.0% NEU**, 76% Vietnamese.
 - `youtube_report.html` visual report generated.
 
+### Dashboard security hardening (2026-09-12, [verified] via tests/test_security.py)
+Independent OWASP-minded review (2 agents, 25 findings cross-checked) → all P0/P1/P2
+items fixed with regression tests ([verified] labels honest):
+- **SSRF guard (P0)**: chat `scrape`/`crawl` URLs now must match
+  `CRAWL_ALLOWED_HOSTS` allowlist — **default empty = crawling DENIED**. Literal
+  IPs, private/link-local/loopback ranges and cloud-metadata hosts (169.254.169.254,
+  `metadata.google.internal`) rejected even if listed. Redirects re-validated
+  per-hop (`follow_redirects=False`), so public→internal redirects are refused.
+- **WS upgrade auth (P0)**: with `DASHBOARD_AUTH=on`, WebSocket upgrades are
+  rejected with 401 at the HTTP layer (constant-time `secrets.compare_digest`
+  token check; empty token = deny-all, fail-closed).
+- **Path traversal (P0)**: static serving resolves the request path and refuses
+  anything outside `frontend/dist` (`is_relative_to`), instead of letting `../`
+  survive an `lstrip("/")`.
+- **Input caps (P1)**: pydantic bodies `max_length=4096`, batch `max_length=1000`;
+  `/api/comments?limit=` bound to 1..500 → 400; WS chat rate-limited per
+  connection (5 msgs/10 s) + one global crawl slot per 60 s; WS `max_size=64 KiB`.
+- **Headers (P2)**: CSP + `X-Content-Type-Options: nosniff` + `Referrer-Policy` on
+  all served responses.
+- **Compose defaults (P2)**: dashboard port binds `127.0.0.1:8008:8008`,
+  `DASHBOARD_AUTH` defaults **on** in compose (`.env.example` keeps `off` for
+  local dev), container runs as uid 1000 with `cap_drop: [ALL]`, WS host
+  loopback by default (compose overrides to `0.0.0.0` inside the container net).
+
+**Known-not-fixed (unverified/untested)**: the SPA itself cannot send the WS
+`Authorization` header (auth-on breaks WS chat from the UI — REST API + WS
+upgrade remain protected); GitHub Actions steps not SHA-pinned; no ingest-side
+HTML escape for chat messages (XSS defense-in-depth); `.env.kafka`/key-file
+perms + rotation runbook is a deploy-time task; no gitleaks step in docker.yml.
+
 ## What is BLOCKED (environment limits)
 
 | Item | Blocked by | Workaround |
@@ -93,7 +134,9 @@ can pick up without re-deriving everything.
 3. **Cloud provider**: AWS assumed (S3 + EC2 + Confluent Cloud). Region?
 4. **ES**: self-hosted on the VM (keeps budget). Accept?
 5. **KRaft**: Kafka 4.0 drops ZooKeeper (KRaft-only) — scheduled as a P2 roadmap migration (cluster rebuild + replay from HDFS), out of this scope.
-6. **Dashboard auth**: bearer-token gate (KISS). Accept, or full SSO?
+6. **Dashboard auth**: bearer-token gate (KISS). Accepted — compose now defaults
+   it ON (`DASHBOARD_AUTH=on`); known gap: WS chat from the SPA cannot carry the
+   token (see known-not-fixed above). Accept, or full SSO?
 7. **Push to GitHub**: repo remote = `nguyenluunhatminh02/bigdata`. Confirm push.
 
 ## Quick start (current state)
