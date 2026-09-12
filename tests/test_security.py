@@ -27,6 +27,15 @@ import pytest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
+# This module asserts the auth-OFF DEFAULT (test_auth_off_open) and reads
+# DASHBOARD_AUTH at import time. Other modules (test_integration_app) set
+# DASHBOARD_AUTH=on in the shared process env, which freezes the
+# realtime_server global to auth-ON if it imports first. So force the env to
+# a KNOWN value at this module's import, and re-import realtime_server under
+# it in the fixture (below) so order no longer matters.
+os.environ["DASHBOARD_AUTH"] = "off"
+os.environ.pop("DASHBOARD_TOKEN", None)
+
 
 # =============================================================================
 # web_scraper SSRF guard
@@ -201,7 +210,19 @@ def _ws_mod_stub():
 
 @pytest.fixture
 def rs(_ws_mod_stub):
-    from dashboard import realtime_server as m
+    # Re-import fresh under THIS module's pinned env (auth off), evicting any
+    # module a prior test file imported with different env (integration's
+    # live servers run auth-on). Must return the NEW module — a stale handle
+    # from before the eviction would keep the OLD auth-on global.
+    for key in ("dashboard.realtime_server", "src.dashboard.realtime_server"):
+        sys.modules.pop(key, None)
+    # STATEMENT form, NOT `from dashboard import realtime_server`: the `from`
+    # form short-circuits through the parent's existing `realtime_server`
+    # attribute (hasattr check) and re-caches the STALE auth-on module. The
+    # statement form calls _find_and_load, which re-executes the file under
+    # the pinned env above. (Verified empirically — the `from` form kept the
+    # stale module and the auth-off tests failed.)
+    import dashboard.realtime_server as m  # noqa: E402 - fixture-local import
 
     return m
 

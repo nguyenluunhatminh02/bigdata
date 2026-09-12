@@ -314,3 +314,56 @@ chore: update claude settings + common skill README
   user's own tooling; not claimed by this project.
 - `new-ui-snapshot.md`, `scripts/DEMO-TESTCASES.md`, `scripts/demo_fake_es.py`,
   `scripts/demo_server.py` — demo harness (referenced by Phase-1 contract doc).
+
+## Phase 8: Cleanup + completeness audit + test-isolation fix (DONE — 2026-09-12)
+
+### What (user request: "xoá những cái nào ko sử dụng trong project đi nhỉ và kiểm tra thử project big data này hoàn thiện chưa")
+
+### Deleted (11 tracked files — git rm -f, zero live references verified)
+- Dead code shims: root `demo_master.py`, `streamlit_dashboard.py`,
+  `spark_processor.py`, `test_sentiment.py`, `kibana-setup/create_dashboard.py`
+- Stale/duplicate docs: `docs/SECURITY.md`, `docs/security-hardening-report.html`,
+  `docs/Theo dõi và phân tích cảm xúc mạng xã hội (Real-ti.md`
+- `k8s/kustomization.yaml` (nothing runs `kubectl apply -k`/`kustomize build`)
+- Build byproducts: `src/dashboard/frontend/tsconfig.tsbuildinfo`,
+  `src/dashboard/frontend/src/dashboard/frontend/package-lock.json`
+
+### Kept after adversarial refutation
+- `k8s/ingress.yaml` — finder claimed dead; verifier proved
+  `k8s/kustomization.yaml:16` lists it → NOT deleted.
+
+### Fixed (real issues the 20-agent audit surfaced; all [verified])
+1. `docker-compose.cloud.yml` duplicate top-level `volumes` (lines 20 + 295)
+   → `docker compose config -q` had FAILED rc=1 (contradicted STATUS "all
+   clean" claim). Merged → rc=0 now verified on base+override+cloud.
+2. `.github/workflows/docker.yml` dead trigger (path to nonexistent
+   `docker-compose-fixed.yml` — workflow could never fire on compose patches)
+   → removed; no untrusted `github.event` inputs present.
+3. README stale numbers: 322 → 338 passed / 8 skipped; 31 → 34 security
+   tests; added integration-suite line + 51% coverage floor note.
+
+### Test-isolation bug found via pair run — ROOT CAUSED + FIXED [verified]
+`[test_integration_app, test_security]` pair failed 8 (both standalone
+green; full-suite order masked it). Mechanism: realtime_server freezes
+DASHBOARD_AUTH at FIRST import; integration leaked `DASHBOARD_AUTH=on` at
+module level, so when it imported first the shared module froze auth-on and
+security's auth-off tests 401'd. Also discovered: `from dashboard import
+realtime_server` after eviction re-caches the parent's STALE attribute
+(_handle_fromlist hasattr shortcut) — only the `import` STATEMENT form
+re-executes the file fresh.
+Fix: (a) integration no longer sets auth env at module level (its live
+fixture forces auth-on via setattr anyway); (b) security's `rs` fixture
+evicts both keys and re-imports via the statement form under pinned env.
+Verified: pair 47 passed BOTH orders; security 34/34; integration 13/13;
+full suite 338 passed / 8 skipped (unchanged from pre-deletion baseline).
+
+### Completeness verdict (honest — NOT production-ready)
+[verified] 338/8 suite, 34/34 security, 13/13 integration, compose
+config -q rc=0 ×3, 20k→6.2k VN dataset, Kafka SCRAM live (2026-08-29).
+[unverified] helm lint/render (no cluster), frontend build (env-blocked),
+Kafka SCRAM today, YouTube rerun, 18-service boot.
+[blocked] live ES/Spark/HDFS boot, ONNX export (RAM), cluster deploy.
+Remaining open user decisions: docker.yml delete-vs-fix (chose fix),
+youtube_report.html / dashboard-rescored.png (gitignored artifacts — kept
+on disk), user-owned untracked files (new-ui-snapshot.md, scripts/DEMO-
+TESTCASES.md, scripts/demo_server.py) — NOT deleted.

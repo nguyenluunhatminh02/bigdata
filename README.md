@@ -240,12 +240,14 @@ bigdata/
 
 ## Test Coverage
 
-**2026-09-12 measured: 322 passed / 8 skipped, coverage 48%** (not the 85% a
-badge once claimed — corrected). Notable suites:
+**2026-09-12 measured: 338 passed / 8 skipped, coverage 48%** (not the 85% a
+badge once claimed — corrected; later runs measured 51% with `--cov=src
+--cov=nlp --cov=scripts`, so 48% is a conservative floor). Notable suites:
 
 ```text
-tests/test_security.py            31 tests -- SSRF allowlist, WS upgrade auth,
+tests/test_security.py            34 tests -- SSRF allowlist, WS upgrade auth,
                                              path traversal, rate limits, input caps
+tests/test_integration_app.py     13 tests -- live dashboard WS/REST -> demo fake-ES
 tests/test_base_producer.py       27 tests -- StatsTracker, make_producer, send_to_kafka,
                                              shutdown hooks, record builder, config validation
 tests/test_producers.py           14 tests -- simulated CSV parsing, Reddit auth, YouTube,

@@ -22,6 +22,8 @@ volumes:
   prometheus_data:
   grafana_data:
   alertmanager_data:
+  caddy_data:
+  caddy_config:
 
 services:
   # =========================================================================
@@ -291,7 +293,3 @@ services:
         limits:
           memory: 128M
           cpus: '0.25'
-
-volumes:
-  caddy_data:
-  caddy_config:

@@ -16,7 +16,6 @@ on:
     paths:
       - "docker/**"
       - "docker-compose.yml"
-      - "docker-compose-fixed.yml"
       - "nlp/**"
       - "alerting/**"
   workflow_dispatch:

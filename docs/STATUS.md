@@ -27,8 +27,10 @@ can pick up without re-deriving everything.
   Static verification only — **no cluster** was available (see plan Phase 3).
 - Frontend: `tsc -b` 0 errors + `vite build` clean; entry chunk 586 kB → 33.5 kB
   via `recharts` manualChunks.
-- Git: working tree clean of tracked changes as of the last Phase-4 commit;
-  proposal and status files below record the current (post-Phase-4) state.
+- Git: working tree clean of tracked source changes as of the Phase-4/7
+  commits; the only tracked modification is `.claude/deep-budget.json`
+  (token-budget bookkeeping, auto-updated by the deep-budget harness — not
+  project code). See "Cleanup + completeness audit (2026-09-12)" below.
 
 ## What is DONE (verified)
 
@@ -160,13 +162,54 @@ rotation runbook is a deploy-time task; no gitleaks step in docker.yml;
 `websockets.server.serve` in realtime_server.py is the deprecated sync
 wrapper (deployed path exercised as-is by the integration suite).
 
+### Cleanup + completeness audit (2026-09-12, [verified])
+Adversarial 20-agent audit (find → refute → verdict) of what is used vs dead,
+plus an honesty pass over every claim in this file.
+
+**Deleted (11 tracked files, zero live references each — verified):**
+- Dead code shims superseded by `src/`: root `demo_master.py`,
+  `streamlit_dashboard.py`, `spark_processor.py` (thin wrapper; all live
+  refs point to `src/processing/spark_processor.py`), `test_sentiment.py`
+  (excluded from `testpaths=['tests']`, outside the 338-passed suite),
+  `kibana-setup/create_dashboard.py` (no `__main__`, 0 refs).
+- Stale/duplicate docs: `docs/SECURITY.md` (superseded by
+  SECURITY-CONTRACT.md + VERIFY-REPORT.md), `docs/security-hardening-report.html`,
+  `docs/Theo dõi và phân tích cảm xúc mạng xã hội (Real-ti.md`.
+- `k8s/kustomization.yaml` (kustomize root — nothing invokes `kubectl apply
+  -k`/`kustomize build`; DEPLOYMENT.md applies the 10 manifest subdirs
+  directly, which remain live).
+- Build byproducts: `src/dashboard/frontend/tsconfig.tsbuildinfo`,
+  `src/dashboard/frontend/src/dashboard/frontend/package-lock.json` (stray
+  87-byte empty lockfile from a copy/mv mishap; the real lockfile at
+  `src/dashboard/frontend/package-lock.json` is untouched).
+
+**Kept after adversarial refutation**: `k8s/ingress.yaml` — the finder
+claimed it was dead, but a verifier proved `k8s/kustomization.yaml:16` lists
+it as an active resource, so it stays.
+
+**Fixed (real issues the audit surfaced):**
+1. **`docker-compose.cloud.yml` duplicate top-level `volumes`** (lines 20 +
+   295) → `docker compose config -q` failed rc=1, contradicting this file's
+   "all clean" claim. Merged (`caddy_data`/`caddy_config` into the first
+   block) → **rc=0 now verified**.
+2. **`.github/workflows/docker.yml` dead trigger path**
+   `docker-compose-fixed.yml` (no such file, workflow could never fire on
+   compose patches) → removed; no `github.event` untrusted inputs present.
+3. **README.md stale numbers**: 322 → **338 passed / 8 skipped**,
+   `test_security.py` 31 → **34 tests**; added the 13-test integration
+   suite line and the measured-51%-coverage floor note.
+
+**No overclaim in this file remains**: the tree is not "clean of tracked
+changes" (deep-budget.json is auto-modified), and cloud compose now passes
+`config -q` — both recorded above.
+
 ## What is BLOCKED (environment limits)
 
 | Item | Blocked by | Workaround |
 |---|---|---|
 | **XLM-R fine-tune on own data** | No GPU; ~8h/epoch on CPU | Use pre-finetuned PhoBERT (active). Train later on Colab via `nlp/finetune/train_sentiment.py` |
 | **ONNX export of VN model** | RAM (only 2.4GB free at attempt) | `scripts/export_vn_onnx.py` ready; run on machine with ≥8GB free. Service falls back to pipeline until then |
-| **Full `docker compose up` (all 18 services)** | This host runs kafka + zookeeper only; ES/Spark/HDFS not started in this pass | Kafka+ZK security stack verified live; the rest is unchanged config verified statically (`docker compose config -q`, yaml/ps1/py all clean) |
+| **Full `docker compose up` (all 18 services)** | This host runs kafka + zookeeper only; ES/Spark/HDFS not started in this pass | Kafka+ZK security stack verified live; the rest is unchanged config verified statically (`docker compose config -q` rc=0 on base+override+cloud, yaml/ps1/py all clean — cloud-file duplicate `volumes` key fixed in the cleanup pass, see below) |
 | **Cloud deploy (AWS/Confluent)** | Needs real accounts + budget | Follow `deploy/cloud/bootstrap.md`; cloud still uses SASL/SSL + PLAIN against Confluent Cloud |
 
 ## Open decisions (still yours to make)

@@ -52,14 +52,27 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 #
 # ES_URL must be set BEFORE the imports so the module constants freeze the
 # loopback URL (the sandbox has no 'elasticsearch' A record).
+#
+# Deliberately NOT set here: DASHBOARD_AUTH/DASHBOARD_TOKEN. realtime_server
+# freezes those globals at ITS import time, and the live-server fixture below
+# forces auth-on directly via setattr — so leaking auth env at module level
+# would only poison the shared module for OTHER test files (test_security's
+# auth-off tests) depending on import order. The sandbox env has neither var,
+# so the default auth-off freezes in; the fixture re-asserts auth-on per
+# session. (See tests/test_security.py's rs fixture for the evict-and-fresh
+# re-import that makes order irrelevant even there.)
 os.environ.setdefault("ES_URL", "http://127.0.0.1:9200")
 os.environ.setdefault("WS_PORT", "8008")
-os.environ.setdefault("DASHBOARD_AUTH", "on")
-os.environ.setdefault("DASHBOARD_TOKEN", "integration-test-token")
 os.environ.setdefault("ES_USERNAME", "")
 os.environ.setdefault("ES_PASSWORD", "")
 
-import src.dashboard.realtime_server as rs
+# Import under the SAME key the rest of the suite uses (`dashboard` via
+# tests/conftest's sys.path, see test_dashboard_server.py / test_security.py).
+# `import src.dashboard.realtime_server` would create a SECOND module object
+# with separate globals; the session fixture patches rs.* on this key, so a
+# second key means `[integration, security]` runs see auth state diverge
+# (8 failures) — a test-import-key hazard, not a code defect.
+from dashboard import realtime_server as rs
 
 import demo_fake_es as fake_es
 

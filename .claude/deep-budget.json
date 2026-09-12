@@ -1,6 +1,6 @@
 {
   "targetTokens": 10000000000,
-  "usedReal": 97353160,
+  "usedReal": 168576442,
   "usedGuess": 0,
   "completed": false,
   "phases": {
@@ -72,6 +72,19 @@
       "chore: settings + skill README"
     ]
   },
+  "phase8_cleanup_audit": {
+    "status": "done",
+    "completedAt": "2026-09-12",
+    "deleted": "11 tracked files (dead shims, stale docs, kustomization root, build byproducts) — zero live refs verified",
+    "kept": "k8s/ingress.yaml (kustomization.yaml:16 lists it)",
+    "fixed": [
+      "docker-compose.cloud.yml duplicate volumes merged -> config -q rc=0 verified",
+      "docker.yml dead trigger path removed",
+      "README stale numbers corrected (322->338, 31->34)"
+    ],
+    "testIsolation": "pair [integration, security] 8-failure bug root-caused (module-global DASHBOARD_AUTH frozen at first import; from-import re-cache trap) and fixed (integration no env leak; security evict + statement-form re-import). Pair 47 passed both orders; full suite 338 pass / 8 skip unchanged.",
+    "verdict": "NOT production-ready. [verified] suite+compose+dataset+SCRAM-live; [unverified] helm/frontend/SCRAM-today/18-service; [blocked] live ES/Spark/HDFS, ONNX export"
+  },
   "completedTasks": [
     "Phase 4: integration tests — live dashboard WS+REST -> demo fake-ES over real sockets (13 tests); 4 real bugs fixed (3 production + 1 test-infra websockets stub pollution); full suite 338 pass / 8 skip",
     "Phase 7: final verification (322 pass, 48%, build clean, YAML clean) + 6 honest conventional commits; tracked tree clean",
@@ -86,7 +99,8 @@
   "lastTranscriptPath": "/home/kronosss2002/.claude/projects/-home-kronosss2002-project-bigdata/98b09243-f40e-419e-a13d-21c846ab15e6.jsonl",
   "checkpointsSeen": [
     9000000,
-    97000000
+    97000000,
+    168000000
   ],
   "phase3_helm": {
     "status": "done",
