@@ -657,6 +657,9 @@ class TestHttpHandler:
 
         mock_dist = MagicMock()
         mock_dist.__truediv__.return_value = mock_file
+        # The handler calls path.resolve() before serving; the resolved path
+        # must be the same file object (suffix .js drives the MIME lookup).
+        mock_file.resolve.return_value = mock_file
 
         with patch.object(rs, "FRONTEND_INDEX", mock_index), \
              patch.object(rs, "FRONTEND_DIST", mock_dist):

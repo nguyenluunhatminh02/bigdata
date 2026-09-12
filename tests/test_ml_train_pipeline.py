@@ -16,12 +16,30 @@ from unittest.mock import MagicMock, patch, PropertyMock
 import pytest
 
 # ---------------------------------------------------------------------------
-# PySpark availability
+# PySpark availability (import alone is not enough — Spark ML needs a JVM;
+# pyspark 3.4.x supports Java 8/11/17, NOT Java 21+.)
 # ---------------------------------------------------------------------------
 _HAS_PYSPARK = False
 try:
     import pyspark  # noqa: F401
-    _HAS_PYSPARK = True
+
+    _JAVA_MAJOR = None
+    try:
+        import subprocess
+
+        _JAVA_MAJOR = int(
+            subprocess.run(
+                ["java", "-version"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            ).stderr.split('"')[1].split(".")[0]
+        )
+    except Exception:
+        pass
+
+    # Java 21+ breaks Spark ML (ByteArrayMethods.ExceptionInInitializerError)
+    _HAS_PYSPARK = _JAVA_MAJOR is not None and _JAVA_MAJOR <= 17
 except (ImportError, ModuleNotFoundError):
     pass
 
@@ -305,6 +323,123 @@ class TestMLConfig:
 # =============================================================================
 # if __name__ == "__main__":
 # =============================================================================
+
+# =============================================================================
+# Real-module execution under stubbed pyspark
+# =============================================================================
+
+
+@pytest.fixture
+def _mock_pyspark_ml():
+    """Replace pyspark (incl. pyspark.ml.*) with mocks BEFORE any import of
+    ml_train_pipeline so its module-level body runs without a cluster/JVM.
+
+    The body needs real numbers in a few spots:
+      - df.count() >= MIN_SAMPLES (5000) and binary.count() >= 2000
+      - train/test counts for the {:,} f-string prints
+      - evaluator.evaluate() -> float, so `results.sort(reverse=True)` and
+        the {acc:.4f} prints work on real values
+    """
+    session_mock = MagicMock()
+    spark = MagicMock()
+    df = MagicMock()
+    df.count.return_value = 10000
+    for link in ("filter", "withColumn", "orderBy", "select"):
+        getattr(df, link).return_value = df
+
+    train, test = MagicMock(), MagicMock()
+    train.count.return_value = 8000
+    test.count.return_value = 2000
+    df.randomSplit.return_value = (train, test)
+
+    spark.read.parquet.return_value = df
+
+    # length(col(...)) > 3 must yield a truthy mock for the body's filter()
+    # chain to continue (a bare MagicMock raises TypeError on comparison).
+    gt_mock = MagicMock()
+    gt_mock.__gt__.return_value = MagicMock()
+
+    ml = MagicMock()
+    # Every Pipeline() instance fits/transforms cleanly and the confusion
+    # counts are real ints (tp/tn/fp/fn -> precision/F1 math).
+    ml.Pipeline.return_value.fit.return_value.transform.return_value.filter.return_value.count.return_value = 10
+    # MulticlassClassificationEvaluator is imported from pyspark.ml.evaluation
+    # (a different module object than ml.evaluation) — evaluate() must return
+    # a real float so the acc sort and {acc:.4f} prints work.
+    eval_mod = MagicMock()
+    eval_mod.MulticlassClassificationEvaluator.return_value.evaluate.return_value = 0.85
+
+    app = session_mock.SparkSession.builder.appName.return_value
+    app.config.return_value.getOrCreate.return_value = spark
+
+    patchers = [
+        patch.dict("sys.modules", {
+            "pyspark": MagicMock(),
+            "pyspark.sql": session_mock,
+            "pyspark.sql.session": session_mock,
+            "pyspark.sql.functions": MagicMock(length=MagicMock(return_value=gt_mock), col=MagicMock(), when=MagicMock()),
+            "pyspark.ml": ml,
+            "pyspark.ml.feature": MagicMock(),
+            "pyspark.ml.classification": MagicMock(),
+            "pyspark.ml.evaluation": eval_mod,
+        }),
+    ]
+    for p in patchers:
+        p.start()
+    yield spark
+    for p in patchers:
+        p.stop()
+
+
+def _import_ml():
+    if "src.processing.ml_train_pipeline" in sys.modules:
+        del sys.modules["src.processing.ml_train_pipeline"]
+    import src.processing.ml_train_pipeline as mlp
+    return mlp
+
+
+class TestMLModuleExecution:
+    """Import the REAL ml_train_pipeline module. Its module-level body reads
+    Parquet, filters to binary, trains/compares candidates, picks the best,
+    saves it and stops Spark — all against the stubbed pyspark fixture."""
+
+    def test_import_runs_full_body(self, _mock_pyspark_ml):
+        spark = _mock_pyspark_ml
+        mlp = _import_ml()
+
+        # Config defaults read from env at import time.
+        assert mlp.MIN_SAMPLES == 5000
+        assert mlp.MAX_NGRAM == 3
+        assert mlp.USE_CHISQ is True
+
+        # The module body actually executed against our stubbed Spark:
+        spark.read.parquet.assert_called_once()
+        spark.stop.assert_called_once()
+
+        # Candidate results were collected & sorted (all acc = 0.85, stable
+        # sort keeps insertion order: hashing_tfidf + lr first).
+        assert mlp.results
+        assert mlp.results[0] == (0.85, "hashing_tfidf_ngram3", "lr")
+
+    def test_import_honours_env_overrides(self, _mock_pyspark_ml):
+        with patch.dict(
+            os.environ,
+            {
+                "HDFS_PATH": "hdfs://x:9000/d",
+                "MODEL_PATH": "hdfs://x:9000/m",
+                "MIN_SAMPLES": "1000",
+                "MAX_NGRAM": "2",
+                "USE_CHISQ": "0",
+            },
+            clear=False,
+        ):
+            mlp = _import_ml()
+            assert mlp.HDFS_PATH == "hdfs://x:9000/d"
+            assert mlp.MODEL_PATH == "hdfs://x:9000/m"
+            assert mlp.MIN_SAMPLES == 1000
+            assert mlp.MAX_NGRAM == 2
+            assert mlp.USE_CHISQ is False
+
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])

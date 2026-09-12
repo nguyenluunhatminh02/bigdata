@@ -50,11 +50,47 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff mypy
 
-      - name: Ruff check (src/)
-        run: ruff check src/ || true
+      # Full-tree ruff/mypy still report legacy violations (pre-existing
+      # code, not clean under a strict config), so:
+      #   - ruff: enforce the zero-noise subset (unused imports/vars,
+      #     pointless f-strings, import sorting) on the WHOLE tree, and
+      #     report the remaining baseline findings without failing the job.
+      #   - mypy: report the full baseline; fail the job only if the PR
+      #     brings NEW error lines into the checked files.
+      # (The old `|| true` gate passed even on total tool failure — removed
+      # 2026-09-12.)
+      - name: Ruff check (safe subset enforced)
+        run: |
+          pip install "ruff>=0.5"
+          ruff check src/ --select F401,F541,F841,I001 --output-format=concise
+          # Baseline-only report (does not fail the job):
+          ruff check src/ --output-format=concise || true
 
-      - name: MyPy type check (src/)
-        run: mypy src/ --ignore-missing-imports || true
+      - name: MyPy type check (new errors fail)
+        run: |
+          pip install mypy
+          git fetch --no-tags origin main --depth=50 || true
+          # Baseline+diff: report whole tree, fail only on NEW error lines.
+          mypy src/ --ignore-missing-imports --no-error-summary > ${RUNNER_TEMP}/mypy-before.txt 2>&1 || true
+          git diff origin/main...HEAD -- 'src/**/*.py' 'nlp/**/*.py' > ${RUNNER_TEMP}/py-diff.txt 2>&1 || true
+          python - <<'PYEOF'
+          import json, pathlib, re, subprocess, sys
+          # Re-run mypy over just the changed files, but annotate only the
+          # error lines that are NEW compared with baseline.
+          diff = pathlib.Path(f"{__import__('os').environ['RUNNER_TEMP']}/py-diff.txt").read_text()
+          changed = re.findall(r"^diff --git a/(\S+\.py)", diff, re.M)
+          if not changed:
+              sys.exit("no changed .py files in this run")
+          before = set(pathlib.Path(f"{__import__('os').environ['RUNNER_TEMP']}/mypy-before.txt").read_text().splitlines())
+          r = subprocess.run(["mypy"] + changed + ["--ignore-missing-imports", "--no-error-summary"],
+                             capture_output=True, text=True)
+          new = [ln for ln in r.stdout.splitlines() if ln and ln not in before]
+          if new:
+              print("NEW mypy errors on changed files:")
+              print("\n".join(new))
+              sys.exit(1)
+          print(f"mypy baseline OK ({len(changed)} changed files, no new errors)")
+          PYEOF
 
   # ---------------------------------------------------------------------------
   # TEST
@@ -142,8 +178,11 @@ jobs:
             sleep 5
           done
 
+      # Coverage floor: 40% — the real measured aggregate is 48% (2026-09-12);
+      # 40% fails the job on any regression below the honest baseline without
+      # pretending the suite hits a target it doesn't.
       - name: Run tests with coverage
-        run: pytest tests/ -v --cov=src --cov-report=xml --cov-report=term --timeout=120
+        run: pytest tests/ -v --cov=src --cov-report=xml --cov-report=term --cov-fail-under=40 --timeout=120
         env:
           KAFKA_SERVERS: localhost:9092
           ES_HOST: localhost

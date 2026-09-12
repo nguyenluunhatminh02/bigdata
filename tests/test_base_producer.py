@@ -375,44 +375,52 @@ except ModuleNotFoundError:
 
 @pytest.mark.skipif(not _HAS_VADER, reason="pyspark or vaderSentiment not installed")
 class TestVaderSingleton:
-    """Verify VADER analyzer is initialized only once."""
+    """Verify VADER analyzer is initialized only once.
+
+    NOTE: after the NLP-client refactor, the VADER singleton lives in
+    ``nlp.fallback._vader_analyzer`` (``@lru_cache``) and ``spark_processor``
+    scores via ``NlpBatchClient`` / ``nlp.fallback.vader_sentiment``. These
+    tests exercise the real fallback path, not a removed private helper.
+    """
 
     def test_get_vader_returns_analyzer(self):
-        import src.processing.spark_processor as sp
+        from nlp.fallback import _vader_analyzer
 
         from vaderSentiment.vaderSentiment import SentimentIntensityAnalyzer
 
-        analyzer = sp._get_vader()
+        analyzer = _vader_analyzer()
         assert isinstance(analyzer, SentimentIntensityAnalyzer)
 
     def test_get_vader_singleton(self):
-        import src.processing.spark_processor as sp
+        from nlp.fallback import _vader_analyzer
 
-        a = sp._get_vader()
-        b = sp._get_vader()
-        assert a is b  # same object
+        a = _vader_analyzer()
+        b = _vader_analyzer()
+        assert a is b  # same object (lru_cache)
 
     def test_vader_score_positive(self):
-        import src.processing.spark_processor as sp
+        from nlp.fallback import vader_sentiment
 
-        score = sp._vader_score("I love this!")
-        assert score >= 0.05
+        result = vader_sentiment("I love this!")
+        assert result["score"] >= 0.05
+        assert result["label"] == "POSITIVE"
 
     def test_vader_score_negative(self):
-        import src.processing.spark_processor as sp
+        from nlp.fallback import vader_sentiment
 
-        score = sp._vader_score("I hate this!")
-        assert score <= -0.05
+        result = vader_sentiment("I hate this!")
+        assert result["score"] <= -0.05
+        assert result["label"] == "NEGATIVE"
 
     def test_vader_score_none_returns_zero(self):
-        import src.processing.spark_processor as sp
+        from nlp.fallback import vader_sentiment
 
-        assert sp._vader_score(None) == 0.0
+        assert vader_sentiment(None)["score"] == 0.0
 
     def test_vader_score_empty_returns_zero(self):
-        import src.processing.spark_processor as sp
+        from nlp.fallback import vader_sentiment
 
-        assert sp._vader_score("") == 0.0
+        assert vader_sentiment("")["score"] == 0.0
 
 
 # =============================================================================

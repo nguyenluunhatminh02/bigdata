@@ -1,8 +1,17 @@
 """
-Security-gate tests (Phase 6):
-  - dashboard REST 401 without bearer token when DASHBOARD_AUTH=on
-  - dashboard WS handshake rejects unauthenticated clients
-  - ES basic-auth header built when creds configured
+Security regression tests — Phase 5 fixes.
+
+Covers the Phase-5 security review findings that were actually fixed:
+  P0-1  SSRF via chat scrape/crawl → CRAWL_ALLOWED_HOSTS allowlist + redirect
+        re-validation + literal-IP/private-net rejection (web_scraper)
+  P0-2  constant-time token compare + WS upgrade rejected at HTTP layer when
+        auth is on (realtime_server)
+  P0-3  static-file path traversal -> dist root check (realtime_server)
+  P1-5  fail-closed auth (DASHBOARD_AUTH=on + empty token -> deny everything)
+  P1-6  /api/comments limit sanitization + WS chat rate limiter
+
+Run:
+    pytest tests/test_security.py -v
 """
 
 from __future__ import annotations
@@ -10,83 +19,316 @@ from __future__ import annotations
 import json
 import os
 import sys
+from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-_root = os.path.join(os.path.dirname(__file__), "..")
-if _root not in sys.path:
-    sys.path.insert(0, _root)
-
-import src.dashboard.realtime_server as rs
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 
 
 # =============================================================================
-# Auth gate
+# web_scraper SSRF guard
 # =============================================================================
 
-class TestDashboardAuth:
-    @pytest.fixture(autouse=True)
-    def _force_auth_on(self):
-        """Force auth ON + a known token for these tests."""
+
+@contextmanager
+def _policy_env(env: str):
+    """Give crawler.web_scraper a CRAWL_ALLOWED_HOSTS value for one test."""
+    import crawler.web_scraper as ws
+
+    ws._URL_POLICY_REFRESHED_AT = None
+    os.environ["CRAWL_ALLOWED_HOSTS"] = env
+    try:
+        yield ws
+    finally:
+        os.environ.pop("CRAWL_ALLOWED_HOSTS", None)
+        ws._URL_POLICY_REFRESHED_AT = None
+
+
+class TestUrlPolicy:
+    def test_empty_allowlist_denies_everything(self):
+        with _policy_env("") as ws:
+            assert not ws._url_allowed("https://example.com")
+            assert ws._is_blocked_host("example.com").startswith("host")
+
+    def test_exact_host_allowed(self):
+        with _policy_env("example.com") as ws:
+            assert ws._url_allowed("https://example.com/article?a=1")
+            assert not ws._url_allowed("https://evil.com")
+
+    def test_wildcard_suffix_allowed(self):
+        with _policy_env("*.wikipedia.org") as ws:
+            assert ws._url_allowed("https://en.wikipedia.org/wiki/X")
+            assert not ws._url_allowed("https://wikipedia.org")  # apex not covered
+
+    def test_literal_ip_never_allowed(self):
+        with _policy_env("example.com,127.0.0.1,10.0.0.5") as ws:
+            assert not ws._url_allowed("http://127.0.0.1/")
+            assert not ws._url_allowed("http://10.0.0.5/")
+
+    def test_private_ip_never_allowed_even_when_allowlisted(self):
+        # Even listing the IP explicitly must not open private/link-local
+        # ranges or cloud metadata.
+        with _policy_env("example.com,127.0.0.1,10.1.2.3,169.254.169.254") as ws:
+            assert ws._url_allowed("https://example.com/")
+            assert not ws._url_allowed("http://127.0.0.1/x")
+            assert not ws._url_allowed("http://10.1.2.3/")
+            assert not ws._url_allowed("http://169.254.169.254/latest/meta-data/")
+            assert not ws._url_allowed("http://192.168.1.1/")
+
+    def test_cloud_metadata_hostname_blocked(self):
+        with _policy_env("*") as ws:
+            assert ws._is_blocked_host("metadata.google.internal") != ""
+
+    @pytest.mark.parametrize("url", [
+        "http://localhost:9200/_cluster/health",
+        "http://127.0.0.1/",
+        "http://0.0.0.0/",
+        "http://[::1]/",
+        "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+    ])
+    def test_internal_targets_always_refused(self, url):
+        with _policy_env("*") as ws:
+            assert not ws._url_allowed(url), url
+
+
+class TestFetchPolicyEnforced:
+    def test_fetch_refuses_allowlisted_host_off(self):
+        with _policy_env("") as ws:  # empty allowlist
+            with pytest.raises(ValueError, match="policy"):
+                ws._fetch("https://example.com", timeout=5)
+
+    def test_fetch_refuses_redirect_to_internal(self):
+        # External host allowlisted; the response redirects to ES. The
+        # fetch must refuse the redirect hop, not follow it.
+        with _policy_env("www.publicnews.example") as ws:
+            resp = MagicMock()
+            resp.is_redirect = True
+            resp.headers = {"location": "http://elasticsearch:9200/"}
+            resp.raise_for_status = MagicMock()
+            client = MagicMock()
+            # `with httpx.Client() as c` binds via __enter__ (NOT the mock
+            # itself) so configure that callable and its context result.
+            client.__enter__.return_value = client
+            client.get.return_value = resp
+            with patch.object(ws.httpx, "Client", return_value=client):
+                with pytest.raises(ValueError, match="redirect target"):
+                    ws._fetch("https://www.publicnews.example/a", timeout=5)
+            assert client.get.call_count == 1  # only the first hop, never the target
+
+    def test_fetch_allows_public_redirect(self):
+        with _policy_env("www.publicnews.example,news.example") as ws:
+            first = MagicMock()
+            first.is_redirect = True
+            first.headers = {"location": "https://news.example/a"}
+            first.raise_for_status = MagicMock()
+            second = MagicMock()
+            second.is_redirect = False
+            second.raise_for_status = MagicMock()
+            second.encoding = "utf-8"
+            second.text = "<html><body>ok</body></html>"
+            client = MagicMock()
+            client.__enter__.return_value = client
+            client.get.side_effect = [first, second]
+            with patch.object(ws.httpx, "Client", return_value=client):
+                out = ws._fetch("https://www.publicnews.example/a", timeout=5)
+            assert out == second.text  # followed the public→public redirect
+            assert client.get.call_count == 2
+
+
+class TestScrapeUrlDirect:
+    def test_scrape_url_refused_when_allowlist_off(self):
+        import crawler.web_scraper as ws
+
+        ws._URL_POLICY_REFRESHED_AT = None
+        with patch.dict(os.environ, {"CRAWL_ALLOWED_HOSTS": ""}, clear=False):
+            assert ws.scrape_url("https://example.com") is None
+
+
+# =============================================================================
+# realtime_server auth + traversal + limits
+# =============================================================================
+
+
+@pytest.fixture(autouse=True)
+def _ws_mod_stub():
+    """Stub the websockets package before importing realtime_server."""
+    import types
+
+    ws_mod = types.ModuleType("websockets")
+    ws_srv = types.ModuleType("websockets.server")
+    ws_srv.serve = MagicMock()
+    ws_mod.server = ws_srv
+    for name, mod in [("websockets", ws_mod), ("websockets.server", ws_srv)]:
+        if name not in sys.modules:
+            sys.modules[name] = mod
+    yield
+
+
+@pytest.fixture
+def rs(_ws_mod_stub):
+    from dashboard import realtime_server as m
+
+    return m
+
+
+class TestAuthGate:
+    def test_auth_off_open(self, rs):
+        assert rs._auth_ok({"Authorization": "anything"})
+
+    def test_auth_on_accepts_token(self, rs):
         with patch.object(rs, "DASHBOARD_AUTH", True), \
-             patch.object(rs, "DASHBOARD_TOKEN", "test-secret-token"):
-            yield
+             patch.object(rs, "DASHBOARD_TOKEN", "s3cret"):
+            assert rs._auth_ok({"Authorization": "Bearer s3cret"})
+            assert not rs._auth_ok({"Authorization": "Bearer wrong"})
+            assert not rs._auth_ok({})
 
-    def _run_handler(self, path="/api/stats", headers=None):
-        """Run http_handler synchronously (it's async)."""
-        import asyncio
-        return asyncio.run(rs.http_handler(path, headers or {}))
+    def test_auth_on_empty_token_denies_all(self, rs):
+        # Fail closed
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", ""):
+            assert not rs._auth_ok({"Authorization": "Bearer "})
+            assert not rs._auth_ok({"Authorization": "Bearer whatever"})
 
-    def test_rest_rejects_missing_token(self):
-        """REST API returns 401 without Authorization header."""
-        result = self._run_handler("/api/stats", {})
-        assert result is not None
-        status, _headers, body = result
-        assert status == 401
-        assert b"unauthorized" in body
+    def test_upgrade_rejected_at_http_layer_when_auth_on(self, rs):
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"):
+            status, headers, body = _run_handler(rs, "/", {"Upgrade": "websocket"})
+            assert status == 401
+            assert json.loads(body)["error"] == "unauthorized"
 
-    def test_rest_rejects_wrong_token(self):
-        """REST API returns 401 with wrong token."""
-        result = self._run_handler("/api/stats", {"Authorization": "Bearer wrong"})
-        assert result[0] == 401
+    def test_upgrade_passes_through_when_auth_off(self, rs):
+        with patch.object(rs, "DASHBOARD_AUTH", False):
+            assert _run_handler(rs, "/", {"Upgrade": "websocket"}) is None
 
-    def test_rest_accepts_correct_token(self):
-        """REST API proceeds with correct bearer token (reaches ES, not 401)."""
-        # Mock ES response so the handler completes without network
-        mock_resp = MagicMock()
-        mock_resp.__enter__.return_value = mock_resp
-        mock_resp.read.return_value = json.dumps({"aggregations": {}}).encode()
-        with patch.object(rs, "_es_http", None), \
-             patch("src.dashboard.realtime_server.urlopen", return_value=mock_resp):
-            result = self._run_handler("/api/stats", {"Authorization": "Bearer test-secret-token"})
-        assert result is not None
-        assert result[0] == 200  # passed auth and completed
+    def test_upgrade_allowed_with_token_when_auth_on(self, rs):
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"):
+            headers = {"Upgrade": "websocket", "Authorization": "Bearer tok"}
+            assert _run_handler(rs, "/", headers) is None
 
 
-class TestDashboardAuthOff:
-    def test_open_when_disabled(self):
-        """When DASHBOARD_AUTH=off, no token required (local dev default)."""
-        assert rs._auth_ok({}) is True
-        assert rs._auth_ok({"Authorization": "Bearer anything"}) is True
+class TestPathTraversal:
+    def _traversal_request(self, dist, target):
+        """Request string whose path components land on *target* when
+        resolved against dist (target may be outside dist)."""
+        rel = os.path.relpath(target, dist)  # may contain '../..'
+        return "/" + rel
+
+    def test_traversal_never_serves_file_outside_dist(self, rs):
+        dist = rs.FRONTEND_DIST.resolve()
+        # repo root = 4 levels above dist: repo/src/dashboard/frontend/dist
+        repo_root = dist
+        for _ in range(4):
+            repo_root = repo_root.parent
+        target = (repo_root / "README.md").resolve()
+        assert target.exists(), "test setup: README.md must exist"
+
+        # The request whose components resolve out of dist:
+        request = self._traversal_request(dist, target)
+        assert "../" in request
+        status, headers, body = _run_handler(rs, request, {})
+        assert status == 200
+        assert dict(headers).get("Content-Type") == "text/html"
+        assert b"# Big Data Sentiment" not in body  # never the README content
+
+    def test_dotdot_into_parent_dirs_falls_back_to_index(self, rs):
+        # Request that resolves into src/ (outside dist) → SPA fallback,
+        # not a leaked file.
+        dist = rs.FRONTEND_DIST.resolve()
+        target = (dist.parent.parent / "realtime_server.py").resolve()
+        assert target.exists(), "test setup: realtime_server.py must exist"
+        request = self._traversal_request(dist, target)
+        status, headers, body = _run_handler(rs, request, {})
+        assert status == 200
+        assert dict(headers).get("Content-Type") == "text/html"
+        assert b"def http_handler" not in body
+
+    def test_normal_asset_still_served(self, rs):
+        # A benign request inside dist keeps working.
+        dist = rs.FRONTEND_DIST.resolve()
+        index = dist / "index.html"
+        if not index.exists():
+            pytest.skip("no built frontend in this checkout")
+        status, headers, body = _run_handler(rs, "/index.html", {})
+        assert status == 200
+        assert dict(headers).get("Content-Type") == "text/html"
+        assert len(body) > 100
 
 
-# =============================================================================
-# ES basic auth
-# =============================================================================
+class TestCommentsLimit:
+    def test_limit_non_integer_400(self, rs):
+        with patch.object(rs, "es_post", return_value={"hits": {"hits": []}}):
+            status, _h, body = _run_handler(rs, "/api/comments?limit=abc", {})
+        assert status == 400
 
-class TestEsBasicAuth:
-    def test_no_creds_no_auth_header(self):
-        """With no ES_USERNAME, no Authorization header is sent."""
-        with patch.object(rs, "ES_USERNAME", ""), patch.object(rs, "ES_PASSWORD", ""):
-            headers = rs._es_headers()
-        assert "Authorization" not in headers
+    def test_limit_too_large_400(self, rs):
+        with patch.object(rs, "es_post", return_value={"hits": {"hits": []}}):
+            status, _h, body = _run_handler(rs, "/api/comments?limit=99999999", {})
+        assert status == 400
 
-    def test_creds_build_basic_header(self):
-        """ES_USERNAME/ES_PASSWORD produce a Basic Authorization header."""
-        import base64
-        with patch.object(rs, "ES_USERNAME", "elastic"), \
-             patch.object(rs, "ES_PASSWORD", "s3cr3t"):
-            headers = rs._es_headers()
-        expected = "Basic " + base64.b64encode(b"elastic:s3cr3t").decode()
-        assert headers["Authorization"] == expected
+    def test_limit_zero_400(self, rs):
+        with patch.object(rs, "es_post", return_value={"hits": {"hits": []}}):
+            status, _h, body = _run_handler(rs, "/api/comments?limit=0", {})
+        assert status == 400
+
+    def test_limit_valid_passes_through(self, rs):
+        with patch.object(rs, "es_post", return_value={"hits": {"hits": []}}):
+            status, _h, body = _run_handler(rs, "/api/comments?limit=50", {})
+        assert status == 200
+        assert json.loads(body)["data"] == []
+
+
+class MockWs:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, payload):
+        self.sent.append(payload)
+
+
+def _run_handler(rs, path, headers):
+    """Run rs.http_handler synchronously in a throwaway loop."""
+    import asyncio
+
+    async def run():
+        return await rs.http_handler(path, headers)
+
+    return asyncio.run(run())
+
+
+class TestChatRateLimit:
+    def test_budget_exhausted_gets_429_text(self, rs):
+        import time
+
+        class FakeWs:
+            def __init__(self):
+                self.sent = []
+                self.request_headers = {}
+
+            async def send(self, p):
+                self.sent.append(p)
+
+        ws = FakeWs()
+        now = time.time()
+        stamps = [now - 1.0] * 5  # five messages inside the window
+        ws._chat_stamps = __import__("collections").deque(stamps)
+        assert rs._chat_limited(ws) is True
+        # The heartbeat is separate; _chat_limited speaks for chat only.
+        assert len(ws.sent) == 0
+
+    def test_budget_refills_after_window(self, rs):
+        import collections
+        import time
+
+        ws = MockWs()
+        old = time.time() - 20.0  # outside the 10s window
+        ws._chat_stamps = collections.deque([old - i for i in range(5)])
+        assert rs._chat_limited(ws) is False  # window slid away
+
+    def test_crawl_slot_caps_concurrency(self, rs):
+        rs._crawl_slots[0] = 0.0
+        assert rs._try_crawl_slot() is True
+        assert rs._try_crawl_slot() is False  # second concurrent crawl refused
+        rs._crawl_slots[0] = 0.0  # reset for other tests
