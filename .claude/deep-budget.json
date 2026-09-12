@@ -1,6 +1,6 @@
 {
   "targetTokens": 10000000000,
-  "usedReal": 205473194,
+  "usedReal": 249977665,
   "usedGuess": 0,
   "completed": false,
   "phases": {
@@ -48,6 +48,17 @@
         "POST /api/analyze (demo_fake_es @9200)"
       ],
       "build": "tsc -b 0 errors + vite build clean, entry 586->33.5 kB via recharts manualChunks"
+    },
+    "phase8b_cicd_hardening_xss": {
+      "status": "done",
+      "completedAt": "2026-09-12",
+      "suite": "350 passed / 8 skipped (unchanged; backend untouched)",
+      "deliverable": "SHA-pin all GitHub Actions (5 workflows, 11 unique actions, 36 uses lines -> 39 with gitleaks additions); gitleaks scan step added to all 3 docker jobs; XSS fix: esc() applied to the only innerHTML sink in app HTML (realtime_dashboard.html comments) + the anomaly.type className sink",
+      "pinned": "12 action tags -> real SHAs via git ls-remote from tag refs; re-resolved 12/12 match; trufflehog pinned to v3.97.4 (no literal v3 tag exists); all pins carry 40-hex SHA + # tag comment; annotated tags (gitleaks v2, codeql v3) resolved via refs/tags/vX^{} to the commit, NOT the tag object",
+      "verified": "all 5 workflow YAMLs parse; 39/39 uses lines = 40-hex SHA (zero @tag remain); esc() leaves zero raw angle-bracket/quote/amp on 6 XSS payloads; full suite 350/8 green; fetch-depth: 0 present on all 4 gitleaks-adjacent checkouts",
+      "review": "13 adversary findings (3 skeptics) -> 13 per-finding verdicts: 9 REAL / 4 REFUTED. REFUTED are verification artifacts: 2 cited pre-correction fabricated SHAs not in repo/history, trufflehog 'resolution change' is the pin's purpose, esc-in-attribute misread the quote context. REAL & FIXED: anomaly.type className sink (esc() applied); fetch-depth: 0 on 4 checkouts (verifier read pre-fix snapshot); pins uncommitted (this commit). REAL & CONFIRMED: all-pins-commits, no other unescaped renderers, esc() order/encoding correctness, stored-XSS path closed. REAL & DOCUMENTED: GITLEAKS_LICENSE org-only hard-fail (personal account — n/a), post-pin upstream major-tag drift inherent. Completeness-critic stage started but returned no result (workflow task cleaned up) — noted, not claimed. Background security review (2 MEDIUM, query-token in auth.ts + realtime_server.py /api/token): ACKNOWLEDGED not-applicable-to-this-deployment — VITE_DASHBOARD_TOKEN unset repo-wide (no .env/compose/ci value), so the ?token= branch is dead by construction; the real DASHBOARD_TOKEN never ships in the bundle by design; added a code comment in auth.ts warning future deployers away from the query transport. Not dismissed, documented.",
+      "notVerified": "workflows not executed (no gh auth in this env) — pins target current tag commits and may drift; GITLEAKS_LICENSE unset (personal account — not required); no live browser render of escaped comments",
+      "commit": "3cceb78 ci(security): SHA-pin all GitHub Actions, gitleaks on docker jobs, escape legacy dashboard XSS"
     }
   },
   "phase6_docs_sync": {
@@ -101,7 +112,8 @@
     9000000,
     97000000,
     168000000,
-    205000000
+    205000000,
+    249977665
   ],
   "phase3_helm": {
     "status": "done",

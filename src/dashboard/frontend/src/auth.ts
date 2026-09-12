@@ -16,7 +16,16 @@
  */
 
 let bootstrapToken = '';
-/** Real server token, when the runtime exposes it (tests / embedders). */
+/**
+ * Real server token, when the runtime exposes it (tests / embedders).
+ *
+ * NOTE — in the shipped deployments this constant is never set: VITE_DASHBOARD_TOKEN
+ * has no value anywhere in the repo (.env, compose, Dockerfile, CI), so the
+ * ?token= query branch below is dead code by construction. The real
+ * DASHBOARD_TOKEN stays server-side only. If you ever populate this for a
+ * deployment, the ?token= query-string transport is the ONLY place a real
+ * secret could leak into URLs/logs — prefer a POST body or header instead.
+ */
 const serverToken: string =
   (import.meta.env.VITE_DASHBOARD_TOKEN as string | undefined) ?? '';
 

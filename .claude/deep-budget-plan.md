@@ -426,3 +426,64 @@ with NO echoed subprotocol → eliminated by the strict gate above.
 test_integration_app.py, STATUS.md, deep-budget files, .gitignore
 (+`*.tsbuildinfo` — the Phase-8-deleted build artifact was recreated by this
 session's `tsc -b` run and removed again).
+
+
+## Phase 8b: CI/CD hardening + legacy-dashboard XSS fix (DONE — 2026-09-12)
+
+### Deliverable
+1. **SHA-pin all GitHub Actions** — 5 workflows, 11 unique actions, 36 `uses:`
+   lines → 39 after the gitleaks additions. Every line: `uses: owner/repo@<40-hex-sha> # <tag>`.
+2. **Gitleaks secrets scan** added to all 3 docker.yml jobs (sentiment-service,
+   alerting-service, spark-custom), positioned after checkout, before login/build
+   (a leak hard-fails the push).
+3. **XSS fix** — the only innerHTML sink in app HTML (realtime_dashboard.html
+   comments renderer) now escapes body/author/sentiment-label via `esc()`;
+   the `anomaly.type` className concat sink also escapes.
+
+### Pinning method (honest)
+- SHAs resolved via `git ls-remote https://github.com/<repo>.git refs/tags/<tag>` —
+  api.github.com is 403 / anonymous-rate-limited, ls-remote works.
+- **Annotated-tag catch**: for ANNOTATED tags, `refs/tags/vX` returns the TAG
+  OBJECT SHA, but Actions executes the peeled COMMIT → must resolve
+  `refs/tags/vX^{}`. Initial pin used the tag-object SHA for gitleaks v2 and
+  codeql v3; my own re-check (comparing `refs/tags/vX` vs the pinned SHA) caught
+  it; corrected to the commit SHAs (`ff98106e…`, `faaca9a8…`). Re-verified
+  12/12 tags re-resolve to the pinned SHAs.
+- **trufflehog special case**: no bare `v3` release tag exists (only `3.x.y`
+  and `v3.x.y`) — the old `@v3` was a fiction; pinned to v3.97.4
+  (`363923b9…`), the newest 3.x release.
+- gitleaks-action README (fetched at HEAD `bcfb9cce…`) requires `fetch-depth: 0`
+  on checkout → added to all 4 gitleaks-adjacent checkouts (docker.yml ×3,
+  ci.yml lint job).
+
+### Adversarial review (13 findings, 9 REAL / 4 REFUTED)
+- **REFUTED (verification artifacts)**: 2 findings cited pre-correction SHA
+  strings (`dcedce43…`, `c20e34f…`) that appear NOWHERE in repo/history — they
+  verified against the buggy intermediate state; trufflehog "resolution change"
+  IS the pin's purpose; esc-in-attribute claim misread the quote context
+  (attribute is double-quoted, `&quot;` is correct).
+- **REAL & FIXED**: (a) `anomaly.type` className sink was unescaped → fixed
+  with `esc()`; (b) shallow-checkout gitleaks scan-semantics → `fetch-depth: 0`
+  on all 4 checkouts in the committed tree; (c) pins uncommitted → resolved by
+  this commit; (d) esc() order/encoding correctness + no other unescaped
+  renderers + stored-XSS path confirmed — CONFIRMED correct by verifiers.
+- **REAL & DOCUMENTED, no code change**: GITLEAKS_LICENSE is a hard-fail only
+  for Organization accounts (this is a personal account); post-pin upstream
+  major-tag drift is inherent to freezing SHAs (rotating major pins is the
+  release process, not a defect).
+- Completeness-critic stage started but returned no result (workflow task
+  cleaned up pre-completion) — noted, not claimed.
+
+### Verification (all green)
+- All 5 workflow YAMLs parse (PyYAML).
+- 39/39 `uses:` lines are 40-hex SHA; zero `@tag` refs remain.
+- esc() proof (Node): 6 XSS payloads → zero raw `<`, `"`, `&` survive;
+  all 8 remaining raw-tag templates are the static wrappers.
+- Full suite: **350 passed / 8 skipped** (unchanged; backend untouched this phase).
+
+### NOT verified ([blocked] — honest)
+- **Workflows not executed**: no `gh` auth in this environment → nothing here
+  proves the actions run; pins target current tag commits and may drift.
+- `GITLEAKS_LICENSE` unset (personal account — not required).
+- No live browser render of the escaped comments (covered by esc() unit proof;
+  served page not re-rendered here).
