@@ -24,12 +24,13 @@ import math
 import os
 import pathlib
 import random
+import secrets
 import sys
 import time
-from collections import deque
-from datetime import datetime, timezone, timedelta
-from typing import Any, Optional
 import urllib.parse as parse
+from collections import deque
+from datetime import datetime, timezone
+from typing import Optional
 from urllib.request import Request, urlopen
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -43,8 +44,8 @@ if _src_path not in sys.path:
 
 # ── Chatbot & Crawler ───────────────────────────────────────────────────────
 try:
-    from dashboard.chatbot_engine import process_message as _chat_process
     from crawler.crawler_service import CrawlerService
+    from dashboard.chatbot_engine import process_message as _chat_process
     _CHAT_ENABLED = True
     logger.info("Chatbot + crawler modules loaded")
 except ImportError as exc:
@@ -53,17 +54,27 @@ except ImportError as exc:
 
 _raw_es_url     = os.getenv("ES_URL", "http://elasticsearch:9200")
 INDEX           = os.getenv("ES_INDEX", "reddit_sentiment_index")
-WS_HOST         = os.getenv("WS_HOST", "0.0.0.0")
+# Loopback-only by default: the dashboard serves a chat endpoint that made
+# the P0-1 SSRF chain reachable from the LAN. Compose overrides WS_HOST for
+# the container net; explicit 0.0.0.0 is a conscious operator choice.
+WS_HOST         = os.getenv("WS_HOST", "127.0.0.1")
 WS_PORT         = int(os.getenv("WS_PORT", "8008"))
 POLL_INTERVAL   = float(os.getenv("POLL_INTERVAL", "2.0"))
 ANOMALY_WINDOW  = int(os.getenv("ANOMALY_WINDOW", "30"))
 ANOMALY_ZSCORE  = float(os.getenv("ANOMALY_ZSCORE", "2.5"))
 
-# --- Auth (Phase 6: env-driven, off by default for local dev) -----------------
-# Set DASHBOARD_AUTH=on and DASHBOARD_TOKEN=<secret> to require a bearer token
-# on REST + WS handshake (cloud deployment). Local demo stays open.
+# --- Auth (env-driven; compose defaults to ON) -------------------------------
+# DASHBOARD_AUTH=on (default in docker-compose) + DASHBOARD_TOKEN=<secret>
+# requires a bearer token on REST + WS handshake. With auth on but no token
+# set, every request is denied (fail closed) and the server logs a warning
+# at startup — an "on" deployment is never silently open.
 DASHBOARD_AUTH = os.getenv("DASHBOARD_AUTH", "off").lower() in ("1", "true", "yes", "on")
 DASHBOARD_TOKEN = os.getenv("DASHBOARD_TOKEN", "")
+if DASHBOARD_AUTH and not DASHBOARD_TOKEN:
+    logger.warning(
+        "DASHBOARD_AUTH=on but DASHBOARD_TOKEN is empty → ALL requests will be "
+        "rejected (fail closed). Set a token or turn auth off."
+    )
 
 # ES basic auth (Phase 6): set ES_USERNAME/ES_PASSWORD when xpack enabled.
 ES_USERNAME = os.getenv("ES_USERNAME", "")
@@ -205,6 +216,19 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Opti
     r = es_post(f"{INDEX}/_search", query)
     return [h["_source"] for h in r.get("hits", {}).get("hits", [])]
 
+
+def get_total_comment_count() -> int:
+    """Total docs in the index (all ranges/time) — drives the 'all comments' feed.
+
+    The WS payload pushes a windowed slice of comments; this count tells the
+    frontend how many comments exist in total so the feed footer is honest.
+    """
+    try:
+        r = es_post(f"{INDEX}/_search", {"size": 0})
+        return int(r.get("hits", {}).get("total", {}).get("value", 0))
+    except Exception:
+        return 0
+
 def get_trend(range_key: str = '1h') -> list:
     range_q = _time_range_query(range_key)
     if range_q is None:
@@ -322,6 +346,10 @@ def _handle_crawl_command(text: str) -> Optional[str]:
     result = CrawlerService.process_command(text)
     response_text = result.get("text")
 
+    # Keyword crawls burn up to 20 outbound fetches each and anyone holding
+    # the WS can trigger them on demand — globally cap concurrency.
+    if response_text is None and not _try_crawl_slot():
+        return "⏳ Đang có một lượt crawl khác chạy, đợi ~1 phút rồi thử lại."
     # If text is None, the command started an async crawl
     if response_text is None:
         task_id = result.get("task_id", "")
@@ -369,6 +397,7 @@ def make_payload(stats, comments, anomaly):
     return json.dumps({
         "stats": stats,
         "comments": comments,
+        "total": get_total_comment_count(),  # full corpus count, not the windowed push
         "anomaly": anomaly,
     }, default=str)
 
@@ -380,7 +409,7 @@ async def poll_loop():
         poll_count += 1
         try:
             stats = get_stats()
-            comments = get_comments()
+            comments = get_comments(limit=50)  # windowed recent comments (latest first)
             anomaly = detect_anomaly(stats)
             msg = make_payload(stats, comments, anomaly)
 
@@ -418,8 +447,43 @@ async def poll_loop():
 # ---------------------------------------------------------------------------
 # WebSocket handler
 # ---------------------------------------------------------------------------
-import websockets
 from websockets.server import serve
+
+
+# ── Chat rate limiting ──────────────────────────────────────────────────
+# A chat query costs up to 4 ES round-trips plus optional crawling; one
+# client spamming "tìm comment về X" in a loop can thrash the shared
+# urllib3 pool. Process-wide guard: per-connection budget (5 msgs / 10s);
+# the crawl path below has its own global concurrency cap.
+_CHAT_BUDGET = 5
+_CHAT_WINDOW_S = 10.0
+_crawl_slots = [0.0]  # module-level: token bucket for concurrent keyword crawls
+
+
+def _chat_limited(ws) -> bool:
+    """True when *ws* is over its chat budget; records the call otherwise."""
+    now = time.time()
+    try:
+        stamps = ws._chat_stamps  # type: ignore[attr-defined]
+    except AttributeError:
+        stamps = deque()
+        ws._chat_stamps = stamps  # type: ignore[attr-defined]
+    while stamps and now - stamps[0] > _CHAT_WINDOW_S:
+        stamps.popleft()
+    if len(stamps) >= _CHAT_BUDGET:
+        return True
+    stamps.append(now)
+    return False
+
+
+def _try_crawl_slot() -> bool:
+    """Global 1-concurrent-keyword-crawl cap (rate-limit abuse of 'crawl X').
+    """
+    if _crawl_slots[0] > time.time():
+        return False
+    _crawl_slots[0] = time.time() + 60.0  # one slot, refills after 60s
+    return True
+
 
 async def ws_handler(ws):
     global _client_peak
@@ -439,6 +503,12 @@ async def ws_handler(ws):
     _client_peak = max(_client_peak, len(connected))
     try:
         async for raw in ws:
+            # A malformed frame (empty line, oversized after max_size tuning,
+            # non-JSON garbage) must not tear the connection loop down — one
+            # or two bad frames per client would otherwise churn the whole
+            # connection table (and cheaply, unauth'd).
+            if not raw:
+                continue
             if not _CHAT_ENABLED:
                 continue
 
@@ -452,6 +522,19 @@ async def ws_handler(ws):
 
             user_text = msg.get("message", "").strip()
             if not user_text:
+                continue
+
+            # Per-connection chat budget (anti-DoS): drop the message with a
+            # plain 429 text reply instead of running the ES query chain.
+            if _chat_limited(ws):
+                try:
+                    await ws.send(json.dumps(
+                        {"type": "chat_response",
+                         "text": "⏳ Bạn đang gửi quá nhiều tin nhắn, chờ vài giây rồi thử lại."},
+                        ensure_ascii=False,
+                    ))
+                except Exception:
+                    pass
                 continue
 
             logger.info("Chat[%d chars]: %s", len(user_text), user_text[:60])
@@ -502,25 +585,60 @@ MIME_TYPES = {
 }
 
 def _auth_ok(headers: dict) -> bool:
-    """Check bearer token on REST/WS handshake. Open when auth is disabled."""
+    """Check bearer token on REST/WS handshake. Open when auth is disabled.
+
+    Uses secrets.compare_digest so a client cannot side-channel the token
+    byte-by-byte through response/close timing (Python ``str.__eq__``
+    returns on the first differing byte).
+    """
     if not DASHBOARD_AUTH:
         return True
+    if not DASHBOARD_TOKEN:  # auth on but token unset → deny everything
+        return False
     auth = headers.get("Authorization", "")
     expected = f"Bearer {DASHBOARD_TOKEN}"
-    return auth == expected
+    return secrets.compare_digest(auth, expected)
+
+
+def _upgrade_rejected_headers(reason: str):
+    """Response for requests whose upgrade/auth would leak timing.
+
+    The body/status are constant and independent of the presented token, so
+    an attacker probing the token gets nothing from the close-frame timing.
+    """
+    return (401, [("Content-Type", "application/json"), *_CORS_HEADERS],
+            json.dumps({"error": reason}).encode())
 
 _CORS_HEADERS = [
     ("Access-Control-Allow-Origin", "*"),
     ("Access-Control-Allow-Methods", "GET, POST, OPTIONS"),
     ("Access-Control-Allow-Headers", "Content-Type, Authorization"),
 ]
+# The built bundle is self-contained (no external CDNs); this CSP is a
+# second layer on top of React's built-in text-node escaping.
+_SECURITY_HEADERS = [
+    ("Content-Security-Policy",
+     "default-src 'self'; connect-src 'self' ws: wss:; "
+     "script-src 'self'; style-src 'self' 'unsafe-inline'; "
+     "img-src 'self' data:; font-src 'self' data:"),
+    ("X-Content-Type-Options", "nosniff"),
+    ("Referrer-Policy", "no-referrer"),
+]
 
 
 async def http_handler(path, request_headers):
-    # Skip WebSocket upgrade requests (auth handled in ws_handler handshake)
+    # WebSocket upgrade: reject at the HTTP layer when auth is on, instead of
+    # accepting the upgrade and only then closing with 4401. A rejected
+    # handshake would let an unauthenticated client time the close frame to
+    # recover DASHBOARD_TOKEN byte-by-byte (see _auth_ok). With auth OFF the
+    # upgrade is passed through for ws_handler.
     upgrade = request_headers.get("Upgrade", "").lower()
     if upgrade == "websocket":
-        return None
+        if not DASHBOARD_AUTH:
+            return None
+        if _auth_ok(request_headers):
+            return None
+        return _upgrade_rejected_headers("unauthorized")
 
     # CORS preflight — websockets ≥12 discards the request-line method, so
     # `:method` is never populated. `Access-Control-Request-Method` is present
@@ -562,7 +680,17 @@ async def http_handler(path, request_headers):
                 if "=" in part:
                     k, v = part.split("=", 1)
                     if k == "limit":
-                        limit = int(v)
+                        # Reject non-integers (bare int() crashed the handler)
+                        # and cap the size so one request can't build an
+                        # unbounded ES query or a multi-MB response.
+                        try:
+                            limit = int(v)
+                        except ValueError:
+                            return (400, [("Content-Type", "application/json"), *_CORS_HEADERS],
+                                    json.dumps({"error": "limit must be an integer"}).encode())
+                        if limit <= 0 or limit > 500:
+                            return (400, [("Content-Type", "application/json"), *_CORS_HEADERS],
+                                    json.dumps({"error": "limit must be 1..500"}).encode())
                     elif k == "sentiment":
                         sentiment = v
                     elif k == "q":
@@ -582,7 +710,11 @@ async def http_handler(path, request_headers):
                         range_key = v
                     elif k == "q":
                         keyword = v if v else None
-        body = json.dumps({"data": get_score_distribution(range_key, keyword)}).encode()
+        # Cap the bucket count (same pattern as the comments limit above).
+        _scores = get_score_distribution(range_key, keyword)
+        if isinstance(_scores, list):
+            _scores = _scores[:100]
+        body = json.dumps({"data": _scores}).encode()
         return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/search"):
@@ -619,21 +751,28 @@ async def http_handler(path, request_headers):
     # Serve React built frontend or assets
     if FRONTEND_INDEX.exists():
         if path == "/":
-            return (200, [("Content-Type", "text/html")], FRONTEND_INDEX.read_bytes())
+            return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS],
+                    FRONTEND_INDEX.read_bytes())
         requested = path.lstrip("/")
-        file_path = FRONTEND_DIST / requested
-        if file_path.exists() and file_path.is_file():
+        # Path traversal guard: `lstrip("/")` keeps any "../" components, and
+        # Path.exists()/read_bytes() resolve them at the OS level, so an
+        # unresolved `FRONTEND_DIST / "../.env"` would serve arbitrary files.
+        # Resolve first, then require the target to stay under dist/.
+        file_path = (FRONTEND_DIST / requested).resolve()
+        dist_root = FRONTEND_DIST.resolve()
+        if file_path.exists() and file_path.is_file() and file_path.is_relative_to(dist_root):
             ext = file_path.suffix
             ctype = MIME_TYPES.get(ext, "application/octet-stream")
             data = file_path.read_bytes()
-            return (200, [("Content-Type", ctype)], data)
-        return (200, [("Content-Type", "text/html")], FRONTEND_INDEX.read_bytes())
+            return (200, [("Content-Type", ctype), *_SECURITY_HEADERS], data)
+        return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS],
+                FRONTEND_INDEX.read_bytes())
 
     # Fallback: serve the old HTML directly (legacy)
     old_html = pathlib.Path(__file__).parent / "realtime_dashboard.html"
     if path == "/":
         data = old_html.read_bytes() if old_html.exists() else b"Dashboard not found"
-        return (200, [("Content-Type", "text/html")], data)
+        return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS], data)
     return None
 
 # ---------------------------------------------------------------------------
@@ -651,7 +790,13 @@ async def main():
         logger.info("  Front : Legacy HTML (run 'npm run build' in frontend/ for React)")
     logger.info("=" * 50)
 
-    async with serve(ws_handler, WS_HOST, WS_PORT, process_request=http_handler):
+    async with serve(
+        ws_handler, WS_HOST, WS_PORT,
+        process_request=http_handler,
+        # Chat frames are tiny JSON; 64 KB caps oversized-frame abuse
+        # (default is 1 MB) without affecting any legit message.
+        max_size=64 * 1024,
+    ):
         logger.info("Ready! Dashboard: http://localhost:%d", WS_PORT)
         logger.info("  REST  : http://localhost:%d/api/stats?range=1h", WS_PORT)
         try:

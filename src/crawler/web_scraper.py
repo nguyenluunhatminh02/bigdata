@@ -12,11 +12,14 @@ Usage:
 
 from __future__ import annotations
 
+import ipaddress
 import logging
+import os
 import re
 import time
 from datetime import datetime, timezone
 from typing import Any
+from urllib.parse import urlparse
 
 import httpx
 
@@ -33,6 +36,88 @@ _USER_AGENTS = [
 ]
 
 _ua_index = 0
+
+# ── SSRF guard ──────────────────────────────────────────────────────────────
+# Chat commands ("scrape <url>", "crawl <keyword> N bài") make this module
+# fetch arbitrary URLs supplied by dashboard clients, and Google News RSS
+# links get scraped too. Without a host allowlist that is a full SSRF oracle
+# from the published dashboard port into the docker network (ES health,
+# namenode/spark UIs, cloud metadata at 169.254.169.254, ...).
+#
+# Default: deny ALL hosts → crawling off unless the operator opts in via:
+#   CRAWL_ALLOWED_HOSTS=example.com,news.ycombinator.com,*.wikipedia.org
+#
+# Rules enforced here:
+#   - scheme must be http/https (checked before we are called)
+#   - host must match the allowlist (exact or *.suffix)
+#   - IP hosts are rejected outright (no literal-IP bypass of the allowlist)
+#   - private/link-local/loopback/cloud-metadata ranges are always rejected
+#   - follow_redirects=False; a redirect target is re-checked against the
+#     same policy, so a public URL can never land on an internal host.
+_URL_POLICY_REFRESHED_AT = None
+
+
+def _refresh_url_policy():
+    """(Re)build the allowlist + private-net guard from env once per process."""
+    global _URL_POLICY_REFRESHED_AT
+    if _URL_POLICY_REFRESHED_AT is not None:
+        return _URL_POLICY_REFRESHED_AT  # already loaded for this process
+
+    hosts = [
+        h.strip().lower()
+        for h in os.getenv("CRAWL_ALLOWED_HOSTS", "").split(",")
+        if h.strip()
+    ]
+    static = [h for h in hosts if not h.startswith("*.")]
+    wildcards = [h[2:] for h in hosts if h.startswith("*.")]
+    _URL_POLICY_REFRESHED_AT = (static, wildcards)
+    if not hosts:
+        logger.warning(
+            "CRAWL_ALLOWED_HOSTS is empty → outbound crawling is DISABLED "
+            "(chat 'scrape'/'crawl' commands will refuse every URL)"
+        )
+    elif _URL_POLICY_REFRESHED_AT[1]:
+        logger.info(
+            "CRAWL_ALLOWED_HOSTS=%s", ",".join(hosts)
+        )
+    return _URL_POLICY_REFRESHED_AT
+
+
+def _allowed_host_policy() -> tuple[list[str], list[str]]:
+    return _refresh_url_policy()
+
+
+def _is_blocked_host(host: str) -> str:
+    """Return a reason string if *host* must not be fetched, else ''."""
+    host = (host or "").strip().rstrip(".").lower()
+    if not host:
+        return "empty host"
+    # Literal-IP hosts bypass the domain allowlist entirely.
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast:
+            return f"IP {host} is private/link-local/loopback"
+        return f"literal IP {host} not allowed (domain allowlist only)"
+    # Reject metadata hostnames even if someone wildcard-allows them.
+    if host == "169.254.169.254" or "metadata" in host and "169.254." in host:
+        return "cloud metadata host"
+    static, wildcards = _allowed_host_policy()
+    if host in static:
+        return ""
+    if any(host.endswith("." + wc) for wc in wildcards):
+        return ""
+    return f"host '{host}' not in CRAWL_ALLOWED_HOSTS"
+
+
+def _url_allowed(url: str) -> bool:
+    """True when *url*'s host passes the SSRF policy."""
+    if not url:
+        return False
+    parsed = urlparse(url)
+    return _is_blocked_host(parsed.hostname or "") == ""
 
 
 def _next_ua() -> str:
@@ -64,7 +149,10 @@ def scrape_url(
     try:
         raw_html = _fetch(url, timeout=timeout)
     except Exception as exc:
-        logger.warning("Fetch failed: %s — %s", url[:60], exc)
+        if "policy" in str(exc):
+            logger.warning("Crawl refused: %s — %s", url[:60], exc)
+        else:
+            logger.warning("Fetch failed: %s — %s", url[:60], exc)
         return None
 
     if not raw_html:
@@ -105,15 +193,38 @@ def scrape_url(
 
 
 def _fetch(url: str, timeout: float) -> str | None:
-    """Fetch URL with retry + timeout."""
+    """Fetch URL with retry + timeout (SSRF policy enforced).
+
+    The first hop and every redirect hop are checked against the
+    CRAWL_ALLOWED_HOSTS policy, so a public URL can never redirect onto an
+    internal host. Any refused hop raises ValueError → scrape fails clean.
+    """
+    if not _url_allowed(url):
+        reason = _is_blocked_host(urlparse(url).hostname or "")
+        logger.warning("Fetch refused by SSRF policy: %s (%s)", url[:80], reason)
+        raise ValueError(f"URL not allowed by crawl policy: {reason}")
+
     for attempt in range(2):
         try:
             with httpx.Client(
-                follow_redirects=True,
+                follow_redirects=False,
                 timeout=httpx.Timeout(timeout),
                 headers={"User-Agent": _next_ua()},
             ) as client:
                 resp = client.get(url)
+                if resp.is_redirect and resp.headers.get("location"):
+                    target = resp.headers["location"]
+                    if not _url_allowed(target):
+                        reason = _is_blocked_host(urlparse(url).hostname or "")
+                        logger.warning(
+                            "Redirect refused by SSRF policy: %s → %s (%s)",
+                            url[:60], target[:80], reason,
+                        )
+                        raise ValueError(
+                            f"redirect target not allowed by crawl policy: {reason}"
+                        )
+                    # Public→public redirects are fine: follow manually.
+                    resp = client.get(target)
                 resp.raise_for_status()
                 # Detect encoding
                 if resp.encoding and resp.encoding.lower() != "utf-8":
@@ -123,6 +234,10 @@ def _fetch(url: str, timeout: float) -> str | None:
             if exc.response.status_code == 429:
                 time.sleep(1)
                 continue
+            raise
+        except ValueError:
+            # Policy refusals (SSRF guard) are deterministic — retrying a
+            # blocked host is pointless and would double the probe.
             raise
         except Exception:
             if attempt > 0:

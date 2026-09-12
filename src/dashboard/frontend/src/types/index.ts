@@ -32,6 +32,8 @@ export interface WSMessage {
   stats: Stats;
   comments: Comment[];
   anomaly: Anomaly | null;
+  /** Full corpus comment count (windowed push is `comments`). */
+  total?: number;
 }
 
 export interface DetailedStats extends Stats {

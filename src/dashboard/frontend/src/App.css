@@ -124,6 +124,11 @@ body {
   margin-bottom: 24px;
 }
 
+/* Single chart in a full-width row (e.g. source bars) spans the row */
+.charts-row .chart-card:only-child {
+  grid-column: 1 / -1;
+}
+
 .chart-card {
   background: #1e293b;
   border: 1px solid #334155;
@@ -281,3 +286,57 @@ body {
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
+
+/* ---------- Demo: paste-a-YouTube-link analyzer ---------- */
+.yt-analyzer {
+  display: flex; flex-direction: column; gap: 6px;
+  margin: 0 24px 14px; padding: 10px 12px;
+  background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 10px;
+}
+.yt-row { display: flex; gap: 8px; }
+.yt-row input {
+  flex: 1; min-width: 0; padding: 8px 10px; border-radius: 8px;
+  border: 1px solid #cbd5e1; background: #fff; font-size: 14px; color: #0f172a;
+}
+.yt-row input:focus { outline: 2px solid #f59e0b; border-color: transparent; }
+.yt-row select.yt-count-select {
+  padding: 8px 10px; border-radius: 8px;
+  border: 1px solid #cbd5e1; background: #fff; font-size: 14px; color: #0f172a;
+  cursor: pointer;
+}
+.yt-row select.yt-count-select:focus { outline: 2px solid #f59e0b; border-color: transparent; }
+.yt-row button {
+  padding: 8px 14px; border: 0; border-radius: 8px; cursor: pointer;
+  background: #f59e0b; color: #0f172a; font-weight: 600; font-size: 14px;
+}
+.yt-row button:disabled { opacity: .5; cursor: not-allowed; }
+.yt-hint { font-size: 12px; color: #b45309; }
+.yt-error-msg { font-size: 13px; color: #dc2626; }
+.yt-result { font-size: 13px; color: #0f172a; display: flex; gap: 10px; align-items: center; }
+.yt-summary { font-weight: 600; }
+.yt-count { color: #64748b; }
+
+/* ---------- Full comment feed (All Comments) ---------- */
+.comment-count { font-size: 11px; color: #64748b; font-weight: 500; }
+
+.feed-card { max-height: 520px; display: flex; flex-direction: column; }
+.feed-card .feed-body {
+  overflow-y: auto;
+  flex: 1;
+  min-height: 0;
+  scrollbar-width: thin;
+  scrollbar-color: #334155 transparent;
+}
+.feed-toggle {
+  margin-top: 8px;
+  padding: 6px 12px;
+  align-self: flex-end;
+  background: transparent;
+  color: #94a3b8;
+  border: 1px solid #334155;
+  border-radius: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s;
+}
+.feed-toggle:hover { border-color: #60a5fa; color: #cbd5e1; }

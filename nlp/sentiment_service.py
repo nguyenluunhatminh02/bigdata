@@ -22,9 +22,10 @@ import time
 import asyncio
 from contextlib import asynccontextmanager
 from typing import List, Optional
-from fastapi import FastAPI
+
+from fastapi import Body, FastAPI
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from prometheus_client import Counter, Histogram, Gauge, generate_latest, REGISTRY
 
 # Canonical modules (DRY with Spark)
@@ -93,7 +94,10 @@ class TextRequest(BaseModel):
     comment_id: Optional[str] = ""
     author: Optional[str] = "anonymous"
     subreddit: Optional[str] = "general"
-    body: str
+    # Cap per-body size: an unbounded body runs the full tokenizer
+    # (char-by-char emoji loop + model tokenizer) synchronously in the
+    # threadpool — a few concurrent 50 MB bodies OOM the 512 MB container.
+    body: str = Field(..., max_length=4096)
     created_utc: Optional[float] = 0.0
 
 
@@ -216,8 +220,10 @@ def predict_sentiment(req: TextRequest):
         SENTIMENT_DURATION.labels(endpoint="/predict").observe(duration)
 
 
+# Cap element count: one request must not ship 100k bodies into the
+# tokenizer (in-memory DoS via batch size).
 @app.post("/batch_predict", response_model=List[SentimentResponse])
-def batch_predict(requests: List[TextRequest]):
+def batch_predict(requests: List[TextRequest] = Body(..., max_length=1000)):
     """Batch endpoint with dynamic batching via asyncio (thread-safe).
 
     Each request is analyzed via the same pipeline; results keep request order.

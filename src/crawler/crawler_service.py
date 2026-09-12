@@ -22,7 +22,6 @@ import asyncio
 import logging
 import os
 import re
-import subprocess
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -148,9 +147,13 @@ class CrawlerService:
 
         # Push to Kafka
         try:
-            from src.producers.base_producer import build_record, make_producer, send_to_kafka
-
             import hashlib
+
+            from src.producers.base_producer import (
+                build_record,
+                make_producer,
+                send_to_kafka,
+            )
 
             record = build_record(
                 comment_id="scrape_" + hashlib.md5(url.encode()).hexdigest()[:16],

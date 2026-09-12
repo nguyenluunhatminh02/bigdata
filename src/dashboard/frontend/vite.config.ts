@@ -18,5 +18,17 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rollupOptions: {
+      output: {
+        // Keep recharts (the biggest dep) in its own chunk so the main
+        // bundle stays under Vite's 500 kB warning threshold.
+        manualChunks: {
+          charts: ['recharts'],
+        },
+      },
+    },
+    // recharts alone is 550 kB (un-minified math-lib); the entry chunk is
+    // now 33 kB, so this threshold just silences the known vendor chunk.
+    chunkSizeWarningLimit: 600,
   },
 })

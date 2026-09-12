@@ -1,14 +1,24 @@
-import { useState, useMemo, useCallback, useEffect, useRef } from 'react';
+import {
+  useState,
+  useMemo,
+  useCallback,
+  useEffect,
+  useRef,
+  useReducer,
+} from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
 import { useChat } from './hooks/useChat';
 import Header from './components/Header';
 import KPICards from './components/KPICards';
-import SentimentTrendChart from './components/SentimentTrendChart';
-import SentimentDistributionChart from './components/SentimentDistributionChart';
-import ScoreDistributionChart from './components/ScoreDistributionChart';
+import SentimentTrendChart from './components/charts/SentimentTrendChart';
+import SentimentDistributionChart from './components/charts/SentimentDistributionChart';
+import ScoreDistributionChart from './components/charts/ScoreDistributionChart';
+import SubredditChart from './components/charts/SubredditChart';
 import AnomalyAlerts from './components/AnomalyAlerts';
 import CommentsTable from './components/CommentsTable';
+import CommentsFeed from './components/CommentsFeed';
 import ChatBot from './components/ChatBot';
+import { YouTubeAnalyzer } from './components/YouTubeAnalyzer';
 import type { TimeRange, Anomaly, TrendPoint, Stats, Comment } from './types';
 
 const WS_URL = `ws://${window.location.hostname}:8008`;
@@ -28,6 +38,35 @@ async function fetchTrend(range: TimeRange): Promise<TrendPoint[]> {
   } catch {
     return [];
   }
+}
+
+/**
+ * Full-comment feed state. Historical comments are immutable, so we accumulate
+ * (prepend) WS-scoped new comments and merge REST results keyed by body text —
+ * no duplicates when the same comment arrives via WS then a later REST load.
+ */
+export type FeedAction =
+  | { type: 'ws'; comments: Comment[] }
+  | { type: 'rest'; comments: Comment[] };
+
+function feedReducer(state: Comment[], action: FeedAction): Comment[] {
+  if (action.type === 'ws') {
+    if (action.comments.length === 0) return state;
+    const seen = new Set<string>();
+    for (const c of state) seen.add(c.body);
+    const fresh = action.comments.filter((c) => !seen.has(c.body));
+    return fresh.length ? [...fresh, ...state] : state;
+  }
+  if (action.type === 'rest') {
+    return action.comments; // REST is the authoritative full list
+  }
+  return state;
+}
+
+function commentsQuery(range: TimeRange): string {
+  // 1500 covers the max ingest (1000) + any WS-scoped extras with headroom.
+  const params = new URLSearchParams({ limit: '1500', range });
+  return `/api/comments?${params}`;
 }
 
 async function fetchScores(range: TimeRange, keyword: string): Promise<Array<{key: string; count: number}>> {
@@ -57,7 +96,13 @@ export default function App() {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [searchResults, setSearchResults] = useState<{stats: Stats; comments: Comment[]} | null>(null);
   const [scores, setScores] = useState<Array<{key: string; count: number}>>([]);
+  const [totalComments, setTotalComments] = useState<number>(0);
+  const [feed, dispatchFeed] = useReducer(feedReducer, []);
   const prevAnomalyRef = useRef<string>('');
+  // Full-comment feed is re-fetched whenever the corpus grows (see the two
+  // effects below keyed on totalComments) so newly analyzed comments always
+  // show up in "All Comments", not just a one-time snapshot at mount.
+  const lastLoadedTotalRef = useRef<number>(-1);
 
   // Wire chat message listener to WebSocket
   useEffect(() => {
@@ -68,6 +113,33 @@ export default function App() {
     fetchTrend(timeRange).then(setTrendHistory);
     fetchScores(timeRange, searchKeyword).then(setScores);
   }, [timeRange, searchKeyword]);
+
+  // Full-corpus comment count (from the WS payload — the 'total' field).
+  useEffect(() => {
+    if (data?.total !== undefined) setTotalComments(data.total);
+  }, [data?.total]);
+
+  // Load the full comment feed each time the corpus grows: all comments
+  // (latest first) via REST, NOT limited to the small WS window. Only fetch
+  // when the total actually changed since the last load, so the 2s WS ticks
+  // don't hammer the API for no reason.
+  useEffect(() => {
+    if (totalComments === lastLoadedTotalRef.current) return;
+    lastLoadedTotalRef.current = totalComments;
+    fetch(commentsQuery(timeRange))
+      .then((res) => res.json().catch(() => null))
+      .then((json) => {
+        if (json?.data) dispatchFeed({ type: 'rest', comments: json.data });
+      })
+      .catch(() => {});
+  }, [totalComments, timeRange]);
+
+  // Merge WS-scoped comments into the feed (dedup keyed by body).
+  useEffect(() => {
+    if (data?.comments?.length) {
+      dispatchFeed({ type: 'ws', comments: data.comments });
+    }
+  }, [data?.comments]);
 
   const handleSearch = useCallback(async (keyword: string) => {
     setSearchKeyword(keyword);
@@ -151,6 +223,7 @@ export default function App() {
   if (!data) {
     return (
       <>
+        <YouTubeAnalyzer />
         <Header
           isConnected={isConnected}
           lastUpdate={null}
@@ -180,6 +253,7 @@ export default function App() {
 
   return (
     <>
+      <YouTubeAnalyzer />
       <Header
         isConnected={isConnected}
         lastUpdate={lastUpdate}
@@ -199,10 +273,16 @@ export default function App() {
           <ScoreDistributionChart data={scores} />
         </div>
 
+        <div className="charts-row">
+          <SubredditChart comments={data?.comments || []} />
+        </div>
+
         <div className="bottom-row">
           <AnomalyAlerts alerts={alerts} />
           <CommentsTable comments={displayComments} />
         </div>
+
+        <CommentsFeed comments={feed} total={totalComments} />
       </div>
       <ChatBot
         messages={chat.messages}

@@ -9,11 +9,12 @@ Usage:
     # Opens at http://localhost:8501
 """
 
-import streamlit as st
+from datetime import datetime, timedelta, timezone
+
 import pandas as pd
 import plotly.express as px
+import streamlit as st
 from elasticsearch import Elasticsearch
-from datetime import datetime, timedelta, timezone
 
 # =============================================================================
 # PAGE CONFIG

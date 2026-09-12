@@ -623,16 +623,33 @@ services:
       dockerfile: docker/Dockerfile.dashboard
     container_name: dashboard
     restart: unless-stopped
+    # Published loopback-only: the chat endpoint is an SSRF surface (see
+    # web_scraper.py CRAWL_ALLOWED_HOSTS), and the WS bind below is inside
+    # the container net. Widen to "0.0.0.0:8008:8008" only deliberately.
     ports:
-      - "8008:8008"
+      - "127.0.0.1:8008:8008"
+    # Non-root container (the Dockerfile's USER dashboard is uid 1000) + no
+    # new linux capabilities.
+    user: "1000:1000"
+    cap_drop:
+      - ALL
     environment:
       - ES_URL=http://elasticsearch:9200
       - WS_PORT=8008
+      # 0.0.0.0 here is INSIDE the container (reachable only via the
+      # published port above); the server's own default is 127.0.0.1.
+      - WS_HOST=0.0.0.0
       - KAFKA_SERVERS=kafka:29092
       - ES_USERNAME=${ES_USERNAME:-}
       - ES_PASSWORD=${ES_PASSWORD:-}
-      - DASHBOARD_AUTH=${DASHBOARD_AUTH:-off}
+      # Auth defaults ON in compose: the chat endpoint is an unauthenticated
+      # SSRF/amplification surface when off (see docs/SECURITY-CONTRACT.md).
+      # Local dev: DASHBOARD_AUTH=off DASHBOARD_TOKEN= docker compose up.
+      - DASHBOARD_AUTH=${DASHBOARD_AUTH:-on}
       - DASHBOARD_TOKEN=${DASHBOARD_TOKEN:-}
+      # Empty by default → chat "scrape"/"crawl" refuse all URLs. Set e.g.
+      # CRAWL_ALLOWED_HOSTS=example.com,*.wikipedia.org to enable crawling.
+      - CRAWL_ALLOWED_HOSTS=${CRAWL_ALLOWED_HOSTS:-}
     depends_on:
       elasticsearch:
         condition: service_healthy

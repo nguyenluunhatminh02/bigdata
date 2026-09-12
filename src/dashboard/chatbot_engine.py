@@ -189,7 +189,7 @@ def _get_handlers() -> list[tuple[str, list[str], IntentHandler]]:
     def _top_sources(p: dict) -> str:
         s = p["stats_fn"](p["range_key"])
         if not s or not s.get("subreddits"):
-            return f"📭 Chưa có dữ liệu nguồn."
+            return "📭 Chưa có dữ liệu nguồn."
 
         subs = s["subreddits"]
         total = s.get("total", 0)
@@ -218,7 +218,7 @@ def _get_handlers() -> list[tuple[str, list[str], IntentHandler]]:
         s2 = p["stats_fn"](p["range_key"], keyword=kw2)
 
         if not s1 or not s2:
-            return f"📭 Không đủ dữ liệu để so sánh."
+            return "📭 Không đủ dữ liệu để so sánh."
 
         t1, t2 = max(s1["total"], 1), max(s2["total"], 1)
         return (

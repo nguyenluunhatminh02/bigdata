@@ -78,9 +78,6 @@ def _parse_rss(xml: str) -> list[dict[str, Any]]:
         logger.warning("RSS parse error: %s", exc)
         return []
 
-    # Namespace: RSS 2.0 with Atom namespace for Google News
-    ns = {"atom": "http://www.w3.org/2005/Atom"}
-
     for item in root.iter("item"):
         title = item.findtext("title", "")
         link = item.findtext("link", "")
@@ -153,7 +150,12 @@ def crawl_and_push_keyword(
         {"keyword": str, "found": int, "scraped": int, "pushed": int,
          "articles": [...], "duration": float}
     """
-    from src.producers.base_producer import build_record, get_logger, make_producer, send_to_kafka
+    from src.producers.base_producer import (
+        build_record,
+        get_logger,
+        make_producer,
+        send_to_kafka,
+    )
 
     t0 = time.time()
     logger.info("Crawl started: keyword='%s' max=%d", keyword, max_results)
