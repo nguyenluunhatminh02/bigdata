@@ -24,8 +24,8 @@ import os
 import sys
 import time
 from datetime import datetime, timezone
-from urllib.request import Request, urlopen
 from urllib.error import URLError
+from urllib.request import Request, urlopen
 
 logging.basicConfig(
     level=logging.INFO,

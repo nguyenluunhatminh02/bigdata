@@ -13,7 +13,7 @@ import os
 import sys
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree
@@ -25,12 +25,12 @@ if _src_root not in sys.path:
 
 from src.producers.base_producer import (
     StatsTracker,
+    flush_all,
     get_logger,
+    install_shutdown_hook,
     make_producer,
     send_to_kafka,
     shutdown_requested,
-    install_shutdown_hook,
-    flush_all,
 )
 
 

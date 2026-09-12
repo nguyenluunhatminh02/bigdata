@@ -26,13 +26,13 @@ if _src_root not in sys.path:
 
 from src.producers.base_producer import (
     StatsTracker,
+    flush_all,
     get_logger,
     install_shutdown_hook,
     make_producer,
     require_env,
     send_to_kafka,
     shutdown_requested,
-    flush_all,
 )
 
 logger = get_logger("reddit_producer", log_file="reddit_producer.log")

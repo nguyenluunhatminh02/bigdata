@@ -10,14 +10,13 @@ Environment:
   MAX_RESULTS        — videos to fetch per poll (default: 5)
 """
 
-import hashlib
 import json
 import os
 import sys
 import time
-from datetime import datetime, timezone
-from urllib.request import Request, urlopen
+from datetime import datetime
 from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 # Ensure project root on sys.path so `src.*` imports work from any CWD
 _src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -26,13 +25,13 @@ if _src_root not in sys.path:
 
 from src.producers.base_producer import (
     StatsTracker,
+    flush_all,
     get_logger,
     install_shutdown_hook,
     make_producer,
     require_env,
     send_to_kafka,
     shutdown_requested,
-    flush_all,
 )
 
 logger = get_logger("youtube_producer")

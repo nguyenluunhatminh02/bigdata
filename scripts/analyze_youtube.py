@@ -17,6 +17,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from collections import Counter
 from urllib.parse import parse_qs, urlparse
 import re
@@ -105,17 +106,28 @@ def search_videos(keyword: str, max_results: int = 5) -> list[dict]:
     ]
 
 
-def get_comments(video_id: str, max_comments: int = 100) -> list[str]:
-    """Fetch top-level comments for a video (paginated)."""
+def get_comments(video_id: str, max_comments: int = 300, max_total: int = 2000) -> list[str]:
+    """Fetch top-level comments for a video (paginated).
+
+    Up to 100 comments per page; we keep paging through nextPageToken until we
+    have `max_comments` meaningful comments or the video runs out. `max_total`
+    is a hard safety cap on raw API items processed (rate-limit protection);
+    a short delay between pages keeps burst-y requests under the quota.
+    """
     comments: list[str] = []
     page_token = ""
-    while len(comments) < max_comments:
+    fetched = 0
+    while len(comments) < max_comments and fetched < max_total:
         url = (f"{API}/commentThreads?part=snippet&videoId={video_id}"
                f"&maxResults=100&textFormat=plainText&key={get_api_key()}")
         if page_token:
             url += f"&pageToken={page_token}"
         data = _json_get(url)
-        for it in data.get("items", []):
+        items = data.get("items", [])
+        fetched += len(items)
+        if not items:
+            break  # no more pages
+        for it in items:
             snippet = it["snippet"]["topLevelComment"]["snippet"]
             text = snippet.get("textDisplay", "").strip()
             if len(text) >= 2 and _is_meaningful(text):
@@ -125,6 +137,7 @@ def get_comments(video_id: str, max_comments: int = 100) -> list[str]:
         page_token = data.get("nextPageToken", "")
         if not page_token:
             break
+        time.sleep(0.6)  # play nice with the quota across many pages
     return comments[:max_comments]
 
 

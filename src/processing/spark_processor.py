@@ -18,30 +18,31 @@ Usage (host):
         src/processing/spark_processor.py
 """
 
+import atexit
+import logging
 import os
 import sys
-import logging
-import atexit
 
+from pyspark.ml.feature import StopWordsRemover, Tokenizer
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import (
-    col, from_json, concat_ws, udf
-)
+from pyspark.sql.functions import col, concat_ws, from_json, udf
 from pyspark.sql.types import (
-    StructType, StructField, StringType, DoubleType, TimestampType
+    DoubleType,
+    StringType,
+    StructField,
+    StructType,
+    TimestampType,
 )
-from pyspark.ml.feature import Tokenizer, StopWordsRemover
-import pandas as pd
 
 # Ensure project root on sys.path so `nlp.*` / `src.*` imports resolve in executors
 _src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _src_root not in sys.path:
     sys.path.insert(0, _src_root)
 
-from src.processing.nlp_client import get_client
+from nlp.fallback import underthesea_sentiment, vader_sentiment
+from nlp.language_router import VN, detect_language
 from nlp.preprocess import clean_text as _clean_text
-from nlp.fallback import vader_sentiment, underthesea_sentiment
-from nlp.language_router import detect_language, VN
+from src.processing.nlp_client import get_client
 
 logging.basicConfig(
     level=logging.INFO,

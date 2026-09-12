@@ -21,9 +21,7 @@ import os
 import signal
 import sys
 import time
-from collections.abc import Callable
 from datetime import datetime, timezone
-from typing import Any
 
 from kafka import KafkaProducer
 from kafka.errors import KafkaError
@@ -101,8 +99,8 @@ def make_producer(
     if use_avro and schema_registry_url and value_schema:
         # Avro path (currently only used by simulated_producer)
         try:
-            from confluent_kafka.avro import AvroProducer  # type: ignore
             import avro.schema  # type: ignore
+            from confluent_kafka.avro import AvroProducer  # type: ignore
 
             parsed = value_schema if isinstance(value_schema, str) else json.dumps(value_schema)
             schema = avro.schema.Parse(parsed)

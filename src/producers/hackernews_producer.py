@@ -23,12 +23,12 @@ if _src_root not in sys.path:
 
 from src.producers.base_producer import (
     StatsTracker,
+    flush_all,
     get_logger,
     install_shutdown_hook,
     make_producer,
     send_to_kafka,
     shutdown_requested,
-    flush_all,
 )
 
 logger = get_logger("hackernews_producer")

@@ -15,8 +15,9 @@ Environment:
 """
 
 import os
+
 from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, count, avg, when, to_date, desc, array_join
+from pyspark.sql.functions import array_join, avg, col, count, to_date, when
 
 HDFS_PATH   = os.getenv("HDFS_PATH", "hdfs://namenode:9000/user/hadoop/reddit_data")
 ES_HOST     = os.getenv("ES_HOST", "elasticsearch")

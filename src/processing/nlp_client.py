@@ -13,7 +13,6 @@ The fallbacks import lazily so a missing library can't crash the executor.
 
 from __future__ import annotations
 
-import json
 import logging
 import os
 import threading

@@ -26,12 +26,19 @@ Environment:
 import os
 import sys
 
-from pyspark.sql import SparkSession
-from pyspark.sql.functions import col, length, when, rand
-from pyspark.ml.feature import HashingTF, IDF, Tokenizer, CountVectorizer, NGram, ChiSqSelector
-from pyspark.ml.classification import LogisticRegression, LinearSVC, NaiveBayes
 from pyspark.ml import Pipeline
+from pyspark.ml.classification import LinearSVC, LogisticRegression, NaiveBayes
 from pyspark.ml.evaluation import MulticlassClassificationEvaluator
+from pyspark.ml.feature import (
+    IDF,
+    ChiSqSelector,
+    CountVectorizer,
+    HashingTF,
+    NGram,
+    Tokenizer,
+)
+from pyspark.sql import SparkSession
+from pyspark.sql.functions import col, length, rand, when
 
 HDFS_PATH   = os.getenv("HDFS_PATH", "hdfs://namenode:9000/user/hadoop/reddit_data")
 MODEL_PATH  = os.getenv("MODEL_PATH", "hdfs://namenode:9000/user/hadoop/sentiment_model")
@@ -175,7 +182,7 @@ else:
     final_stages = [tokenizer_full, ngram_full, hashing_full, idf_full, final_model]
 
 final_pipeline = Pipeline(stages=final_stages)
-print(f"[ML] Fitting final pipeline …")
+print("[ML] Fitting final pipeline …")
 final_fitted = final_pipeline.fit(binary)
 
 # Evaluation on test again for report
@@ -191,7 +198,7 @@ precision = tp / (tp + fp) if (tp + fp) > 0 else 0
 recall = tp / (tp + fn) if (tp + fn) > 0 else 0
 f1 = 2 * precision * recall / (precision + recall) if (precision + recall) > 0 else 0
 
-print(f"[ML] Confusion Matrix:")
+print("[ML] Confusion Matrix:")
 print(f"      TP={tp}  FP={fp}")
 print(f"      FN={fn}  TN={tn}")
 print(f"      Precision={precision:.4f}  Recall={recall:.4f}  F1={f1:.4f}")
@@ -199,7 +206,7 @@ print(f"      Precision={precision:.4f}  Recall={recall:.4f}  F1={f1:.4f}")
 # Save model to HDFS
 print(f"[ML] Saving model to {MODEL_PATH} …")
 final_fitted.write().overwrite().save(MODEL_PATH)
-print(f"[ML] Model saved successfully")
+print("[ML] Model saved successfully")
 
 # Save pipeline metadata (best combo) for inference transparency
 meta_path = MODEL_PATH.replace("sentiment_model", "sentiment_pipeline_meta")
@@ -207,5 +214,5 @@ meta = spark.createDataFrame([(best_feat, best_model, round(best_acc, 4))], ["fe
 meta.write.mode("overwrite").parquet(meta_path)
 print(f"[ML] Metadata saved to {meta_path}")
 
-print(f"[ML] Training complete!")
+print("[ML] Training complete!")
 spark.stop()
