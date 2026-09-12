@@ -2,6 +2,56 @@
 
 This directory contains shared utilities used across multiple skills.
 
+## Retry Engine (retry.sh)
+
+Generic auto-retry wrapper for any long-running command. Survives transient
+API errors (Cloudflare 524/502/503, ETIMEDOUT, ECONNRESET) with exponential
+backoff. Use in ANY skill whose workflow can hit a network failure.
+
+### Usage
+
+```bash
+# Retry a claude session
+.claude/skills/common/retry.sh -- "claude --continue"
+
+# Retry a build / test / script
+.claude/skills/common/retry.sh --max-retries 15 --backoff 20 -- "npm run build"
+.claude/skills/common/retry.sh -- "python3 scripts/long_job.py"
+
+# Tuning via env (no CLI flags needed)
+MAX_RETRIES=5 BACKOFF=10 retry.sh -- "./deploy.sh"
+```
+
+### Options
+
+| Flag | Default | Meaning |
+|------|---------|---------|
+| `--max-retries N` | 10 | retry count |
+| `--backoff S` | 20 | base backoff seconds (exponential ×1.5) |
+| `--max-backoff S` | 300 | backoff cap (5 min) |
+| `--dry-run` | off | validate without running |
+| `--help` | - | usage |
+
+### Detects (transient → retry)
+
+- `524` / `origin_response_timeout` / `Proxy Read Timeout`
+- `502` / `503` / `529` / bad gateway / service unavailable
+- `ETIMEDOUT` / `ECONNRESET` / `ECONNREFUSED` / socket hang up
+- `"retryable": true`
+
+### Exit codes
+
+- `0` success (or retries succeeded)
+- `1` retries exhausted
+- `N` non-transient failure (propagated)
+
+### From a skill script
+
+```bash
+RETRY_ENGINE="$(dirname "$(readlink -f "$0")")/../../common/retry.sh"
+exec "$RETRY_ENGINE" --max-retries 10 -- "claude --continue"
+```
+
 ## API Key Helper
 
 `api_key_helper.py` provides standardized configuration for all Gemini-based skills, supporting both Google AI Studio and Vertex AI endpoints.

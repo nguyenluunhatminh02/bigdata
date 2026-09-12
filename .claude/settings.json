@@ -17,22 +17,12 @@
         ]
       }
     ],
-    "WorktreeCreate": [
+    "Stop": [
       {
         "hooks": [
           {
             "type": "command",
-            "command": "mkdir -p \"$HOME/.claude/worktrees/$CLAUDE_WORKTREE_NAME\""
-          }
-        ]
-      }
-    ],
-    "WorktreeRemove": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "rm -rf \"$HOME/.claude/worktrees/$CLAUDE_WORKTREE_NAME\""
+            "command": "node \"$CLAUDE_PROJECT_DIR\"/.claude/hooks/check_budget.js"
           }
         ]
       }
