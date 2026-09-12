@@ -8,14 +8,14 @@ can pick up without re-deriving everything.
 
 ## Current verified numbers (2026-09-12)
 
-- Test suite: **338 passed / 8 skipped** (2026-09-12; coverage **48%** — the
+- Test suite: **350 passed / 8 skipped** (2026-09-12; coverage **48%** — the
   README "85%" claim was WRONG and is corrected below).
-- Security regression suite (`tests/test_security.py`): **34/34** — SSRF
+- Security regression suite (`tests/test_security.py`): **44/44** — SSRF
   allowlist + **DNS-rebinding resolution guard (fail-closed)**, WS upgrade
   auth (incl. case-insensitive header regression), path traversal, rate
   limits, input caps
   ([verified] 2026-09-12 security review pass + same-day post-commit review).
-- Integration suite (`tests/test_integration_app.py`, Phase 4): **13/13** —
+- Integration suite (`tests/test_integration_app.py`, Phase 4): **15/15** —
   LIVE `realtime_server` HTTP+WS (:8008) and `demo_fake_es` (:9200) booted
   in-process, driven over real sockets (REST→fake-ES shapes, chat WS
   round-trip, auth gates, crawl slot boundaries). Found + fixed 3 real
@@ -62,7 +62,7 @@ can pick up without re-deriving everything.
     (`scripts/validate_kafka_offsets.py`); Kafka retention pinned at 168h.
   - ES auth (env-driven), dashboard bearer token, Grafana creds, gitleaks in CI.
     324 tests pass / 8 skipped (2026-09-12) — superseded by the Phase-4
-    integration suite: **338 passed / 8 skipped**.
+    integration suite: **350 passed / 8 skipped**.
 
 ### Multi-language NLP (verified on real data)
 - **Primary VN model**: `wonrax/phobert-base-vietnamese-sentiment` (pre-finetuned
@@ -114,6 +114,18 @@ items fixed with regression tests ([verified] labels honest):
   **DNS-rebinding guard (added same-day post-commit review)**: the hostname is
   resolved at fetch time and every A/AAAA answer must be a globally-routable
   public address; a resolve failure denies the fetch (fail-closed).
+- **WS subprotocol auth (Phase 8)**: the SPA authenticates its WebSocket
+  handshake via `Sec-WebSocket-Protocol` ("dashboard-auth.<rng>"), never via
+  the URL/query string. The server echoes only subprotocol offers carrying a
+  valid credential (constant-time compare); bogus offers are rejected at the
+  HTTP layer with 401 before any socket is established. Header-only clients
+  (no subprotocol offer) are also refused — every connection must negotiate
+  the subprotocol, eliminating the half-trusted-socket class. Bootstrap
+  rotation: presenting the real `DASHBOARD_TOKEN` via `/api/token?token=`
+  rotates the per-process RNG, so a stolen pre-restart bootstrap dies
+  immediately. Regression-tested: 44/44 security suite (8 new subprotocol +
+  rotation tests). Caveat: an already-open WS survives bootstrap rotation
+  until disconnect (no per-message re-auth).
 - **WS upgrade auth (P0)**: with `DASHBOARD_AUTH=on`, WebSocket upgrades are
   rejected with 401 at the HTTP layer (constant-time `secrets.compare_digest`
   token check; empty token = deny-all, fail-closed).
@@ -154,13 +166,13 @@ SETUP errors because `test_dashboard_server.py` permanently injects a FAKE
 `websockets` into `sys.modules`; the fixture now forces the real library
 (`_import_real_websockets`) and captures fake-ES thread errors.
 
-**Known-not-fixed (unverified/untested)**: frontend WS chat cannot carry the
-`Authorization` header from the SPA when auth is on (REST API + WS upgrade
-remain protected); GitHub Actions steps not SHA-pinned; no ingest-side HTML
-escape for chat messages (XSS defense-in-depth); `.env.kafka`/key-file perms +
-rotation runbook is a deploy-time task; no gitleaks step in docker.yml;
-`websockets.server.serve` in realtime_server.py is the deprecated sync
-wrapper (deployed path exercised as-is by the integration suite).
+**Known-not-fixed (unverified/untested)**: GitHub Actions steps not SHA-pinned;
+no ingest-side HTML escape for chat messages (XSS defense-in-depth);
+`.env.kafka`/key-file perms + rotation runbook is a deploy-time task;
+no gitleaks step in docker.yml; `websockets.server.serve` in
+realtime_server.py is the deprecated sync wrapper (deployed path exercised
+as-is by the integration suite); frontend bundle not rebuilt this session
+(tsc -b clean; needs `npm run build` before serving the new SPA auth flow).
 
 ### Cleanup + completeness audit (2026-09-12, [verified])
 Adversarial 20-agent audit (find → refute → verdict) of what is used vs dead,

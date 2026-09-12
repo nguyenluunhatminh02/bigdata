@@ -258,8 +258,96 @@ class TestAuthGate:
 
     def test_upgrade_allowed_with_token_when_auth_on(self, rs):
         with patch.object(rs, "DASHBOARD_AUTH", True), \
-             patch.object(rs, "DASHBOARD_TOKEN", "tok"):
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
+            headers = {"Upgrade": "websocket",
+                       "Authorization": "Bearer tok",
+                       "Sec-WebSocket-Protocol": "dashboard-auth.tok"}
+            assert _run_handler(rs, "/", headers) is None
+
+    def test_upgrade_rejects_header_without_subprotocol(self, rs):
+        # Strict contract: EVERY credentialed connection negotiates the
+        # subprotocol. A valid bearer WITHOUT the offer is refused — the
+        # echo would otherwise be missing (client SPA forbids protocol=''),
+        # leaving a half-trusted socket.
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
             headers = {"Upgrade": "websocket", "Authorization": "Bearer tok"}
+            status, _h, body = _run_handler(rs, "/", headers)
+            assert status == 401
+            assert json.loads(body)["error"] == "unauthorized"
+
+    def test_upgrade_rejects_bootstrap_without_subprotocol(self, rs):
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
+            headers = {"Upgrade": "websocket",
+                       "Authorization": "Bearer rng1"}  # valid header, no offer
+            status, _h, _b = _run_handler(rs, "/", headers)
+            assert status == 401
+
+    def test_upgrade_allowed_with_bootstrap_subprotocol(self, rs):
+        # The SPA cannot set ws:// headers; it authenticates by offering
+        # "dashboard-auth.<bootstrap>" as Sec-WebSocket-Protocol (RFC 6455
+        # subprotocol). The HTTP-layer gate must accept it like a Bearer.
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
+            headers = {"Upgrade": "websocket",
+                       "Sec-WebSocket-Protocol": "dashboard-auth.rng1"}
+            assert _run_handler(rs, "/", headers) is None
+
+    def test_upgrade_rejected_with_wrong_subprotocol(self, rs):
+        # Wrong candidate: must be rejected at HTTP layer (constant 401),
+        # not accepted and closed later — the close-frame timing oracle.
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
+            for offered in ("dashboard-auth.rng2",
+                            "chat", "dashboard-auth.",
+                            "", "dashboard-auth.dashboard-auth.rng1"):
+                headers = {"Upgrade": "websocket",
+                           "Sec-WebSocket-Protocol": offered}
+                status, _h, body = _run_handler(rs, "/", headers)
+                assert status == 401, repr(offered)
+                assert json.loads(body)["error"] == "unauthorized"
+
+    def test_upgrade_fail_closed_when_token_unset(self, rs):
+        # auth=on + token unset: /api/token never issues a bootstrap, so even
+        # a valid-looking subprotocol offer can't reopen the gate.
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", ""), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
+            headers = {"Upgrade": "websocket",
+                       "Sec-WebSocket-Protocol": "dashboard-auth.rng1"}
+            status, _h, _b = _run_handler(rs, "/", headers)
+            assert status == 401
+
+    def test_subprotocol_echo_callback_negotiates_only_valid_offers(self, rs):
+        # select_subprotocol is what websockets calls to pick the echo.
+        # It must return None for everything bogus (handshake continues
+        # WITHOUT a subprotocol → SPA rejects the connection clientside)
+        # and only echo genuine dashboard-auth.<token> offers.
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "rng1"):
+            assert rs._select_ws_subprotocol(["chat", "other"]) is None
+            assert rs._select_ws_subprotocol(
+                ["chat", "dashboard-auth.wrong"]) is None
+            assert rs._select_ws_subprotocol(
+                ["chat", "dashboard-auth.rng1"]) == "dashboard-auth.rng1"
+            assert rs._select_ws_subprotocol(
+                ["dashboard-auth.tok"]) == "dashboard-auth.tok"  # real token
+            # Empty offers / empty secret: never accept.
+            assert rs._select_ws_subprotocol(["dashboard-auth."]) is None
+            assert rs._select_ws_subprotocol([]) is None
+
+    def test_subprotocol_auth_off_passes_through(self, rs):
+        # Auth off: subprotocol gate is open (mirrors test_auth_off_open).
+        with patch.object(rs, "DASHBOARD_AUTH", False):
+            headers = {"Upgrade": "websocket",
+                       "Sec-WebSocket-Protocol": "dashboard-auth.rng1"}
             assert _run_handler(rs, "/", headers) is None
 
     def test_ws_handshake_auth_reads_headers_case_insensitively(self, rs):
@@ -355,6 +443,43 @@ class TestPathTraversal:
         assert status == 200
         assert dict(headers).get("Content-Type") == "text/html"
         assert len(body) > 100
+
+
+class TestBootstrapRotation:
+    """Verify /api/token rotates the bootstrap when the real token is
+    presented, and the PREVIOUS bootstrap stops working immediately."""
+
+    def test_bootstrap_rotates_on_real_token(self, rs):
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "real"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "old_rng"):
+            # Normal /api/token → still the current bootstrap
+            _, _, body = _run_handler(rs, "/api/token", {})
+            assert json.loads(body)["data"]["token"] == "old_rng"
+            # Real-token refresh → bootstrap rotates
+            _, _, body = _run_handler(rs, "/api/token?token=real", {})
+            new = json.loads(body)["data"]["token"]
+            assert new != "old_rng"
+            # Second fetch returns the NEW bootstrap
+            _, _, body = _run_handler(rs, "/api/token", {})
+            assert json.loads(body)["data"]["token"] == new
+
+    def test_old_bootstrap_fails_after_rotation(self, rs):
+        """The stolen pre-restart bootstrap must not survive rotation."""
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "real"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "old_rng"):
+            # Simulate the real-token refresh
+            _run_handler(rs, "/api/token?token=real", {})
+            # ws_handler reads the module global; the old value must be gone
+            assert rs._AUTH_BOOTSTRAP_TOKEN != "old_rng"
+
+    def test_wrong_real_token_does_not_rotate(self, rs):
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "real"), \
+             patch.object(rs, "_AUTH_BOOTSTRAP_TOKEN", "old_rng"):
+            _, _, body = _run_handler(rs, "/api/token?token=wrong", {})
+            assert json.loads(body)["data"]["token"] == "old_rng"  # unchanged
 
 
 class TestCommentsLimit:

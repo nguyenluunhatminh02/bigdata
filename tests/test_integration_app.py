@@ -331,15 +331,19 @@ _WS_AUTH_HEADER = "integration-test-token"
 
 async def _ws_send_recv(text: str, auth: str | None = _WS_AUTH_HEADER,
                         timeout: float = 15.0) -> dict:
-    """Open one WS connection, send *text*, return the matching chat reply."""
+    """Open one WS connection, send *text*, return the matching chat reply.
+
+    The strict contract (Phase 8): EVERY connection authenticates via the
+    negotiated subprotocol (dashboard-auth.<token>) — the SPA cannot set
+    headers, and the server refuses header-only upgrades. The bootstrap RNG
+    is the live credential the realtime_server issues.
+    """
     import websockets as ws_lib
 
-    extra_headers = (
-        {"Authorization": f"Bearer {auth}"} if auth is not None else {}
-    )
+    subprotocols = ([f"dashboard-auth.{auth}"] if auth is not None else [])
     async with ws_lib.connect(
         "ws://127.0.0.1:8008/ws", max_size=64 * 1024,
-        additional_headers=extra_headers,
+        subprotocols=subprotocols,
     ) as ws:
         await ws.send(json.dumps({"type": "chat", "message": text}))
         deadline = time.monotonic() + timeout
@@ -376,12 +380,62 @@ class TestChatWebSocketRoundTrip:
             try:
                 async with ws_lib.connect(
                     "ws://127.0.0.1:8008/ws",
-                    additional_headers={"Authorization": "Bearer wrong-token"},
+                    subprotocols=["dashboard-auth.wrong-token"],
                 ) as ws:
                     await ws.recv()
                 raise AssertionError("wrong-token WS upgrade succeeded")
             except ws_lib.InvalidStatus as exc:
                 assert exc.response.status_code in (401, 403)
+        asyncio.run(scenario())
+
+    def test_ws_no_subprotocol_rejected_at_gate(self):
+        # The strict contract: EVERY WS connection must authenticate via the
+        # subprotocol offer (the SPA can't set headers). A header-only
+        # client (no Sec-WebSocket-Protocol) is refused at the app-layer
+        # gate with 401 — before any echo, so no half-trusted socket exists.
+        async def scenario():
+            import websockets as ws_lib
+            try:
+                async with ws_lib.connect(
+                    "ws://127.0.0.1:8008/ws",
+                    additional_headers={"Authorization": "Bearer integration-test-token"},
+                ) as ws:
+                    await ws.recv()
+                raise AssertionError("header-only WS upgrade succeeded")
+            except ws_lib.InvalidStatus as exc:
+                assert exc.response.status_code == 401
+        asyncio.run(scenario())
+
+    def test_ws_subprotocol_handshake(self):
+        # The SPA offers "dashboard-auth.<bootstrap>" as Sec-WebSocket-
+        # Protocol (RFC 6455) because the browser can't set ws:// headers.
+        # websockets must negotiate (echo) ONLY a matching offer: the socket
+        # then reports ws.protocol === the offered subprotocol (clientside
+        # proof of authentication), and a bogus offer is rejected at the
+        # HTTP layer with 401 before the open completes.
+        async def scenario():
+            import websockets as ws_lib
+            # `rs` is the module-level realtime_server import (line 75; its
+            # _AUTH_BOOTSTRAP_TOKEN is the LIVE per-process RNG the running
+            # server issues via /api/token).
+            # Offer the LIVE bootstrap token exactly as the SPA does.
+            ok = await ws_lib.connect(
+                "ws://127.0.0.1:8008/ws",
+                subprotocols=[f"dashboard-auth.{rs._AUTH_BOOTSTRAP_TOKEN}"],
+                max_size=64 * 1024,
+            )
+            assert ok.subprotocol == f"dashboard-auth.{rs._AUTH_BOOTSTRAP_TOKEN}"
+            await ok.close()
+            try:
+                async with ws_lib.connect(
+                    "ws://127.0.0.1:8008/ws",
+                    subprotocols=["dashboard-auth.wrong-token"],
+                    max_size=64 * 1024,
+                ) as bad:
+                    await bad.recv()
+                raise AssertionError("wrong subprotocol upgrade succeeded")
+            except ws_lib.InvalidStatus as exc:
+                assert exc.response.status_code == 401
         asyncio.run(scenario())
 
 

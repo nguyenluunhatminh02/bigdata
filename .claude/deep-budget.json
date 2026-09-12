@@ -1,6 +1,6 @@
 {
   "targetTokens": 10000000000,
-  "usedReal": 168576442,
+  "usedReal": 205473194,
   "usedGuess": 0,
   "completed": false,
   "phases": {
@@ -100,7 +100,8 @@
   "checkpointsSeen": [
     9000000,
     97000000,
-    168000000
+    168000000,
+    205000000
   ],
   "phase3_helm": {
     "status": "done",
@@ -111,6 +112,18 @@
     "notVerified": "no cluster: no helm install, no live pod/PVC/SCRAM; k8s manifests drifted vs Phase-5 security keys",
     "honestyNote": "Phases 3/4 ran under the budget Stop-hook's 'continue next phase' directive, NOT a fresh user OK (previously marked deferred-needs-user-OK).",
     "securityFollowup": "post-commit review of 5042b30: 3 findings all real, all fixed — DNS-rebinding resolution guard (fail-closed), crawl-slot >= boundary, demo CORS+video-id gate. security suite 31->33, full suite 324/8."
+  },
+  "phase8a_ws_subprotocol_auth": {
+    "status": "done",
+    "completedAt": "2026-09-12",
+    "suite": "350 passed / 8 skipped (was 338); security 44/44 (was 34); integration 15/15 (was 13)",
+    "deliverable": "SPA WebSocket handshake auth via Sec-WebSocket-Protocol (dashboard-auth.<rng>) — token never in URL/query; server echoes only matching offers (constant-time); header-only clients refused (every connection must negotiate; kills half-trusted sockets); /api/token?token=<real> rotates the bootstrap RNG so stolen pre-restart bootstraps die; ws_handler re-checks ws.subprotocol",
+    "bugsFoundAndFixed": [
+      "dead write-only _bootstrap_issued flag — never read; the intended bootstrap refresh never rotated the RNG -> now rotates _AUTH_BOOTSTRAP_TOKEN on real-token presentation (old bootstrap dies immediately)",
+      "serve(subprotocols=['dashboard-auth.*']) wildcard treated LITERALLY by websockets lib (no glob; exact-equality only) — on the modern path a mismatched echo would abort with NegotiationError; on the deployed legacy path the callback return is used verbatim, but a header-credentialed client (or any client that passed the old OR-gate) could connect with NO subprotocol echoed -> fixed by strict gate: _ws_subprotocol_ok (HTTP layer) + _ws_protocol_matches(ws.subprotocol) (ws_handler) both required"
+    ],
+    "review": "6-agent adversarial workflow (webhooks): 4/5 claims held; serve-plumb claim proven partially false (lib semantics) but resolved — CRITICAL wildcard concern discharged (legacy path uses callback verbatim; live 101-echo verified); live-verified: valid offer->101, no offer->401 (app gate), wrong offer/wrong token->401, [wrong,valid,other]->101, no-offer+valid-bearer->400 (lib, misleading but unreachable now under strict gate)",
+    "notVerified": "frontend bundle not rebuilt (tsc -b clean only; needs `npm run build` — run in frontend/ before serving new flow); no live browser client check of ws.protocol onopen gate (same wire exercised by integration socket tests)"
   },
   "phase4_integration_tests": {
     "status": "done",

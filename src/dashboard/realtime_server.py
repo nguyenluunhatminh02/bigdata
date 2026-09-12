@@ -76,6 +76,16 @@ if DASHBOARD_AUTH and not DASHBOARD_TOKEN:
         "rejected (fail closed). Set a token or turn auth off."
     )
 
+# Auth bootstrap token (same-origin gate): with auth on, the SPA cannot know
+# DASHBOARD_TOKEN (it's never shipped to the browser), so the first request
+# out of the box would 401 and the dashboard would charge nothing. The static
+# UI is served to anyone who can reach the server (loopback / network /
+# reverse proxy is the real gate); one random 16-byte token per process is
+# exposed via /api/token to anyone who can read index.html, and the SPA sends
+# it on every REST + WS request. It is regenerated each server start and
+# never persisted or logged.
+_AUTH_BOOTSTRAP_TOKEN = secrets.token_urlsafe(16)
+
 # ES basic auth (Phase 6): set ES_USERNAME/ES_PASSWORD when xpack enabled.
 ES_USERNAME = os.getenv("ES_USERNAME", "")
 ES_PASSWORD = os.getenv("ES_PASSWORD", "")
@@ -500,19 +510,17 @@ def _try_crawl_slot() -> bool:
 async def ws_handler(ws):
     global _client_peak
 
-    # Auth gate on WebSocket handshake (when enabled)
+    # Auth gate on WebSocket handshake. The HTTP layer (:http_handler) ALREADY
+    # required a matching subprotocol offer, and _select_ws_subprotocol only
+    # echoes matching offers (so ws.subprotocol is either empty or a valid
+    # "dashboard-auth.<token>"). This belt-and-suspenders re-check catches
+    # any future path that reaches here without the upgrade gate (e.g. an
+    # embedded WS without process_request): a socket with an EMPTY
+    # subprotocol is always refused, because the SPA forbids it clientside
+    # and an empty echo means the handshake never carried the credential.
     if DASHBOARD_AUTH:
-        try:
-            ws_headers = getattr(ws, "request_headers", {}) or {}
-            # websockets `Headers` lower-cases key names; `dict(headers)`
-            # would yield 'authorization' and _auth_ok's case-sensitive look up
-            # would then reject every valid token. Ask the Headers object
-            # itself (its .get is case-insensitive) — no dict round-trip.
-            headers = dict(ws_headers) if not hasattr(ws_headers, "get") else ws_headers
-        except Exception:
-            headers = {}
-        if not _auth_ok(headers):
-            logger.warning("WS handshake rejected: missing/invalid token")
+        if not _ws_protocol_matches(getattr(ws, "subprotocol", None) or ""):
+            logger.warning("WS handshake rejected: missing/invalid subprotocol")
             await ws.close(code=4401, reason="unauthorized")
             return
 
@@ -623,8 +631,75 @@ def _auth_ok(headers: dict) -> bool:
         if str(key).lower() == "authorization":
             auth = value
             break
-    expected = f"Bearer {DASHBOARD_TOKEN}"
-    return secrets.compare_digest(auth, expected)
+    if secrets.compare_digest(auth, f"Bearer {DASHBOARD_TOKEN}"):
+        return True
+    # Accept the per-process bootstrap token the SPA obtained from /api/token.
+    # In fail-closed mode (auth=on, token unset) _AUTH_BOOTSTRAP_TOKEN is
+    # empty and /api/token never issues it, so this branch can't reopen the
+    # gate. The RNG is only ever set on the server, never logged or stored.
+    return bool(DASHBOARD_TOKEN) and secrets.compare_digest(
+        auth, f"Bearer {_AUTH_BOOTSTRAP_TOKEN}")
+
+
+_WS_AUTH_PROTOCOL_PREFIX = "dashboard-auth."
+
+
+def _const_eq(a: str, b: str) -> bool:
+    """Constant-time compare that never matches an empty secret.
+
+    ``secrets.compare_digest("", "")`` is True — a footgun for the
+    fail-closed modes below, where the empty secret must deny everything.
+    """
+    return bool(b) and secrets.compare_digest(a, b)
+
+
+def _ws_protocol_matches(proto: str) -> bool:
+    """True when a negotiated/offered subprotocol carries a valid credential.
+
+    The SPA negotiates "dashboard-auth.<rng>" (bootstrap or real token) as
+    the WS subprotocol — the browser API cannot set request headers. Only
+    values under exactly this prefix are ever compared, and the compare is
+    constant-time, so an attacker probing the handshake recovers nothing.
+    """
+    if not proto.startswith(_WS_AUTH_PROTOCOL_PREFIX):
+        return False
+    candidate = proto[len(_WS_AUTH_PROTOCOL_PREFIX):]
+    return _const_eq(candidate, _AUTH_BOOTSTRAP_TOKEN) or _const_eq(
+        candidate, DASHBOARD_TOKEN)
+
+
+def _ws_subprotocol_ok(request_headers: dict) -> bool:
+    """HTTP-layer check of the Sec-WebSocket-Protocol header (upgrade gate).
+
+    Mirrors _auth_ok: only the exact token is compared, in constant time.
+    The client may offer several protocols comma-separated; each offer is
+    checked, but never logged.
+    """
+    if not DASHBOARD_AUTH or not DASHBOARD_TOKEN:
+        return False
+    value = ""
+    for key, val in (request_headers or {}).items():
+        if str(key).lower() == "sec-websocket-protocol":
+            value = val
+            break
+    return any(
+        _ws_protocol_matches(proto.strip())
+        for proto in value.split(",") if proto.strip()
+    )
+
+
+def _select_ws_subprotocol(client_subprotocols, server_subprotocols=None):
+    """websockets `select_subprotocol` callback — echo an authenticating offer.
+
+    Must return one of the protocols the client actually offered (the
+    library aborts the handshake if it returns anything else) or None to
+    negotiate no subprotocol. Auth-off servers return None for everyone,
+    preserving the pre-auth behavior exactly.
+    """
+    for offered in client_subprotocols or []:
+        if _ws_protocol_matches(offered):
+            return offered
+    return None
 
 
 def _upgrade_rejected_headers(reason: str):
@@ -659,13 +734,26 @@ async def http_handler(path, request_headers):
     # handshake would let an unauthenticated client time the close frame to
     # recover DASHBOARD_TOKEN byte-by-byte (see _auth_ok). With auth OFF the
     # upgrade is passed through for ws_handler.
+    #
+    # The browser WebSocket API cannot set an Authorization header, so the
+    # SPA carries the bootstrap token in the Sec-WebSocket-Protocol field
+    # ("dashboard-auth.<rng>") — never in the URL, so it cannot leak into
+    # access logs or browser history. _ws_subprotocol_ok mirrors _auth_ok:
+    # only the selected subprotocol is compared, in constant time.
     upgrade = request_headers.get("Upgrade", "").lower()
     if upgrade == "websocket":
         if not DASHBOARD_AUTH:
             return None
-        if _auth_ok(request_headers):
-            return None
-        return _upgrade_rejected_headers("unauthorized")
+        # A credentialed connection carries exactly ONE credential. The
+        # subprotocol offer must authenticate even when the header does:
+        # the client-side SPA refuses any handshake whose echo is missing
+        # (ws.protocol empty), so accepting a header-only connection would
+        # leave the socket half-trusted on both ends. _ws_subprotocol_ok
+        # returns False when auth is off or the offer is bogus, keeping
+        # auth-off pass-through intact.
+        if not _ws_subprotocol_ok(request_headers):
+            return _upgrade_rejected_headers("unauthorized")
+        return None
 
     # CORS preflight — websockets ≥12 discards the request-line method, so
     # `:method` is never populated. `Access-Control-Request-Method` is present
@@ -675,7 +763,61 @@ async def http_handler(path, request_headers):
     if request_headers.get("access-control-request-method"):
         return (204, _CORS_HEADERS, b"")
 
-    # Auth gate: protect REST API + frontend when enabled
+    # Auth gate: protect REST API when enabled. The SPA, with auth on, first
+    # fetches /api/token (constant-time check against DASHBOARD_TOKEN) — that
+    # one endpoint plus the static UI are intentionally served before the
+    # gate so the page can bootstrap and then authenticate itself. The bearer
+    # token the SPA sends on every API/WS request is a per-process random,
+    # never the real DASHBOARD_TOKEN.
+    if (path == "/" or not path.startswith("/api/")) and FRONTEND_INDEX.exists():
+        # Static frontend — served to any client that can reach the server; a
+        # request to "/api/..." that is NOT a static file falls through to the
+        # API/auth gate below.
+        if path == "/":
+            return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS],
+                    FRONTEND_INDEX.read_bytes())
+        requested = path.lstrip("/")
+        # Path traversal guard: `lstrip("/")` keeps any "../" components, and
+        # Path.exists()/read_bytes() resolve them at the OS level, so an
+        # unresolved `FRONTEND_DIST / "../.env"` would serve arbitrary files.
+        # Resolve first, then require the target to stay under dist/.
+        file_path = (FRONTEND_DIST / requested).resolve()
+        dist_root = FRONTEND_DIST.resolve()
+        if file_path.exists() and file_path.is_file() and file_path.is_relative_to(dist_root):
+            ext = file_path.suffix
+            ctype = MIME_TYPES.get(ext, "application/octet-stream")
+            data = file_path.read_bytes()
+            return (200, [("Content-Type", ctype), *_SECURITY_HEADERS], data)
+        return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS],
+                FRONTEND_INDEX.read_bytes())
+
+    # Same-origin bootstrap: the SPA needs a bearer it can actually use, so
+    # serve a per-process random via /api/token. The endpoint sits BEFORE the
+    # auth gate on purpose: only clients who can already reach the server and
+    # load the page (loopback / network / reverse proxy is the real gate) can
+    # read the RNG, and the page performs no authenticated work without it.
+    # The RNG is never the real DASHBOARD_TOKEN and is regenerated each start.
+    if path.startswith("/api/token"):
+        # Fail-closed: with auth on but no token configured, never issue.
+        if not (DASHBOARD_AUTH and DASHBOARD_TOKEN):
+            return (401, [("Content-Type", "application/json"), *_CORS_HEADERS],
+                    json.dumps({"error": "unauthorized"}).encode())
+        # ?token=<real> refreshes after a server restart: the SPA re-boots
+        # with the real token once. On success ROTATE the per-process
+        # bootstrap, so any bootstrap stolen before the restart dies
+        # immediately (the pre-restart RNG is never usable again). The real
+        # token is compared in constant time and never logged.
+        if "?" in path:
+            for part in path.split("?")[1].split("&"):
+                if part.startswith("token="):
+                    presented = parse.unquote(part[len("token="):])
+                    if secrets.compare_digest(presented, DASHBOARD_TOKEN):
+                        global _AUTH_BOOTSTRAP_TOKEN
+                        _AUTH_BOOTSTRAP_TOKEN = secrets.token_urlsafe(16)
+        body = json.dumps({"data": {"token": _AUTH_BOOTSTRAP_TOKEN}}).encode()
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
+
+    # Auth gate: protect REST API when enabled.
     if DASHBOARD_AUTH and not _auth_ok(request_headers):
         return (401, [("Content-Type", "application/json"), *_CORS_HEADERS],
                 json.dumps({"error": "unauthorized"}).encode())
@@ -775,26 +917,6 @@ async def http_handler(path, request_headers):
         body = json.dumps({"data": get_trend(range_key)}).encode()
         return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
-    # Serve React built frontend or assets
-    if FRONTEND_INDEX.exists():
-        if path == "/":
-            return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS],
-                    FRONTEND_INDEX.read_bytes())
-        requested = path.lstrip("/")
-        # Path traversal guard: `lstrip("/")` keeps any "../" components, and
-        # Path.exists()/read_bytes() resolve them at the OS level, so an
-        # unresolved `FRONTEND_DIST / "../.env"` would serve arbitrary files.
-        # Resolve first, then require the target to stay under dist/.
-        file_path = (FRONTEND_DIST / requested).resolve()
-        dist_root = FRONTEND_DIST.resolve()
-        if file_path.exists() and file_path.is_file() and file_path.is_relative_to(dist_root):
-            ext = file_path.suffix
-            ctype = MIME_TYPES.get(ext, "application/octet-stream")
-            data = file_path.read_bytes()
-            return (200, [("Content-Type", ctype), *_SECURITY_HEADERS], data)
-        return (200, [("Content-Type", "text/html"), *_SECURITY_HEADERS],
-                FRONTEND_INDEX.read_bytes())
-
     # Fallback: serve the old HTML directly (legacy)
     old_html = pathlib.Path(__file__).parent / "realtime_dashboard.html"
     if path == "/":
@@ -820,6 +942,17 @@ async def main():
     async with serve(
         ws_handler, WS_HOST, WS_PORT,
         process_request=http_handler,
+        # SPA subprotocol auth for the WebSocket handshake. The websockets
+        # lib only invokes our select_subprotocol callback when
+        # subprotocols= is non-empty (all paths since v12), so declare the
+        # dashboard-auth family as the only negotiable protocol here. On the
+        # post-v16 ASGI path the lib validates the callback's return against
+        # this list itself (a mismatch aborts the handshake); the callback
+        # echoes only offers carrying a valid credential — bogus offers
+        # resolve to None and the handshake continues WITHOUT the
+        # subprotocol, which the SPA rejects clientside via ws.protocol.
+        subprotocols=[_WS_AUTH_PROTOCOL_PREFIX + "*"],
+        select_subprotocol=_select_ws_subprotocol,
         # Chat frames are tiny JSON; 64 KB caps oversized-frame abuse
         # (default is 1 MB) without affecting any legit message.
         max_size=64 * 1024,

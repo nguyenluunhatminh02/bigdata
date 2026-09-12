@@ -367,3 +367,62 @@ Remaining open user decisions: docker.yml delete-vs-fix (chose fix),
 youtube_report.html / dashboard-rescored.png (gitignored artifacts — kept
 on disk), user-owned untracked files (new-ui-snapshot.md, scripts/DEMO-
 TESTCASES.md, scripts/demo_server.py) — NOT deleted.
+
+
+## Phase 8a: WS subprotocol auth (DONE — 2026-09-12)
+
+### What (user chose "Verify + commit luôn")
+Close the Phase-5 known-not-fixed "SPA WS chat unusable when auth on": the
+browser cannot set `Authorization` headers, so the token now rides the
+`Sec-WebSocket-Protocol` OFFER (`dashboard-auth.<rng>`). Server echoes only
+matching offers. Token never appears in URL/query — also survives WS proxies
+that log paths (the query-param scheme did not).
+
+### Design (RFC 6455 subprotocol auth)
+- `_ws_protocol_matches`/`_ws_subprotocol_ok`: constant-time (`secrets.compare_digest`,
+  `_const_eq` rejects empty so `compare_digest("","")==True` can't pass).
+- STRICT contract (closes the half-trusted-socket class): every connection
+  MUST negotiate the subprotocol. `http_handler` upgrade branch returns 401
+  at the HTTP layer for any WS request without a valid offer (header-only
+  clients refused); `ws_handler` re-checks the echoed `ws.subprotocol`.
+- `/api/token?token=<real>` now ROTATES `_AUTH_BOOTSTRAP_TOKEN` — killed the
+  write-only `_bootstrap_issued` flag that never actually rotated (a stolen
+  pre-restart bootstrap would have stayed valid forever). Old bootstrap dies
+  at the instant the real token is presented.
+- Caveat: already-open sockets survive rotation until disconnect (no
+  per-message re-auth) — documented, accepted.
+
+### Critical discovery (adversarial verify, 6-agent workflow)
+websockets 16.1.1 legacy path (the deployed `from websockets.server import
+serve`): `subprotocols=['dashboard-auth.*']` is treated LITERALLY (no glob);
+the legacy `select_subprotocol` callback's return is used VERBATIM with no
+validation; the callback fires only when client offers AND
+`available_subprotocols` are non-empty. The OR-gate (`_auth_ok` or
+`_ws_subprotocol_ok`) allowed a header-credentialed client to land a socket
+with NO echoed subprotocol → eliminated by the strict gate above.
+
+### Verification (all green)
+- Full suite: **350 passed / 8 skipped** (was 338). security **44/44** (was
+  34; +TestBootstrapRotation ×3, +gate/subprotocol tests). integration
+  **15/15** (was 13; +`test_ws_subprotocol_handshake`, +`test_ws_no_subprotocol_rejected_at_gate`).
+- Pair-order isolation re-verified: [security, integration] AND
+  [integration, security] both 59 passed.
+- Frontend: `tsc -b` clean (via project tsc at ~/khongbiet/node_modules — the
+  frontend's own node_modules has no tsc/vite; user `.npmrc bin-links=false`).
+- Live wire checks: valid offer → 101; no offer → 401 (app gate); wrong offer
+  / wrong token → 401; `[wrong, valid, other]` → 101 (echo picks valid);
+  no-offer + valid bearer → 400 (lib-level, unreachable under strict gate).
+
+### NOT verified ([blocked] — honest)
+- Frontend bundle NOT rebuilt: dist/ predates these changes (tsc -b clean is
+  only type-checking). Run `npm run build` in src/dashboard/frontend/ before
+  serving the new auth flow (needs vite available; not this session).
+- No live browser client check of the `ws.protocol` onopen gate (the same
+  wire path is covered by the integration socket tests).
+
+### Commit
+`feat(security): WS subprotocol handshake auth + bootstrap token rotation`
+— realtime_server.py, useWebSocket.ts (+ required auth.ts), test_security.py,
+test_integration_app.py, STATUS.md, deep-budget files, .gitignore
+(+`*.tsbuildinfo` — the Phase-8-deleted build artifact was recreated by this
+session's `tsc -b` run and removed again).

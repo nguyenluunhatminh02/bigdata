@@ -36,6 +36,7 @@ data/*
 # Node
 node_modules/
 npm-debug.log*
+*.tsbuildinfo
 
 # IDE
 .idea/
