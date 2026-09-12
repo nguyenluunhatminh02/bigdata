@@ -478,10 +478,15 @@ def _chat_limited(ws) -> bool:
 
 def _try_crawl_slot() -> bool:
     """Global 1-concurrent-keyword-crawl cap (rate-limit abuse of 'crawl X').
+
+    Callers run on the single-threaded asyncio loop, so check-and-set is
+    atomic; `>=` closes the exact-boundary window where two bursts on the
+    same wall-clock second could both acquire the slot.
     """
-    if _crawl_slots[0] > time.time():
+    now = time.time()
+    if _crawl_slots[0] >= now:
         return False
-    _crawl_slots[0] = time.time() + 60.0  # one slot, refills after 60s
+    _crawl_slots[0] = now + 60.0  # one slot, refills after 60s
     return True
 
 

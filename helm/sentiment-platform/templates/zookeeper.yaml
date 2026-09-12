@@ -1,0 +1,89 @@
+# ── Zookeeper ───────────────────────────────────────────────────────────────
+{{- if .Values.zookeeper.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: zookeeper
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: zookeeper
+    component: messaging
+    {{- include "sentiment.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  ports:
+    - name: client
+      port: {{ .Values.zookeeper.clientPort }}
+      targetPort: {{ .Values.zookeeper.clientPort }}
+    - name: peer
+      port: 2888
+      targetPort: 2888
+    - name: leader
+      port: 3888
+      targetPort: 3888
+  selector:
+    app: zookeeper
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: zookeeper
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: zookeeper
+    component: messaging
+    {{- include "sentiment.labels" . | nindent 4 }}
+spec:
+  serviceName: zookeeper
+  replicas: {{ .Values.zookeeper.replicas }}
+  selector:
+    matchLabels:
+      app: zookeeper
+  template:
+    metadata:
+      labels:
+        app: zookeeper
+        component: messaging
+    spec:
+      containers:
+        - name: zookeeper
+          image: {{ .Values.zookeeper.image }}
+          ports:
+            - containerPort: {{ .Values.zookeeper.clientPort }}
+              name: client
+            - containerPort: 2888
+              name: peer
+            - containerPort: 3888
+              name: leader
+          env:
+            - name: ZOOKEEPER_CLIENT_PORT
+              value: {{ .Values.zookeeper.clientPort | quote }}
+            - name: ZOOKEEPER_TICK_TIME
+              value: {{ .Values.zookeeper.tickTime | quote }}
+          resources:
+            requests: {{- toYaml .Values.zookeeper.resources.requests | nindent 14 }}
+            limits: {{- toYaml .Values.zookeeper.resources.limits | nindent 14 }}
+          livenessProbe:
+            exec:
+              command: ["nc", "-z", "localhost", {{ .Values.zookeeper.clientPort | quote }}]
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: ["nc", "-z", "localhost", {{ .Values.zookeeper.clientPort | quote }}]
+            initialDelaySeconds: 15
+            periodSeconds: 5
+  {{- if .Values.zookeeper.storage }}
+  volumeClaimTemplates:
+    - metadata:
+        name: zookeeper-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.zookeeper.storageClass }}
+        storageClassName: {{ .Values.zookeeper.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.zookeeper.storage | quote }}
+  {{- end }}
+{{- end }}

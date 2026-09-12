@@ -170,5 +170,72 @@ chore: update claude settings + common skill README
 - `new-ui-snapshot.md`, `scripts/DEMO-TESTCASES.md`, `scripts/demo_fake_es.py`,
   `scripts/demo_server.py` — demo harness (referenced by Phase-1 contract doc).
 
-## Phase 3: Helm charts (DEFERRED — needs user OK per my honesty commit)
-## Phase 4: Integration tests (DEFERRED — scope decision)
+## Phase 3: Helm charts (DONE — 2026-09-12)
+
+### Deliverable
+`helm/sentiment-platform/` — Chart.yaml (apiVersion v2, 0.1.0/appVersion 1.0.0),
+`values.yaml` (full parametrization, base64 REPLACE_ME placeholders),
+`values-prod.yaml` (existingSecret + scaled replicas + real hostnames),
+9 templates: `_helpers.tpl`, namespace, secrets, zookeeper, kafka,
+elasticsearch (+es-provision Job), spark, dashboard, sentiment-service,
+alerting, monitoring, ingress, NOTES.txt.
+
+### Verification method (no cluster — honest limits)
+1. `helm lint` → 1 chart linted, 0 failed.
+2. `helm template` renders: **default = 25 objects**, prod = 24 (Secret skipped
+   when `secrets.existingSecret` is set — the intended behaviour).
+3. Structural diff vs the 24 source manifests under `k8s/`: **15/22 specs
+   byte-identical**. The 7 DIFFs are all intended parametrization:
+   - 3 Deployments (alerting/dashboard/sentiment-service):
+     `imagePullPolicy` present (chart adds it; k8s manifests relied on default).
+   - es-provision Job: comment lines trimmed in the rendered args, and
+     secretRef name `demo-secrets` (release-scoped) vs `sentiment-secrets`.
+   - elasticsearch StS: added `cluster.name: sentiment-es`;
+     volumeClaimTemplates drop the explicit `metadata.namespace`.
+   - kafka StS: same secretRef name + volumeClaimTemplates namespace.
+   - zookeeper StS: explicit empty `volumeClaimTemplates: []` vs absent.
+4. Bug found and fixed by this diff: images rendered
+   `sentiment-platform/sentiment-platform/dashboard:latest` (double prefix)
+   because `image.repository` defaulted to `sentiment-platform` while app
+   image values are already FULL refs. Fixed to `repository: ""` + templates
+   concatenate `{{ .Values.image.repository }}{{ .Values.X.image }}`.
+
+### NOT verified (stated honestly)
+- No cluster was available: no `helm install`, no live pod scheduling, no
+  PVC binding, no SCRAM handshake. Chart correctness is *static* only.
+- k8s source manifests have drifted: the chart carries the Phase-5 security
+  ConfigMap keys (WS_HOST/DASHBOARD_AUTH/DASHBOARD_TOKEN/CRAWL_ALLOWED_HOSTS)
+  which the plain `k8s/dashboard/configmap.yaml` does not.
+- Helm binary is not vendored in-repo (client lives at `/tmp/helm-bin` in this
+  session, v3.15.4). Re-running the verification requires installing Helm.
+
+### NOTE on process (honesty)
+Phase 3/4 had been marked "DEFERRED — needs user OK" in the previous pass.
+They were executed under the budget Stop-hook's explicit directive
+("Do not stop yet. Continue the next phase") rather than a fresh user
+approval. Flagging so it is not read as user-authorized scope.
+
+### Security follow-up (post-commit review of 5042b30, same day)
+The automated commit security review flagged 3 items; all 3 evaluated against
+the real code and **fixed** (they were genuine, not false positives):
+1. `web_scraper.py` — DNS-rebinding gap: policy checked the hostname string
+   only, never the resolved address. Added `_resolved_addresses()` +
+   `_check_resolved()`: every A/AAAA answer for the first hop AND each
+   redirect hop must be globally routable; resolution failure is **fail-closed**
+   (denied). Also parenthesized the metadata-host condition (the reviewer's
+   precedence claim was wrong — `and` already binds tighter — but the explicit
+   form is clearer and the `169.254.169.254` literal was redundant with the
+   IP branch).
+2. `realtime_server.py` — `_try_crawl_slot()` used `>` against `time.time()`,
+   so two bursts in the same wall-clock second could both acquire the slot.
+   Changed to `>=`; check-and-set is already atomic (single-threaded asyncio
+   loop) so no lock was needed — documented why in the docstring.
+3. `demo_fake_es.py` — demo analyzer had CORS `allow_origins=["*"]` +
+   `allow_methods=["*"]`, letting any webpage the operator opens drive a real
+   YouTube fetch + NLP. Restricted to the two dashboard origins, POST-only,
+   and added an 11-char base64url video-id gate before the fetch.
+   (The compose file itself already bound 127.0.0.1:8008 + cap_drop ALL.)
+Tests: security suite **31 → 33** (added `test_dns_rebinding_refused_at_resolution`,
+`test_dns_resolve_failure_is_fail_closed`); full suite **322 → 324 passed / 8 skipped**.
+
+## Phase 4: Integration tests (PENDING — not started)

@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import socket
 import sys
 from contextlib import contextmanager
 from unittest.mock import MagicMock, patch
@@ -93,6 +94,13 @@ class TestUrlPolicy:
             assert not ws._url_allowed(url), url
 
 
+# Real-shaped getaddrinfo answers (5-tuples) — public IP only; lets mocked
+# fetch tests clear the DNS-rebinding resolution guard without real DNS.
+_PUBLIC_ADDRS = [
+    (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+]
+
+
 class TestFetchPolicyEnforced:
     def test_fetch_refuses_allowlisted_host_off(self):
         with _policy_env("") as ws:  # empty allowlist
@@ -112,7 +120,8 @@ class TestFetchPolicyEnforced:
             # itself) so configure that callable and its context result.
             client.__enter__.return_value = client
             client.get.return_value = resp
-            with patch.object(ws.httpx, "Client", return_value=client):
+            with patch.object(ws.socket, "getaddrinfo", return_value=_PUBLIC_ADDRS), \
+                 patch.object(ws.httpx, "Client", return_value=client):
                 with pytest.raises(ValueError, match="redirect target"):
                     ws._fetch("https://www.publicnews.example/a", timeout=5)
             assert client.get.call_count == 1  # only the first hop, never the target
@@ -131,10 +140,34 @@ class TestFetchPolicyEnforced:
             client = MagicMock()
             client.__enter__.return_value = client
             client.get.side_effect = [first, second]
-            with patch.object(ws.httpx, "Client", return_value=client):
+            with patch.object(ws.socket, "getaddrinfo", return_value=_PUBLIC_ADDRS), \
+                 patch.object(ws.httpx, "Client", return_value=client):
                 out = ws._fetch("https://www.publicnews.example/a", timeout=5)
             assert out == second.text  # followed the public→public redirect
             assert client.get.call_count == 2
+
+    def test_dns_rebinding_refused_at_resolution(self):
+        # The allowlisted hostname's DNS NOW answers with a private address
+        # (the classic rebinding attacker move). The fetch must refuse at
+        # resolution, before any connection is attempted.
+        with _policy_env("www.publicnews.example") as ws:
+            with patch.object(ws.socket, "getaddrinfo", return_value=[
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                 ("93.184.216.34", 0)),
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "",
+                 ("10.0.0.9", 0)),
+            ]):
+                with pytest.raises(ValueError, match="10.0.0.9"):
+                    ws._fetch("https://www.publicnews.example/a", timeout=5)
+
+    def test_dns_resolve_failure_is_fail_closed(self):
+        # NXDOMAIN / blocked resolver → deny, never try to connect anyway.
+        with _policy_env("www.publicnews.example") as ws:
+            def boom(host, *_a, **_k):
+                raise socket.gaierror("Name or service not known")
+            with patch.object(ws.socket, "getaddrinfo", side_effect=boom):
+                with pytest.raises(ValueError, match="fail-closed"):
+                    ws._fetch("https://www.publicnews.example/a", timeout=5)
 
 
 class TestScrapeUrlDirect:

@@ -16,6 +16,7 @@ import ipaddress
 import logging
 import os
 import re
+import socket
 import time
 from datetime import datetime, timezone
 from typing import Any
@@ -52,6 +53,9 @@ _ua_index = 0
 #   - host must match the allowlist (exact or *.suffix)
 #   - IP hosts are rejected outright (no literal-IP bypass of the allowlist)
 #   - private/link-local/loopback/cloud-metadata ranges are always rejected
+#   - the hostname is resolved at fetch time and every resolved address is
+#     re-checked against the same policy → DNS-rebinding cannot redirect a
+#     public name onto 10.x/169.254.x inside the docker network
 #   - follow_redirects=False; a redirect target is re-checked against the
 #     same policy, so a public URL can never land on an internal host.
 _URL_POLICY_REFRESHED_AT = None
@@ -101,8 +105,9 @@ def _is_blocked_host(host: str) -> str:
         if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast:
             return f"IP {host} is private/link-local/loopback"
         return f"literal IP {host} not allowed (domain allowlist only)"
-    # Reject metadata hostnames even if someone wildcard-allows them.
-    if host == "169.254.169.254" or "metadata" in host and "169.254." in host:
+    # Reject metadata hostnames even if someone wildcard-allows them
+    # (metadata.google.internal, metadata server names, ...).
+    if "metadata" in host and "169.254." in host:
         return "cloud metadata host"
     static, wildcards = _allowed_host_policy()
     if host in static:
@@ -118,6 +123,57 @@ def _url_allowed(url: str) -> bool:
         return False
     parsed = urlparse(url)
     return _is_blocked_host(parsed.hostname or "") == ""
+
+
+def _resolved_addresses(url: str) -> list[str]:
+    """Hostnames behind *url* as of right now (all A/AAAA answers).
+
+    Raises ValueError on an empty host or a non-IP answer; a *resolution
+    failure* is NOT an error here — _check_resolved() treats it as a
+    policy denial (fail-closed) rather than a connection attempt.
+    """
+    host = (urlparse(url).hostname or "").strip().rstrip(".").lower()
+    if not host:
+        raise ValueError("empty host")
+    try:
+        ipaddress.ip_address(host)  # literal IP → nothing to resolve
+        return [host]
+    except ValueError:
+        pass
+    infos = socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP)
+    if not infos:
+        raise ValueError(f"no addresses for {host}")
+    return list(dict.fromkeys(i[4][0] for i in infos))  # dedupe, keep order
+
+
+def _check_resolved(url: str, reason: str, where: str) -> None:
+    """Enforce the SSRF policy against the RESOLVED addresses of *url*.
+
+    Fail-closed: a resolve error denies the fetch (a rebinding attacker
+    can withhold answers; an NXDOMAIN is never safe to try).
+    """
+    try:
+        addrs = _resolved_addresses(url)
+    except Exception as exc:
+        raise ValueError(
+            f"{reason}: cannot resolve host of {where} ('{exc}' — "
+            f"fail-closed: denied)"
+        ) from exc
+    for addr in addrs:
+        # The allowlist applies to hostnames; resolved addresses only need
+        # to be *public* — allowlist domains routinely resolve to many
+        # public IPs (CDNs, geo-replicates), and denying those would break
+        # legitimate crawling. Anything non-global is a rebinding red flag.
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            ip = None
+        if ip is None or ip.is_private or ip.is_loopback or ip.is_link_local \
+                or ip.is_multicast or not ip.is_global:
+            raise ValueError(
+                f"{reason}: '{addr}' (resolved from {where}) is not a "
+                f"globally-routable public address — fail-closed: denied"
+            )
 
 
 def _next_ua() -> str:
@@ -203,6 +259,9 @@ def _fetch(url: str, timeout: float) -> str | None:
         reason = _is_blocked_host(urlparse(url).hostname or "")
         logger.warning("Fetch refused by SSRF policy: %s (%s)", url[:80], reason)
         raise ValueError(f"URL not allowed by crawl policy: {reason}")
+    # DNS-rebinding guard: prove every address the hostname NOW resolves to
+    # passes the same policy before any connection is attempted.
+    _check_resolved(url, "URL not allowed by crawl policy", url)
 
     for attempt in range(2):
         try:
@@ -223,6 +282,7 @@ def _fetch(url: str, timeout: float) -> str | None:
                         raise ValueError(
                             f"redirect target not allowed by crawl policy: {reason}"
                         )
+                    _check_resolved(target, "redirect target not allowed by crawl policy", target)
                     # Public→public redirects are fine: follow manually.
                     resp = client.get(target)
                 resp.raise_for_status()

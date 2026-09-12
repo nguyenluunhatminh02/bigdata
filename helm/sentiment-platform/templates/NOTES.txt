@@ -1,0 +1,24 @@
+Big Data Sentiment Analysis Platform has been installed (or upgraded).
+
+Security contract reminders:
+  * THIS HELM DEFAULT SHIPS WITH PLACEHOLDER SECRETS (base64 "REPLACE_ME") —
+    exactly like k8s/secret.yaml. NEVER deploy with them.
+    Create a real secret first, then:
+        helm upgrade {{ .Release.Name }} . \
+          --set secrets.existingSecret=my-real-secret
+
+  * Kafka uses SCRAM-SHA-512 on all listeners (security contract). The JAAS
+    secret key is "kafka-jaas.conf".
+  * Elasticsearch runs with xpack.security.enabled=true; the es-provision
+    Job creates the app role/user (es_app) once ES is Ready.
+  * Dashboard: DASHBOARD_AUTH={{ .Values.dashboard.auth }} and
+    CRAWL_ALLOWED_HOSTS="{{ .Values.dashboard.crawlAllowedHosts }}" — with an
+    empty allowlist, chat "scrape"/"crawl" refuse every URL (SSRF guard).
+
+To verify:
+    kubectl -n {{ .Values.namespace.name }} get pods
+    kubectl -n {{ .Values.namespace.name }} get sts,deploy,svc,jobs
+
+Components: Kafka+ZK (messaging) · Elasticsearch (storage) · Spark master/worker
+(datapath) · sentiment-service (NLP, x2) · dashboard (SPA/API/WS) · alerting ·
+Prometheus/Grafana (monitoring) · ingress ({{ .Values.ingress.host }}, ...)

@@ -1,0 +1,120 @@
+# ── Kafka (SCRAM-SHA-512 + Authorizer) ──────────────────────────────────────
+{{- if .Values.kafka.enabled }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: kafka
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: kafka
+    component: messaging
+    {{- include "sentiment.labels" . | nindent 4 }}
+spec:
+  clusterIP: None
+  ports:
+    - name: internal
+      port: 9092
+      targetPort: 9092
+    - name: cluster
+      port: 29092
+      targetPort: 29092
+  selector:
+    app: kafka
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kafka
+  namespace: {{ .Values.namespace.name }}
+  labels:
+    app: kafka
+    component: messaging
+    {{- include "sentiment.labels" . | nindent 4 }}
+spec:
+  serviceName: kafka
+  replicas: {{ .Values.kafka.replicas }}
+  selector:
+    matchLabels:
+      app: kafka
+  template:
+    metadata:
+      labels:
+        app: kafka
+        component: messaging
+    spec:
+      volumes:
+        - name: kafka-jaas
+          secret:
+            secretName: {{ include "sentiment.secretName" . }}
+            items:
+              - key: kafka-jaas.conf
+                path: kafka-jaas.conf
+      containers:
+        - name: kafka
+          image: {{ .Values.kafka.image }}
+          ports:
+            - containerPort: 9092
+              name: internal
+            - containerPort: 29092
+              name: cluster
+          env:
+            - name: KAFKA_BROKER_ID
+              value: "1"
+            - name: KAFKA_ZOOKEEPER_CONNECT
+              value: "zookeeper:2181"
+            - name: KAFKA_ADVERTISED_LISTENERS
+              value: {{ .Values.kafka.advertisedListeners | quote }}
+            - name: KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
+              value: {{ .Values.kafka.listenerSecurityProtocolMap | quote }}
+            - name: KAFKA_INTER_BROKER_LISTENER_NAME
+              value: {{ .Values.kafka.interBrokerListenerName | quote }}
+            - name: KAFKA_SASL_ENABLED_MECHANISMS
+              value: {{ .Values.kafka.saslEnabledMechanisms | quote }}
+            - name: KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL
+              value: {{ .Values.kafka.saslMechanismInterBroker | quote }}
+            - name: KAFKA_AUTHORIZER_CLASS_NAME
+              value: {{ .Values.kafka.authorizerClassName | quote }}
+            - name: KAFKA_SUPER_USERS
+              value: {{ .Values.kafka.superUsers | quote }}
+            - name: KAFKA_OPTS
+              value: "-Djava.security.auth.login.config={{ .Values.kafka.jaasMountPath }}"
+            - name: KAFKA_LOG_RETENTION_HOURS
+              value: {{ .Values.kafka.retentionHours | quote }}
+            - name: KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR
+              value: {{ .Values.kafka.offsetsReplicationFactor | quote }}
+            - name: KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR
+              value: {{ .Values.kafka.transactionStateLogReplicationFactor | quote }}
+            - name: KAFKA_TRANSACTION_STATE_LOG_MIN_ISR
+              value: {{ .Values.kafka.transactionStateLogMinIsr | quote }}
+          resources:
+            requests: {{- toYaml .Values.kafka.resources.requests | nindent 14 }}
+            limits: {{- toYaml .Values.kafka.resources.limits | nindent 14 }}
+          volumeMounts:
+            - name: kafka-data
+              mountPath: /var/lib/kafka/data
+            - name: kafka-jaas
+              mountPath: {{ .Values.kafka.jaasMountPath }}
+              subPath: kafka-jaas.conf
+              readOnly: true
+          livenessProbe:
+            exec:
+              command: ["nc", "-z", "localhost", "9092"]
+            initialDelaySeconds: 45
+            periodSeconds: 10
+          readinessProbe:
+            exec:
+              command: ["nc", "-z", "localhost", "9092"]
+            initialDelaySeconds: 30
+            periodSeconds: 5
+  volumeClaimTemplates:
+    - metadata:
+        name: kafka-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.kafka.storageClass }}
+        storageClassName: {{ .Values.kafka.storageClass | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.kafka.storage | quote }}
+{{- end }}
