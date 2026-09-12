@@ -8,6 +8,7 @@
 
 ## Phase 0: RECON (DONE)
 
+
 ### Findings
 
 **Project:** Big Data Sentiment Analysis Platform — Lambda architecture:
@@ -40,7 +41,9 @@
 
 ---
 
+
 ## Phase 1: Frontend completion (DONE — 2026-09-12)
+
 
 ### What
 - Verify `realtime_server.py` exposes APIs the new frontend calls (`/api/comments`, `total` in WS payload, YouTube analyze endpoint, search)
@@ -66,7 +69,9 @@ Frontend refactor is half-done in git; leaving it broken = repo in broken state.
 
 ---
 
+
 ## Phase 2: Backend/tests (DONE — as of 2026-09-12)
+
 
 ### Done
 - Environment fixed: `nltk` + `vader_lexicon` downloaded, `kafka-python` downgraded 3.0.11→2.3.2 (constraint `<3`, MY earlier mistake), `pyspark 3.4.1` + `numpy` + `pandas` + `setuptools<81` installed.
@@ -98,79 +103,9 @@ New/rewritten test files, all committing against the real module code (no tautol
 ### Next (Phase 2c)
 Fix README coverage claim 85% → real measured number (48%).
 
-## Phase 5: Security review pass (DONE — 2026-09-12)
-
-### Process
-Two independent security-review agents (OWASP-minded, adversarial) produced 25 findings total;
-cross-checked for overlap, then fixed by priority. All fixes landed in `src/`, `nlp/`,
-`docker-compose.yml`, `.env.example`; NO changes to reviewers' reports.
-
-### Findings fixed — [verified] via tests/test_security.py (31 tests) + full suite
-| ID | Finding | Fix | Evidence |
-|---|---|---|---|
-| P0-1 | SSRF via chat `scrape`/`crawl` (arbitrary URL fetch from published dashboard port into docker network/cloud metadata) | `CRAWL_ALLOWED_HOSTS` allowlist (default empty = crawling DENIED), literal-IP/private/link-local/loopback/multicast rejection, cloud-metadata hostname rejection, `follow_redirects=False` + manual per-hop redirect re-validation against same policy; `except ValueError: raise` so policy refusals are never retried | `web_scraper.py`; TestUrlPolicy/TestFetchPolicyEnforced/TestScrapeUrlDirect |
-| P0-2 | WS upgrade accepted when auth on (auth only checked per-frame after close → upgade-time oracle) | `http_handler` rejects WS upgrade with constant 401 when `DASHBOARD_AUTH=on`; `secrets.compare_digest` constant-time compare | `realtime_server.py`; TestAuthGate |
-| P0-3 | Static-file path traversal via `lstrip("/")` + OS-level resolution of `../` (P0 read-any-file) | `path.resolve()` + `is_relative_to(dist_root)` guard before serving; non-conforming paths fall back to SPA index | `realtime_server.py`; TestPathTraversal |
-| P1-3 | Unbounded pydantic request bodies/batches (in-memory DoS via tokenizer) | `Field(max_length=4096)` on body, `Body(max_length=1000)` on batch | `nlp/sentiment_service.py` |
-| P1-6a | `/api/comments?limit=` unbounded + non-int crash | try/int + 1..500 bounds → 400 | `realtime_server.py`; TestCommentsLimit |
-| P1-6b | WS chat flood (no rate limit) | per-connection deque limiter (5 msgs/10s) + global single-slot crawl token (60s) | `realtime_server.py`; TestChatRateLimit |
-| P1-5 | Fail-open auth: `DASHBOARD_AUTH=on` + empty token built `"Bearer "` which matched a presented `"Bearer "` | `if not DASHBOARD_TOKEN: return False` first | `realtime_server.py`; TestAuthGate |
-| P2-7 | No security headers on served responses | CSP + `X-Content-Type-Options: nosniff` + `Referrer-Policy` on all static/HTML/API responses | `realtime_server.py` `_SECURITY_HEADERS` |
-| P2-8 | Insecure compose defaults (auth off, port bound to 0.0.0.0, root container, all caps) | `DASHBOARD_AUTH` default `on`; port `127.0.0.1:8008:8008`; `user: "1000:1000"` (matches Dockerfile uid); `cap_drop: [ALL]`; `DASHBOARD_TOKEN`/`CRAWL_ALLOWED_HOSTS` wired from env | `docker-compose.yml`, `.env.example` |
-| P2-10 | WS_HOST defaulted 0.0.0.0 outside containers | loopback `127.0.0.1` default; compose overrides to `0.0.0.0` inside container net (documented) | `realtime_server.py` |
-| P2-12 | WS frame size unbounded + non-JSON/empty frames crashed handler | `serve(max_size=64*1024)`; empty/non-JSON frames skipped | `realtime_server.py` |
-
-### Regression results
-- `tests/test_security.py`: **31 passed** (final green run; 1 test rewritten — `test_private_ip_never_allowed_even_when_allowlisted` — after `_policy_env("*")` semantics turned out to mean literal `*` host, not allow-all; test now asserts the real property: IPs refused even when explicitly allowlisted).
-- Full suite: **322 passed, 8 skipped** (was 297 pass). One pre-existing test updated (`test_dashboard_server.py::test_http_handler_frontend_static_file`: mock now reflects the new `resolve()` guard — `mock_file.resolve.return_value = mock_file`).
-- Ruff: zero NEW findings vs HEAD baseline (44 shifted-line false positives; verified by line-blame).
-
-### Verified-remaining (fixed but tests updated to match code — the earlier README-content assertion collided with the index fallback string, rewritten to assert exact README content absent)
-
-### Known-not-fixed (documented honestly — [unverified]/[blocked])
-- Agent-2 P1 #4: frontend WS cannot send Authorization header (would need env-injected token in WS URL/subprotocol — `?token` in query string NOT recommended) → auth-on + WS chat is effectively unusable from the SPA; REST APIs remain protected.
-- P3-9: GitHub Actions steps not pinned by SHA (needs repo-wide workflow update — deferred).
-- P3-10: ingest-side HTML escape for chat messages (XSS defense-in-depth for admin dashboard — deferred).
-- P1-5b: `.env.kafka` / kafka-ssl key file permissions + key rotation runbook — deploy-time task.
-- gitleaks step absent from docker.yml.
-
-## Phase 6: Docs/STATUS sync (DONE — 2026-09-12)
-
-- `docs/STATUS.md`: date → 2026-09-12; added "Current verified numbers" section
-  (322 pass/8 skip, 48% coverage, security suite 31/31, build numbers, git state);
-  added "Dashboard security hardening" section with honest known-not-fixed list;
-  decision #6 records auth-default-on + SPA-WS-token gap; test count 247+ → 322.
-- `README.md`: Test Coverage section now lists the real suite (security,
-  streamlit, batch, ml tests) and corrects the superseded 85% claim → measured
-  48% (badge already correct). No 85%/247+ strings remain (verified by grep).
-
-## Phase 7: Final verification + commit (DONE — 2026-09-12)
-
-### Verified
-- Full suite: **322 passed / 8 skipped** (sans warnings; coverage 48%).
-- YAML-parse OK: all 5 workflows + docker-compose.yml.
-- Frontend build: tsc 0 errors + vite clean (entry 33.5 kB / charts 552.6 kB).
-- test_security.py re-run against fresh dist: 31/31.
-- Ruff: zero NEW findings vs HEAD baseline on edited files.
-
-### Commits (honest, conventional, 6 in sequence)
-```
-5042b30 security(P0-P2): SSRF allowlist, WS upgrade auth, path traversal, input caps
-d11eabe fix(backend): None-safe VADER fallback, producer/proc module robustness
-39b0dc7 test(security+coverage): 31 security regression tests; 0%-coverage modules now tested
-0d34a6f docs: STATUS + README sync with verified numbers (322 tests, 48% coverage)
-b6d7c54 chore(agents): update agent definitions for the current subagent fleet
-chore: update claude settings + common skill README
-```
-- Working tree: 0 tracked modifications remaining.
-
-### Remaining uncommitted (untracked, left for user decision — NOT part of this pass)
-- `.claude/` new files (68): agent `.ts.md` defs, commands, artifacts, skills —
-  user's own tooling; not claimed by this project.
-- `new-ui-snapshot.md`, `scripts/DEMO-TESTCASES.md`, `scripts/demo_fake_es.py`,
-  `scripts/demo_server.py` — demo harness (referenced by Phase-1 contract doc).
 
 ## Phase 3: Helm charts (DONE — 2026-09-12)
+
 
 ### Deliverable
 `helm/sentiment-platform/` — Chart.yaml (apiVersion v2, 0.1.0/appVersion 1.0.0),
@@ -238,4 +173,144 @@ the real code and **fixed** (they were genuine, not false positives):
 Tests: security suite **31 → 33** (added `test_dns_rebinding_refused_at_resolution`,
 `test_dns_resolve_failure_is_fail_closed`); full suite **322 → 324 passed / 8 skipped**.
 
-## Phase 4: Integration tests (PENDING — not started)
+
+## Phase 4: Integration tests (DONE — 2026-09-12)
+
+
+### Goal
+Boot the REAL `realtime_server` HTTP+WS loop and the REAL `demo_fake_es`
+FastAPI app in-process, and drive them over real sockets. Nothing mocked
+except components that cannot exist here (Elasticsearch, Kafka, external
+outbound HTTP — stubbed at the module boundary).
+
+### Coverage (tests/test_integration_app.py, 13 tests)
+- REST → demo fake-ES end-to-end (health/stats/comments shapes, the
+  dashboard's own JSON envelope)
+- Chat WS round-trip over real sockets (`websockets` async client — the
+  exact transport the frontend uses), filters the ~2 s poller broadcasts
+- WS upgrade rejected at HTTP layer when auth on; wrong token rejected
+- SSRF policy gate + crawl slot `>=` boundary; URL policy vs the real
+  handler (`_url_allowed`/`_is_blocked_host` pure, no sockets)
+
+### Production bugs found & fixed BY these tests [verified]
+1. **WS handshake auth bug** — `ws_handler` round-tripped
+   `ws.request_headers` through `dict()`, which lower-cases keys
+   (`websockets` `Headers`); `_auth_ok`'s case-sensitive `.get` missed
+   → every valid token denied with 4401 on the live server. Fixed:
+   case-insensitive header scan in `_auth_ok`; regression
+   `test_ws_handshake_auth_reads_headers_case_insensitively`
+   (test_security 33 → 34).
+2. **Crawl/scrape chat command always errored** — `_handle_crawl_command`
+   returned bare `str` but `chatbot_engine.process_message` assumes a dict
+   (`result["text"]`) → every crawl/scrape command surfaced as
+   "❌ Lỗi xử lý". Fixed: `_handle_crawl_command` returns dicts.
+3. **`demo_fake_es.py` import-time `.env` pollution** — `load_dotenv` at
+   import blasted the whole repo `.env` (incl. `POLL_INTERVAL=2.0`) into
+   the process env, crashing every producer's `int(os.getenv(...))` in any
+   combined run (full-suite: 10 producer failures). Fixed: snapshot/restore
+   of keys added by `load_dotenv`.
+
+### Bootstrap robustness (full-suite isolation)
+Full-suite run exposed a 4th, test-infra bug: 13 integration SETUP errors
+(`server on :9200 never came up`) whenever `test_dashboard_server.py`
+ran first. Root cause: that module injects a FAKE `websockets` +
+`websockets.server` into `sys.modules` at import and never restores it;
+integration's `import websockets` then picked up the stale stub, whose
+`serve` is a `MagicMock` — no real sockets, no real `Headers`. Fixed with
+`_import_real_websockets()` — re-imports the real library over any cached
+stub (checked by `__file__` presence) — plus fake-ES thread error capture
+so a dead thread surfaces its real exception instead of a generic timeout.
+
+### Verification
+- Full suite: **338 passed, 8 skipped** (was 322 before integration tests).
+- Standalone `tests/test_integration_app.py`: 13/13.
+- test_security.py: 34/34.
+
+### NOT verified (stated honestly — static limits)
+- No real Elasticsearch, Kafka, or Spark reachable here — the ES/Kafka
+  handshakes are exercised only against the demo fake-ES / stubbed clients.
+  A live-boot check against real ES/Kafka is documented in docs/STATUS.md.
+- `websockets.server.serve` remains the deprecated sync wrapper around
+  `serve_async` in production code (documented in STATUS known-items);
+  tests exercise the deployed code path as-is.
+- The demo fake-ES is a shrink of real ES semantics (e.g. no mapping, no
+  scroll, aggregation shapes hand-rolled) — contract-tested only for the
+  shapes `realtime_server` actually polls.
+
+
+## Phase 5: Security review pass (DONE — 2026-09-12)
+
+
+### Process
+Two independent security-review agents (OWASP-minded, adversarial) produced 25 findings total;
+cross-checked for overlap, then fixed by priority. All fixes landed in `src/`, `nlp/`,
+`docker-compose.yml`, `.env.example`; NO changes to reviewers' reports.
+
+### Findings fixed — [verified] via tests/test_security.py (31 tests) + full suite
+| ID | Finding | Fix | Evidence |
+|---|---|---|---|
+| P0-1 | SSRF via chat `scrape`/`crawl` (arbitrary URL fetch from published dashboard port into docker network/cloud metadata) | `CRAWL_ALLOWED_HOSTS` allowlist (default empty = crawling DENIED), literal-IP/private/link-local/loopback/multicast rejection, cloud-metadata hostname rejection, `follow_redirects=False` + manual per-hop redirect re-validation against same policy; `except ValueError: raise` so policy refusals are never retried | `web_scraper.py`; TestUrlPolicy/TestFetchPolicyEnforced/TestScrapeUrlDirect |
+| P0-2 | WS upgrade accepted when auth on (auth only checked per-frame after close → upgade-time oracle) | `http_handler` rejects WS upgrade with constant 401 when `DASHBOARD_AUTH=on`; `secrets.compare_digest` constant-time compare | `realtime_server.py`; TestAuthGate |
+| P0-3 | Static-file path traversal via `lstrip("/")` + OS-level resolution of `../` (P0 read-any-file) | `path.resolve()` + `is_relative_to(dist_root)` guard before serving; non-conforming paths fall back to SPA index | `realtime_server.py`; TestPathTraversal |
+| P1-3 | Unbounded pydantic request bodies/batches (in-memory DoS via tokenizer) | `Field(max_length=4096)` on body, `Body(max_length=1000)` on batch | `nlp/sentiment_service.py` |
+| P1-6a | `/api/comments?limit=` unbounded + non-int crash | try/int + 1..500 bounds → 400 | `realtime_server.py`; TestCommentsLimit |
+| P1-6b | WS chat flood (no rate limit) | per-connection deque limiter (5 msgs/10s) + global single-slot crawl token (60s) | `realtime_server.py`; TestChatRateLimit |
+| P1-5 | Fail-open auth: `DASHBOARD_AUTH=on` + empty token built `"Bearer "` which matched a presented `"Bearer "` | `if not DASHBOARD_TOKEN: return False` first | `realtime_server.py`; TestAuthGate |
+| P2-7 | No security headers on served responses | CSP + `X-Content-Type-Options: nosniff` + `Referrer-Policy` on all static/HTML/API responses | `realtime_server.py` `_SECURITY_HEADERS` |
+| P2-8 | Insecure compose defaults (auth off, port bound to 0.0.0.0, root container, all caps) | `DASHBOARD_AUTH` default `on`; port `127.0.0.1:8008:8008`; `user: "1000:1000"` (matches Dockerfile uid); `cap_drop: [ALL]`; `DASHBOARD_TOKEN`/`CRAWL_ALLOWED_HOSTS` wired from env | `docker-compose.yml`, `.env.example` |
+| P2-10 | WS_HOST defaulted 0.0.0.0 outside containers | loopback `127.0.0.1` default; compose overrides to `0.0.0.0` inside container net (documented) | `realtime_server.py` |
+| P2-12 | WS frame size unbounded + non-JSON/empty frames crashed handler | `serve(max_size=64*1024)`; empty/non-JSON frames skipped | `realtime_server.py` |
+
+### Regression results
+- `tests/test_security.py`: **31 passed** (final green run; 1 test rewritten — `test_private_ip_never_allowed_even_when_allowlisted` — after `_policy_env("*")` semantics turned out to mean literal `*` host, not allow-all; test now asserts the real property: IPs refused even when explicitly allowlisted).
+- Full suite: **322 passed, 8 skipped** (was 297 pass). One pre-existing test updated (`test_dashboard_server.py::test_http_handler_frontend_static_file`: mock now reflects the new `resolve()` guard — `mock_file.resolve.return_value = mock_file`).
+- Ruff: zero NEW findings vs HEAD baseline (44 shifted-line false positives; verified by line-blame).
+
+### Verified-remaining (fixed but tests updated to match code — the earlier README-content assertion collided with the index fallback string, rewritten to assert exact README content absent)
+
+### Known-not-fixed (documented honestly — [unverified]/[blocked])
+- Agent-2 P1 #4: frontend WS cannot send Authorization header (would need env-injected token in WS URL/subprotocol — `?token` in query string NOT recommended) → auth-on + WS chat is effectively unusable from the SPA; REST APIs remain protected.
+- P3-9: GitHub Actions steps not pinned by SHA (needs repo-wide workflow update — deferred).
+- P3-10: ingest-side HTML escape for chat messages (XSS defense-in-depth for admin dashboard — deferred).
+- P1-5b: `.env.kafka` / kafka-ssl key file permissions + key rotation runbook — deploy-time task.
+- gitleaks step absent from docker.yml.
+
+
+## Phase 6: Docs/STATUS sync (DONE — 2026-09-12)
+
+
+- `docs/STATUS.md`: date → 2026-09-12; added "Current verified numbers" section
+  (322 pass/8 skip, 48% coverage, security suite 31/31, build numbers, git state);
+  added "Dashboard security hardening" section with honest known-not-fixed list;
+  decision #6 records auth-default-on + SPA-WS-token gap; test count 247+ → 322.
+- `README.md`: Test Coverage section now lists the real suite (security,
+  streamlit, batch, ml tests) and corrects the superseded 85% claim → measured
+  48% (badge already correct). No 85%/247+ strings remain (verified by grep).
+
+
+## Phase 7: Final verification + commit (DONE — 2026-09-12)
+
+
+### Verified
+- Full suite: **322 passed / 8 skipped** (sans warnings; coverage 48%).
+- YAML-parse OK: all 5 workflows + docker-compose.yml.
+- Frontend build: tsc 0 errors + vite clean (entry 33.5 kB / charts 552.6 kB).
+- test_security.py re-run against fresh dist: 31/31.
+- Ruff: zero NEW findings vs HEAD baseline on edited files.
+
+### Commits (honest, conventional, 6 in sequence)
+```
+5042b30 security(P0-P2): SSRF allowlist, WS upgrade auth, path traversal, input caps
+d11eabe fix(backend): None-safe VADER fallback, producer/proc module robustness
+39b0dc7 test(security+coverage): 31 security regression tests; 0%-coverage modules now tested
+0d34a6f docs: STATUS + README sync with verified numbers (322 tests, 48% coverage)
+b6d7c54 chore(agents): update agent definitions for the current subagent fleet
+chore: update claude settings + common skill README
+```
+- Working tree: 0 tracked modifications remaining.
+
+### Remaining uncommitted (untracked, left for user decision — NOT part of this pass)
+- `.claude/` new files (68): agent `.ts.md` defs, commands, artifacts, skills —
+  user's own tooling; not claimed by this project.
+- `new-ui-snapshot.md`, `scripts/DEMO-TESTCASES.md`, `scripts/demo_fake_es.py`,
+  `scripts/demo_server.py` — demo harness (referenced by Phase-1 contract doc).

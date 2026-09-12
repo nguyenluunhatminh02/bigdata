@@ -30,7 +30,7 @@ import time
 import urllib.parse as parse
 from collections import deque
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Optional
 from urllib.request import Request, urlopen
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
@@ -336,12 +336,17 @@ def detect_anomaly(stats: dict) -> Optional[dict]:
 # Chatbot & Crawl helpers
 # ---------------------------------------------------------------------------
 
-def _handle_crawl_command(text: str) -> Optional[str]:
+def _handle_crawl_command(text: str) -> dict[str, Any]:
     """Called by chatbot_engine when a crawl command is detected.
 
-    Delegates to CrawlerService. If the command returns a non-None text,
-    that text is the synchronous response to the user.  If text is None,
-    an async task has been spawned and will push updates later.
+    Contract (chatbot_engine.process_message): crawl_fn must return a
+    dict with "text"/"type" keys; process_message returns result["text"]
+    when it is truthy. Returning a bare str here made EVERY crawl/scrape
+    chat command throw `'str' object has no attribute 'get'` → the
+    response surfaced "❌ Lỗi xử lý" instead of the real message. This
+    integration regression (Phase 4) is what the live-socket round-trip
+    caught: the text comes from CrawlerService; the async-crawl ack is
+    built here with type=chat_response.
     """
     result = CrawlerService.process_command(text)
     response_text = result.get("text")
@@ -349,7 +354,8 @@ def _handle_crawl_command(text: str) -> Optional[str]:
     # Keyword crawls burn up to 20 outbound fetches each and anyone holding
     # the WS can trigger them on demand — globally cap concurrency.
     if response_text is None and not _try_crawl_slot():
-        return "⏳ Đang có một lượt crawl khác chạy, đợi ~1 phút rồi thử lại."
+        return {"text": "⏳ Đang có một lượt crawl khác chạy, đợi ~1 phút rồi thử lại.",
+                "type": "chat_response"}
     # If text is None, the command started an async crawl
     if response_text is None:
         task_id = result.get("task_id", "")
@@ -360,9 +366,10 @@ def _handle_crawl_command(text: str) -> Optional[str]:
         _ = asyncio.create_task(
             _run_crawl_and_notify(task_id, keyword, max_results)
         )
-        return f"⏳ Đang crawl **{keyword}** ({max_results} bài)... Tôi sẽ báo khi xong!"
+        return {"text": f"⏳ Đang crawl **{keyword}** ({max_results} bài)... Tôi sẽ báo khi xong!",
+                "type": "chat_response"}
 
-    return response_text
+    return result
 
 
 async def _run_crawl_and_notify(task_id: str, keyword: str, max_results: int):
@@ -496,7 +503,12 @@ async def ws_handler(ws):
     # Auth gate on WebSocket handshake (when enabled)
     if DASHBOARD_AUTH:
         try:
-            headers = dict(getattr(ws, "request_headers", {}) or {})
+            ws_headers = getattr(ws, "request_headers", {}) or {}
+            # websockets `Headers` lower-cases key names; `dict(headers)`
+            # would yield 'authorization' and _auth_ok's case-sensitive look up
+            # would then reject every valid token. Ask the Headers object
+            # itself (its .get is case-insensitive) — no dict round-trip.
+            headers = dict(ws_headers) if not hasattr(ws_headers, "get") else ws_headers
         except Exception:
             headers = {}
         if not _auth_ok(headers):
@@ -600,7 +612,17 @@ def _auth_ok(headers: dict) -> bool:
         return True
     if not DASHBOARD_TOKEN:  # auth on but token unset → deny everything
         return False
-    auth = headers.get("Authorization", "")
+    # Case-insensitive header lookup: live websockets `Headers` objects
+    # (pass-through from http_handler) do this natively, but ws_handler's
+    # dict() round-trip lower-cases every key, and a plain dict's .get is
+    # case-sensitive — a valid Bearer token would be rejected on the WS
+    # handshake. Resolve the key here once, at the single auth entry point,
+    # so every caller (REST + WS) is safe regardless of header conversion.
+    auth = ""
+    for key, value in (headers or {}).items():
+        if str(key).lower() == "authorization":
+            auth = value
+            break
     expected = f"Bearer {DASHBOARD_TOKEN}"
     return secrets.compare_digest(auth, expected)
 

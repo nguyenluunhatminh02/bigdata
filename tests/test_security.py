@@ -241,6 +241,52 @@ class TestAuthGate:
             headers = {"Upgrade": "websocket", "Authorization": "Bearer tok"}
             assert _run_handler(rs, "/", headers) is None
 
+    def test_ws_handshake_auth_reads_headers_case_insensitively(self, rs):
+        # ws_handler() reads live ws.request_headers — a websockets `Headers`
+        # object whose keys are LOWER-CASED (`dict(headers)` yields
+        # 'authorization', not 'Authorization'). Regression for the Phase-4
+        # live-socket finding: the WS handshake denied every valid token
+        # because ws_handler round-tripped through dict() and _auth_ok's
+        # case-sensitive .get("Authorization") then missed. (REST stayed
+        # intact — http_handler passes the Headers object straight to
+        # _auth_ok, whose .get IS case-insensitive.)
+        class LowerCasedHeaders(dict):
+            """Minimal stand-in for websockets.datastructures.Headers:
+            keys stored lower-cased; .get() is case-insensitive like the
+            real type (test_security stubs out the websockets package, so
+            the real type is not importable here)."""
+
+            def __init__(self, *args, **kwargs):
+                super().__init__()
+                for k, v in dict(*args, **kwargs).items():
+                    super().__setitem__(str(k).lower(), v)
+
+            def update(self, *args, **kwargs):
+                for k, v in dict(*args, **kwargs).items():
+                    self[str(k).lower()] = v
+
+            def __setitem__(self, key, value):
+                super().__setitem__(str(key).lower(), value)
+
+            def get(self, key, default=None):
+                return super().get(str(key).lower(), default)
+
+        live = LowerCasedHeaders({
+            "Authorization": "Bearer s3cret", "Upgrade": "websocket"})
+        # dict(Headers) keeps the lower-cased keys — exactly the shape the
+        # old ws_handler's dict-conversion produced.
+        converted = dict(live)
+        assert "Authorization" not in converted
+        assert converted.get("authorization") == "Bearer s3cret"
+
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "s3cret"):
+            # The Headers object itself (REST path) must authenticate ...
+            assert rs._auth_ok(live) is True
+            # ... and so must the dict-converted form the old code relied on:
+            # the fix must normalize before lookup OR keep the object.
+            assert rs._auth_ok(converted) is True
+
 
 class TestPathTraversal:
     def _traversal_request(self, dist, target):

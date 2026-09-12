@@ -8,14 +8,27 @@ can pick up without re-deriving everything.
 
 ## Current verified numbers (2026-09-12)
 
-- Test suite: **322 passed / 8 skipped** (56 new tests since 2026-08-29;
-  coverage **48%** — the README "85%" claim was WRONG and is corrected below).
-- Security regression suite (`tests/test_security.py`): **31/31** — SSRF
-  allowlist, WS upgrade auth, path traversal, rate limits, input caps
-  ([verified] 2026-09-12 security review pass).
+- Test suite: **338 passed / 8 skipped** (2026-09-12; coverage **48%** — the
+  README "85%" claim was WRONG and is corrected below).
+- Security regression suite (`tests/test_security.py`): **34/34** — SSRF
+  allowlist + **DNS-rebinding resolution guard (fail-closed)**, WS upgrade
+  auth (incl. case-insensitive header regression), path traversal, rate
+  limits, input caps
+  ([verified] 2026-09-12 security review pass + same-day post-commit review).
+- Integration suite (`tests/test_integration_app.py`, Phase 4): **13/13** —
+  LIVE `realtime_server` HTTP+WS (:8008) and `demo_fake_es` (:9200) booted
+  in-process, driven over real sockets (REST→fake-ES shapes, chat WS
+  round-trip, auth gates, crawl slot boundaries). Found + fixed 3 real
+  production bugs (WS auth header case, crawl-command contract, demo .env
+  pollution) — see "Integration tests (Phase 4)" below.
+- Helm chart `helm/sentiment-platform/` (Phase 3): `helm lint` 0 fails;
+  template renders 25 objects (default) / 24 (prod) mirroring the `k8s/`
+  manifests; 15/22 specs byte-identical, 7 DIFFs are intended parametrization.
+  Static verification only — **no cluster** was available (see plan Phase 3).
 - Frontend: `tsc -b` 0 errors + `vite build` clean; entry chunk 586 kB → 33.5 kB
   via `recharts` manualChunks.
-- Git: 61 files modified since last commit, +1786/−651 lines (uncommitted).
+- Git: working tree clean of tracked changes as of the last Phase-4 commit;
+  proposal and status files below record the current (post-Phase-4) state.
 
 ## What is DONE (verified)
 
@@ -46,7 +59,8 @@ can pick up without re-deriving everything.
   - Spark `failOnDataLoss=true` (default) + startup offset validation
     (`scripts/validate_kafka_offsets.py`); Kafka retention pinned at 168h.
   - ES auth (env-driven), dashboard bearer token, Grafana creds, gitleaks in CI.
-    322 tests pass (2026-09-12).
+    324 tests pass / 8 skipped (2026-09-12) — superseded by the Phase-4
+    integration suite: **338 passed / 8 skipped**.
 
 ### Multi-language NLP (verified on real data)
 - **Primary VN model**: `wonrax/phobert-base-vietnamese-sentiment` (pre-finetuned
@@ -95,6 +109,9 @@ items fixed with regression tests ([verified] labels honest):
   IPs, private/link-local/loopback ranges and cloud-metadata hosts (169.254.169.254,
   `metadata.google.internal`) rejected even if listed. Redirects re-validated
   per-hop (`follow_redirects=False`), so public→internal redirects are refused.
+  **DNS-rebinding guard (added same-day post-commit review)**: the hostname is
+  resolved at fetch time and every A/AAAA answer must be a globally-routable
+  public address; a resolve failure denies the fetch (fail-closed).
 - **WS upgrade auth (P0)**: with `DASHBOARD_AUTH=on`, WebSocket upgrades are
   rejected with 401 at the HTTP layer (constant-time `secrets.compare_digest`
   token check; empty token = deny-all, fail-closed).
@@ -111,11 +128,37 @@ items fixed with regression tests ([verified] labels honest):
   local dev), container runs as uid 1000 with `cap_drop: [ALL]`, WS host
   loopback by default (compose overrides to `0.0.0.0` inside the container net).
 
-**Known-not-fixed (unverified/untested)**: the SPA itself cannot send the WS
-`Authorization` header (auth-on breaks WS chat from the UI — REST API + WS
-upgrade remain protected); GitHub Actions steps not SHA-pinned; no ingest-side
-HTML escape for chat messages (XSS defense-in-depth); `.env.kafka`/key-file
-perms + rotation runbook is a deploy-time task; no gitleaks step in docker.yml.
+### Integration tests (Phase 4, 2026-09-12, [verified])
+`tests/test_integration_app.py` (13 tests) boots the REAL dashboard
+HTTP+WebSocket loop (:8008) and the REAL demo fake-ES (:9200) in-process and
+drives them over real sockets — nothing mocked except Elasticsearch, Kafka,
+and external HTTP (stubbed at the module boundary). The live boot exposed and
+fixed **3 real production bugs** (all [verified] by green tests):
+1. **WS handshake auth** — `ws_handler` round-tripped `ws.request_headers`
+   through `dict()`, which lower-cases keys (`websockets` `Headers`), so
+   `_auth_ok`'s case-sensitive `.get("Authorization")` denied EVERY valid
+   bearer token (4401) on the live server. `_auth_ok` now scans headers
+   case-insensitively; regression test added (security suite 33 → 34).
+2. **Crawl/scrape chat command contract** — `_handle_crawl_command` returned a
+   bare `str`, but `chatbot_engine.process_message` expects a dict
+   (`result["text"]`), so every crawl/scrape chat command failed with
+   "❌ Lỗi xử lý". Now returns dicts.
+3. **`demo_fake_es.py` .env pollution** — import-time `load_dotenv` injected
+   the whole repo `.env` (incl. `POLL_INTERVAL=2.0`) into the process env,
+   crashing every producer's `int(os.getenv(...))` in any combined run. The
+   module now snapshots and restores env keys it added.
+Also fixed a test-infra isolation bug: full-suite runs failed 13 integration
+SETUP errors because `test_dashboard_server.py` permanently injects a FAKE
+`websockets` into `sys.modules`; the fixture now forces the real library
+(`_import_real_websockets`) and captures fake-ES thread errors.
+
+**Known-not-fixed (unverified/untested)**: frontend WS chat cannot carry the
+`Authorization` header from the SPA when auth is on (REST API + WS upgrade
+remain protected); GitHub Actions steps not SHA-pinned; no ingest-side HTML
+escape for chat messages (XSS defense-in-depth); `.env.kafka`/key-file perms +
+rotation runbook is a deploy-time task; no gitleaks step in docker.yml;
+`websockets.server.serve` in realtime_server.py is the deprecated sync
+wrapper (deployed path exercised as-is by the integration suite).
 
 ## What is BLOCKED (environment limits)
 

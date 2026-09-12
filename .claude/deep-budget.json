@@ -61,7 +61,7 @@
   "phase7_final_verify_commit": {
     "status": "done",
     "completedAt": "2026-09-12",
-    "suite": "322 passed / 8 skipped, coverage 48%",
+    "suite": "322 passed / 8 skipped, coverage 48% (superseded by Phase 4: 338 passed)",
     "build": "tsc 0 errors + vite clean; YAML-parse OK all workflows + compose",
     "commits": [
       "5042b30 security(P0-P2)",
@@ -73,9 +73,10 @@
     ]
   },
   "completedTasks": [
+    "Phase 4: integration tests — live dashboard WS+REST -> demo fake-ES over real sockets (13 tests); 4 real bugs fixed (3 production + 1 test-infra websockets stub pollution); full suite 338 pass / 8 skip",
     "Phase 7: final verification (322 pass, 48%, build clean, YAML clean) + 6 honest conventional commits; tracked tree clean",
     "Phase 6: STATUS/README synced with only verifiable numbers (322/48%), 85% claim corrected",
-    "Phase 5: security review pass — 10 findings fixed [verified] (2 P0 SSRF/upgrade-auth + P0 path traversal, P1 caps/limits/rate-limit, fail-closed auth, harden compose); suite 322 pass / 8 skip; tests/test_security.py 31/31",
+    "Phase 5: security review pass — 10 findings fixed [verified] (2 P0 SSRF/upgrade-auth + P0 path traversal, P1 caps/limits/rate-limit, fail-closed auth, harden compose); suite 322 pass / 8 skip; tests/test_security.py 31/31 (later 34/34)",
     "Phase 2b: unit tests for all 7 previously-0%-coverage modules; suite 297 pass / 8 skip; coverage 47%->48%",
     "Phase 1: frontend<->backend API contract fully verified; chunk warning fixed (586->33.5 kB entry)"
   ],
@@ -96,5 +97,18 @@
     "notVerified": "no cluster: no helm install, no live pod/PVC/SCRAM; k8s manifests drifted vs Phase-5 security keys",
     "honestyNote": "Phases 3/4 ran under the budget Stop-hook's 'continue next phase' directive, NOT a fresh user OK (previously marked deferred-needs-user-OK).",
     "securityFollowup": "post-commit review of 5042b30: 3 findings all real, all fixed — DNS-rebinding resolution guard (fail-closed), crawl-slot >= boundary, demo CORS+video-id gate. security suite 31->33, full suite 324/8."
+  },
+  "phase4_integration_tests": {
+    "status": "done",
+    "completedAt": "2026-09-12",
+    "deliverable": "tests/test_integration_app.py — 13 tests booting LIVE realtime_server (HTTP+WS on :8008) + demo_fake_es (:9200) over real sockets",
+    "suite": "full suite 338 passed / 8 skipped; integration standalone 13/13; test_security.py 34/34",
+    "bugsFoundAndFixed": [
+      "WS handshake auth: request_headers lower-cased via dict() -> every valid Bearer token denied (4401) on the live server; _auth_ok now case-insensitive",
+      "crawl/scrape chat commands: _handle_crawl_command returned str vs chatbot_engine's dict contract -> always '❌ Lỗi xử lý'; now returns dicts",
+      "demo_fake_es import-time load_dotenv pollutes process env (POLL_INTERVAL=2.0) -> crashed producers in combined runs; snapshot/restore added",
+      "test-infra: stale fake 'websockets' stub from test_dashboard_server polluted sys.modules -> integration boot failed (13 setup errors in full suite); _import_real_websockets() forces the real library"
+    ],
+    "notVerified": "no real ES/Kafka/Spark reachable here — ES/Kafka handshakes exercised only against demo fake-ES / stubbed clients (STATUS documents live-boot); deprecated websockets.server.serve used as-is (deployed path); fake-ES is a shrink of real ES semantics, contract-tested only for shapes realtime_server polls."
   }
 }
