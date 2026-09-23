@@ -140,7 +140,7 @@ groups:
           (
             sum(rate(nlp_fallback_total[10m]))
             /
-            max(1, sum(rate(sentiment_requests_total[10m])))
+            clamp_min(sum(rate(sentiment_requests_total[10m])), 1)
           ) > 0.5
         for: 10m
         labels:

@@ -12,6 +12,8 @@ const TAG_CLASS: Record<SentimentLabel, string> = {
   NEUTRAL: 'neu',
 };
 
+const MAX_TEXT = 70;
+
 export default function CommentsTable({
   comments,
   title = 'Latest Comments',
@@ -26,30 +28,31 @@ export default function CommentsTable({
     );
   }
 
-  const total = comments.length;
-  // Show everything passed in — "Latest" carries the most recent WS window
-  // (50) and 'search'/'full' the whole list; no hard cap hides comments.
-  const shown = comments;
-
   return (
     <div className="comments-card">
       <h3>
-        {title}{' '}
-        <span className="comment-count" role="text">
-          {shown.length}
-          {variant === 'preview' && total > shown.length ? ` / ${total}` : ''}
-        </span>
+        {title} <span className="comment-count">{comments.length}</span>
       </h3>
-      {shown.map((c, i) => {
+      {comments.map((c, i) => {
+        const depth = c.depth ?? 0;
         const body =
-          variant === 'preview' && (c.body || '').length > 70
-            ? c.body.slice(0, 70) + '...'
+          variant === 'preview' && (c.body || '').length > MAX_TEXT
+            ? c.body.slice(0, MAX_TEXT) + '...'
             : c.body || '';
         return (
-          <div key={i} className="comment-item">
+          <div
+            key={i}
+            className={`comment-item${depth > 0 ? ' comment-item--child' : ''}`}
+            style={{ ['--depth' as string]: Math.min(depth, 8) }}
+          >
             <span className={`tag ${TAG_CLASS[c.sentiment_label]}`}>
               {c.sentiment_label}
             </span>
+            {typeof c.score === 'number' && (
+              <span className="comment-score mono" title="Điểm Reddit">
+                {c.score > 0 ? `+${c.score}` : c.score}
+              </span>
+            )}
             <span className="author">{c.author || '?'}</span>
             <span className={variant === 'preview' ? 'text' : 'text text-full'}>
               {body}

@@ -3,23 +3,23 @@ Integration tests — live in-process servers (dashboard WS + demo fake-ES).
 
 GOAL
 ----
-Unit tests mock every seam (chatbot deps, Kafka producers, ES client, WS
+Unit tests mock every seam (crawler deps, Kafka producers, ES client, WS
 transport). These tests go one level up: they boot the REAL
 `realtime_server` HTTP+WebSocket loop and the REAL `demo_fake_es` FastAPI app
 in-process, and drive them over real sockets (http.client for REST, the
-`websockets` ASGI client for the chat). Nothing is mocked except the
+`websockets` ASGI client for the crawl commands). Nothing is mocked except the
 components that cannot exist here: Elasticsearch, Kafka, and external
 outbound HTTP — those are stubbed at the module boundary.
 
 What they verify that unit tests cannot:
   * dashboard REST → demo fake-ES end-to-end (stats/comments/health shapes)
-  * the chat WebSocket round-trip with real sockets (websockets>=15 dropped
+  * the crawl WebSocket round-trip with real sockets (websockets>=15 dropped
     the sync-duplex API; this exercises the exact async transport the
     frontend uses — a regression unit tests would never catch)
   * the SSRF policy gate as the HTTP handler sees it (URL finally lands in
     the crawler HTTP client or is refused)
   * auth-gate 401s, WS upgrade rejection, crawl slot caps, and the
-    chat→crawler glue with the real request_headers plumbing
+    crawl→crawler glue with the real request_headers plumbing
 
 Not a substitute for a cluster test: real Kafka/ES/Spark handshakes are
 covered ONLY by the live-boot verification documented in docs/STATUS.md.
@@ -47,8 +47,51 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 
+# ── Test ports ────────────────────────────────────────────────────────────────
+# The LIVE demo (realtime_server + demo_fake_es) owns :8008/:9200 on dev hosts,
+# so hardcoding them here made the whole integration session fail whenever the
+# demo was running (Phase-16 finding). Pick EPHEMERAL loopback ports instead:
+# a caller can pin them via TEST_WS_PORT / TEST_FAKE_ES_PORT (e.g. in CI), and
+# the default auto-picks free ports. Boundaries are decided BEFORE the module
+# imports below freeze ES_URL/WS_PORT — same choice the fixture re-asserts via
+# setattr on rs.*.
+
+def _free_port(preferred: int | None = None) -> int:
+    """Return a currently-free loopback port, honoring *preferred* if free."""
+    import socket
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        if preferred is not None:
+            try:
+                s.bind(("127.0.0.1", preferred))
+                return preferred
+            except OSError:
+                pass
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+    finally:
+        s.close()
+
+
+_WS_PORT = int(os.getenv("TEST_WS_PORT", "0") or 0) or _free_port()
+_FAKE_ES_PORT = int(os.getenv("TEST_FAKE_ES_PORT", "0") or 0) or _free_port()
+
+
+def _assert_port_free(port: int, name: str) -> None:
+    """Fail loudly (not timeout-style) if a test port is already owned."""
+    import socket
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            raise RuntimeError(
+                f"{name} port {port} is already in use — stop the live demo "
+                f"or pin free ports via TEST_WS_PORT / TEST_FAKE_ES_PORT"
+            )
+    except OSError:
+        pass
+
+
 # Real imports of the modules under test (they import cleanly; ES/Kafka are
-# lazily touched, chatbot deps lazy, websockets imported at module bottom).
+# lazily touched, crawler deps lazy, websockets imported at module bottom).
 #
 # ES_URL must be set BEFORE the imports so the module constants freeze the
 # loopback URL (the sandbox has no 'elasticsearch' A record).
@@ -61,8 +104,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "scripts"))
 # so the default auth-off freezes in; the fixture re-asserts auth-on per
 # session. (See tests/test_security.py's rs fixture for the evict-and-fresh
 # re-import that makes order irrelevant even there.)
-os.environ.setdefault("ES_URL", "http://127.0.0.1:9200")
-os.environ.setdefault("WS_PORT", "8008")
+os.environ.setdefault("ES_URL", f"http://127.0.0.1:{_FAKE_ES_PORT}")
+os.environ.setdefault("WS_PORT", str(_WS_PORT))
 os.environ.setdefault("ES_USERNAME", "")
 os.environ.setdefault("ES_PASSWORD", "")
 
@@ -119,9 +162,13 @@ _real_serve = _import_real_websockets().server.serve
 def _live_servers():
     """Boot the demo fake-ES (FastAPI in-process) and the dashboard WS loop,
     seeded with deterministic docs. Yields nothing; servers stay up for the
-    whole session."""
+    whole session. Ephemeral ports: co-exists with the live demo (:8008/:9200)
+    or any other port owners."""
     import uvicorn
     from threading import Thread
+
+    _assert_port_free(_FAKE_ES_PORT, "TEST_FAKE_ES_PORT")
+    _assert_port_free(_WS_PORT, "TEST_WS_PORT")
 
     fake_es.DOCS.clear()
     _seed_docs()
@@ -129,7 +176,7 @@ def _live_servers():
     # Fake-ES in a thread. Collect the thread's exception like the dash
     # thread below — a dead thread otherwise surfaces only as a generic
     # "port never came up" timeout, hiding the real cause.
-    config = uvicorn.Config(fake_es.app, host="127.0.0.1", port=9200, log_level="error")
+    config = uvicorn.Config(fake_es.app, host="127.0.0.1", port=_FAKE_ES_PORT, log_level="error")
     server = uvicorn.Server(config)
     fake_es_errors: list[BaseException] = []
 
@@ -142,7 +189,7 @@ def _live_servers():
     t = Thread(target=_run_fake_es, daemon=True)
     t.start()
     try:
-        _wait_port(9200)
+        _wait_port(_FAKE_ES_PORT)
     except RuntimeError:
         if fake_es_errors:
             raise fake_es_errors[0]
@@ -171,9 +218,9 @@ def _live_servers():
         "DASHBOARD_TOKEN": rs.DASHBOARD_TOKEN,
         "ES_USERNAME": rs.ES_USERNAME, "ES_PASSWORD": rs.ES_PASSWORD,
     }
-    rs.WS_PORT = 8008
+    rs.WS_PORT = _WS_PORT
     rs.WS_HOST = "127.0.0.1"
-    rs.ES_URL = "http://127.0.0.1:9200"
+    rs.ES_URL = f"http://127.0.0.1:{_FAKE_ES_PORT}"
     rs.DASHBOARD_AUTH = "on"
     rs.DASHBOARD_TOKEN = "integration-test-token"
     rs.ES_USERNAME = ""
@@ -199,7 +246,7 @@ def _live_servers():
         t2 = Thread(target=_run_dash, daemon=True)
         t2.start()
         try:
-            _wait_port(8008)
+            _wait_port(_WS_PORT)
         except RuntimeError:
             if errors:
                 raise errors[0]
@@ -248,9 +295,11 @@ def _wait_port(port: int, timeout: float = 10.0) -> None:
 
 # ── HTTP helpers ────────────────────────────────────────────────────────────
 
-def _req(method: str, path: str, port: int = 8008,
+def _req(method: str, path: str, port: int | None = None,
          token: str | None = None, body: bytes | None = None,
          headers: dict | None = None) -> tuple[int, bytes]:
+    if port is None:
+        port = _WS_PORT
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
     h = dict(headers or {})
     if token is not None:
@@ -311,27 +360,32 @@ class TestDashboardRESTToFakeES:
         assert status == 400
 
 
-# ── WebSocket chat round-trip (real sockets) ───────────────────────────────
+# ── WebSocket crawl round-trip (real sockets) ──────────────────────────────
 
 # websockets>=15 dropped the sync-duplex API (send/recv on one socket); the
 # browser and the REST fallback are both async. Test the async client — the
 # same transport the real frontend uses.
 #
 # The wire protocol (verified against realtime_server.ws_handler):
-#   send   {"type": "chat", "message": "<text>"}          — field is `message`
-#   reply  {"type": "chat_response", "text": "<reply>"}
+#   send   {"type": "crawl", "command": "<command>"}     — field is `command`
+#   reply  {"type": "crawl_response", "text": "<reply>"}
 #   auth   WebSocket handshake via `Authorization: Bearer <token>` header
 #          (the 401 gate lives in http_handler, not the query string)
 # The poller ALSO pushes {"stats":…, "comments":…} to every connection every
-# ~2 s, so replies are filtered on type == "chat_response" rather than
+# ~2 s, so replies are filtered on type == "crawl_response" rather than
 # counting messages.
 
 _WS_AUTH_HEADER = "integration-test-token"
 
 
-async def _ws_send_recv(text: str, auth: str | None = _WS_AUTH_HEADER,
+def _ws_url() -> str:
+    """The live dashboard's WS endpoint (ephemeral test port)."""
+    return f"ws://127.0.0.1:{_WS_PORT}/ws"
+
+
+async def _ws_send_recv(command: str, auth: str | None = _WS_AUTH_HEADER,
                         timeout: float = 15.0) -> dict:
-    """Open one WS connection, send *text*, return the matching chat reply.
+    """Open one WS connection, send *command*, return the matching crawl reply.
 
     The strict contract (Phase 8): EVERY connection authenticates via the
     negotiated subprotocol (dashboard-auth.<token>) — the SPA cannot set
@@ -342,24 +396,27 @@ async def _ws_send_recv(text: str, auth: str | None = _WS_AUTH_HEADER,
 
     subprotocols = ([f"dashboard-auth.{auth}"] if auth is not None else [])
     async with ws_lib.connect(
-        "ws://127.0.0.1:8008/ws", max_size=64 * 1024,
+        _ws_url(), max_size=64 * 1024,
         subprotocols=subprotocols,
     ) as ws:
-        await ws.send(json.dumps({"type": "chat", "message": text}))
+        await ws.send(json.dumps({"type": "crawl", "command": command}))
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             raw = await asyncio.wait_for(ws.recv(), timeout=timeout)
             msg = json.loads(raw)
-            if msg.get("type") == "chat_response":
+            if msg.get("type") == "crawl_response":
                 return msg
-        raise AssertionError("no chat_response within timeout")
+        raise AssertionError("no crawl_response within timeout")
 
 
-class TestChatWebSocketRoundTrip:
-    def test_chat_round_trip(self):
-        reply = asyncio.run(_ws_send_recv("xin chào"))
-        assert "Xin chào" in reply.get("text", "")
-        assert reply.get("type") == "chat_response"
+class TestCrawlWebSocketRoundTrip:
+    def test_crawl_round_trip(self):
+        # "crawl status" is a pure in-process status report — no network
+        # (unlike keyword crawls); it exercises the inbound command path over
+        # real sockets end-to-end.
+        reply = asyncio.run(_ws_send_recv("crawl status"))
+        assert reply.get("type") == "crawl_response"
+        assert reply.get("text")
 
     def test_ws_auth_required(self):
         # Auth is on: an unauthenticated WS upgrade is refused at the HTTP
@@ -367,7 +424,7 @@ class TestChatWebSocketRoundTrip:
         async def scenario():
             import websockets as ws_lib
             try:
-                async with ws_lib.connect("ws://127.0.0.1:8008/ws") as ws:
+                async with ws_lib.connect(_ws_url()) as ws:
                     await ws.recv()
                 raise AssertionError("unauthenticated WS upgrade succeeded")
             except ws_lib.InvalidStatus as exc:
@@ -379,7 +436,7 @@ class TestChatWebSocketRoundTrip:
             import websockets as ws_lib
             try:
                 async with ws_lib.connect(
-                    "ws://127.0.0.1:8008/ws",
+                    _ws_url(),
                     subprotocols=["dashboard-auth.wrong-token"],
                 ) as ws:
                     await ws.recv()
@@ -397,7 +454,7 @@ class TestChatWebSocketRoundTrip:
             import websockets as ws_lib
             try:
                 async with ws_lib.connect(
-                    "ws://127.0.0.1:8008/ws",
+                    _ws_url(),
                     additional_headers={"Authorization": "Bearer integration-test-token"},
                 ) as ws:
                     await ws.recv()
@@ -420,7 +477,7 @@ class TestChatWebSocketRoundTrip:
             # server issues via /api/token).
             # Offer the LIVE bootstrap token exactly as the SPA does.
             ok = await ws_lib.connect(
-                "ws://127.0.0.1:8008/ws",
+                _ws_url(),
                 subprotocols=[f"dashboard-auth.{rs._AUTH_BOOTSTRAP_TOKEN}"],
                 max_size=64 * 1024,
             )
@@ -428,7 +485,7 @@ class TestChatWebSocketRoundTrip:
             await ok.close()
             try:
                 async with ws_lib.connect(
-                    "ws://127.0.0.1:8008/ws",
+                    _ws_url(),
                     subprotocols=["dashboard-auth.wrong-token"],
                     max_size=64 * 1024,
                 ) as bad:
@@ -452,7 +509,7 @@ class TestCrawlGluePolicyGate:
         assert blocked("10.0.0.9") != ""
 
     def test_http_scrape_command_returns_failure_message(self):
-        # Send a scrape of a NOT-allowlisted host over the live chat — the
+        # Send a scrape of a NOT-allowlisted host as a crawl command — the
         # policy must refuse it end-to-end (and not leak internals into the
         # response).
         reply = asyncio.run(_ws_send_recv(

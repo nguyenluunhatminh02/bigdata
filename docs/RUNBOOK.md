@@ -22,6 +22,12 @@ This script handles dependency ordering, waits for health checks, creates the ES
 # Step 1: Infrastructure
 # Kafka SCRAM bootstrap — MUST run before the first kafka start (broker refuses
 # to boot without the JAAS file; SECURITY-CONTRACT.md §5.3).
+# Credentials: dev hosts fall back to documented dev-only defaults. In any
+# prod-like env (CI/cloud), ADMIN_PASS / CLIENT_PASS MUST be exported or the
+# script fails hard before touching anything.
+#   ADMIN_USER / CLIENT_USER — SCRAM account names (dev defaults admin/client).
+#   KAFKA_CONTAINER / ZK_CONNECT — only needed if you renamed services.
+#   DEV_MODE=1 — force explicit creds everywhere (CI/cloud hardening).
 ./scripts/bootstrap_kafka_security.sh
 docker compose up -d zookeeper
 docker compose up -d kafka
@@ -30,7 +36,6 @@ docker compose up -d kafka
 docker compose up -d namenode datanode
 docker compose up -d elasticsearch
 docker compose up -d spark-master spark-worker
-docker compose up -d kibana
 docker compose up -d prometheus grafana
 
 # Step 2: Verify all services healthy
@@ -58,9 +63,13 @@ After startup, verify:
 2. http://localhost:8080                       → Spark Master UI visible
 3. http://localhost:9870                       → HDFS NameNode UI visible
 4. docker compose ps                           → kafka + zookeeper "healthy"
-5. http://localhost:8008/api/health            → status: "ok"
-6. http://localhost:8008                       → Dashboard loads
+5. http://localhost:8090/api/health            → status: "ok"
+6. http://localhost:8090                       → Dashboard loads (via Caddy)
 ```
+
+> Step 1 assumes the dev stack (`docker compose up -d`). Under the boot
+> stack (`docker-compose.boot.yml`) ES's host port is **9201** instead.
+> Dashboard checks (5–6) go through the Caddy proxy on 8090 in both stacks.
 
 Kafka SCRAM smoke test (verified working 2026-08-29):
 
@@ -161,11 +170,11 @@ docker exec spark-master cat /opt/bitnami/spark/jobs/spark_processor.log | tail 
 ### Dashboard Health
 
 ```bash
-# REST API health
-curl -s http://localhost:8008/api/health
+# REST API health (through the Caddy entry point)
+curl -s http://localhost:8090/api/health
 
 # Stats endpoint
-curl -s http://localhost:8008/api/stats?range=5m
+curl -s http://localhost:8090/api/stats?range=5m
 
 # Check Python process
 Get-Process -Name python | Where-Object { $_.CommandLine -match "realtime_server" }
@@ -230,13 +239,13 @@ docker exec kafka env | grep ADVERTISED
 
 ```bash
 # Verify package versions match Spark version
-# Spark 3.4.1 requires:
-#   org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1
+# Spark 3.3.0 requires:
+#   org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0
 #   org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0
 
 # If the Spark job fails with ClassNotFoundException, also confirm the
 # connector version matches BOTH docker/submit/entrypoint.sh AND
-# run_pipeline.ps1 (all must be 3.4.1).
+# run_pipeline.ps1 (all must be 3.3.0).
 
 # If running outside Docker, check local Spark version
 spark-submit --version
@@ -485,19 +494,34 @@ docker exec kafka kafka-consumer-groups --bootstrap-server localhost:9092 \
 
 ### Restore from Elasticsearch Snapshot
 
-```bash
-# 1. List available snapshots
-curl -X GET "localhost:9200/_snapshot/es_backup/_all"
+Use the hardened **`scripts/es_backup.sh`** (auth-aware, env-configurable):
 
-# 2. Restore the desired snapshot
-curl -X POST "localhost:9200/_snapshot/es_backup/snapshot_20260724/_restore" \
-    -H 'Content-Type: application/json' -d'{
-    "indices": "reddit_sentiment_index",
-    "include_global_state": false
-}'
+```bash
+# Env contract (defaults in parentheses) — see scripts/es_backup.sh header:
+#   ES_HOST (localhost)  ES_PORT (9200)  ES_INDEX (reddit_sentiment_index)
+#   SNAPSHOT_REPO (sentiment_backup)  BACKUP_DIR (/usr/share/elasticsearch/data/snapshots)
+#   ES_USERNAME / ES_PASSWORD — REQUIRED when ES_AUTH=true (prod compose
+#   default; without them every snapshot call 401s on a healthy stack).
+export ES_USERNAME=elastic ES_PASSWORD="$ELASTIC_PASSWORD"
+
+# 1. List available snapshots
+./scripts/es_backup.sh --list
+
+# 2. Restore the desired snapshot (closes + reopens the index automatically)
+./scripts/es_backup.sh --restore snapshot_20260724
 
 # 3. Monitor restoration
-curl -X GET "localhost:9200/_cat/recovery?v"
+curl -sf -u "$ES_USERNAME:$ES_PASSWORD" "${ES_HOST:-localhost}:${ES_PORT:-9200}/_cat/recovery?v"
+```
+
+### Backup (Create Snapshot)
+
+```bash
+# Snapshot the sentiment index (registers the repo first). Same env contract
+# as restore above; without ES_USERNAME/ES_PASSWORD this 401s when ES_AUTH=true.
+./scripts/es_backup.sh            # create + list
+./scripts/es_backup.sh --stats    # index stats (docs / size)
+./scripts/es_backup.sh --delete snapshot_20260724
 ```
 
 ### Reprocess from Kafka
@@ -541,6 +565,17 @@ docker compose up -d
 # 5. If starting fresh: recreate ES index
 # 6. Run pipeline
 .\run_pipeline.ps1
+```
+
+### Fault-Tolerance Demo (`fault_tolerance_demo.sh`)
+
+```bash
+# Stops the Spark master/worker, feeds the pipeline, then restarts and proves
+# buffered messages are replayed (self-contained script, no external doc).
+# Env overrides:
+#   SPARK_CONTAINER=spark-master  WORKER_CONTAINER=spark-worker  (compose names)
+#   FAILOVER_DURATION=20 (s)  MONITOR_INTERVAL=2 (s)
+./scripts/fault_tolerance_demo.sh
 ```
 
 ---

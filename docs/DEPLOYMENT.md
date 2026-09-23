@@ -2,9 +2,13 @@
 
 ## Deployment Options
 
-1. **Docker Compose (Dev/Staging)** -- Single-node, all services on one machine
-2. **Kubernetes (Production)** -- Multi-node, HA, using manifests in `k8s/`
-3. **Hybrid** -- Managed services (Confluent Cloud, Elastic Cloud) + self-hosted Spark
+1. **Docker Compose (Dev/Staging)** — Single-node, all services on one machine
+2. **Docker Compose + Domain (Production)** — `docker-compose.prod.yml`, TLS
+   via reverse proxy, local single VM (the live deploy path for this repo)
+3. ~~**Kubernetes (Production)**~~ — **RETIRED 2026-09-19** — multi-node HA
+   manifests in `k8s/` were removed with user approval; deploy is
+   compose-only. Cloud/Helm layers (`helm/`, `deploy/cloud/`,
+   `docker-compose.cloud.yml`) are retired likewise.
 
 ---
 
@@ -48,8 +52,7 @@ zookeeper → kafka → schema-registry
                   → spark-submit
                   → alerting-service
 
-elasticsearch → kibana
-             → elasticsearch-exporter
+elasticsearch → elasticsearch-exporter
 
 prometheus → grafana
 
@@ -67,89 +70,49 @@ When starting manually, use this order:
 3. HDFS DataNode (after NameNode)
 4. Elasticsearch + Spark Master (parallel)
 5. Spark Worker (after Spark Master)
-6. Kibana (after ES)
-7. Schema Registry + Prometheus + cAdvisor (parallel)
+6. Schema Registry + Prometheus + cAdvisor (parallel)
 8. Grafana (after Prometheus)
 9. Sentiment Service + Alerting Service (after ES)
 10. Spark Submit (after Kafka + ES + Spark Master)
 
 ---
 
-## Kubernetes Deployment
+## Production Deployment (docker-compose + domain, single VM)
 
-Kubernetes manifests are in the `k8s/` directory:
+The production path is `docker-compose.prod.yml` layered over the base
+compose file on one VM with a domain name. Kubernetes/Helm are **retired**
+(removed 2026-09-19 — see Deployment Options).
 
-```
-k8s/
-├── namespace.yaml
-├── zookeeper/
-│   ├── statefulset.yaml
-│   └── service.yaml
-├── kafka/
-│   ├── statefulset.yaml
-│   └── service.yaml
-├── elasticsearch/
-│   ├── statefulset.yaml
-│   └── service.yaml
-├── spark/
-│   ├── master-deployment.yaml
-│   ├── master-service.yaml
-│   ├── worker-deployment.yaml
-│   └── worker-service.yaml
-├── dashboard/
-│   ├── deployment.yaml
-│   └── service.yaml
-├── sentiment-service/
-│   ├── deployment.yaml
-│   └── service.yaml
-├── alerting/
-│   ├── deployment.yaml
-│   └── service.yaml
-└── monitoring/
-    ├── prometheus-configmap.yaml
-    ├── grafana-datasource.yaml
-    └── grafana-deployment.yaml
-```
-
-### Deploy to Kubernetes
+### Production Variant
 
 ```bash
-# Create namespace
-kubectl apply -f k8s/namespace.yaml
-
-# Deploy infrastructure
-kubectl apply -f k8s/zookeeper/
-kubectl apply -f k8s/kafka/
-kubectl apply -f k8s/elasticsearch/
-
-# Deploy processing layer
-kubectl apply -f k8s/spark/
-
-# Deploy serving layer
-kubectl apply -f k8s/dashboard/
-kubectl apply -f k8s/sentiment-service/
-kubectl apply -f k8s/alerting/
-
-# Deploy monitoring
-kubectl apply -f k8s/monitoring/
+# Infra plus production overrides (TLS-ready, auth forced on)
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d
 ```
 
-### Kubernetes Resource Recommendations
+`docker-compose.prod.yml` enforces, among others:
 
-| Component | CPU Request | Memory Request | CPU Limit | Memory Limit | Replicas |
-|---|---|---|---|---|---|
-| Zookeeper | 0.5 | 512 Mi | 1 | 1 Gi | 3 |
-| Kafka | 1 | 2 Gi | 2 | 4 Gi | 3 |
-| Elasticsearch | 2 | 4 Gi | 4 | 8 Gi | 3 |
-| Spark Master | 1 | 2 Gi | 2 | 4 Gi | 1 |
-| Spark Worker | 2 | 4 Gi | 4 | 8 Gi | 3+ |
-| Dashboard | 0.5 | 512 Mi | 1 | 1 Gi | 2 |
-| Sentiment Service | 0.5 | 512 Mi | 1 | 1 Gi | 2 |
-| Alerting Service | 0.25 | 256 Mi | 0.5 | 512 Mi | 1 |
+- **TLS/domain**: set `DOMAIN` (the domain name) so services bind + a reverse
+  proxy (Caddy/nginx on the VM) terminates TLS at `https://<DOMAIN>`.
+- **Auth fail-closed**: `GRAFANA_PASSWORD` is required (`:?...` — refuses to
+  render if unset), `ES_AUTH` on with `ELASTIC_PASSWORD` required, dashboard
+  `DASHBOARD_AUTH=on` with a real `DASHBOARD_TOKEN`.
+- **Resource caps**: per-service `deploy.resources.limits` so one service
+  cannot starve the stack (see "Resource Limits" below).
 
----
+**One-time ES app-user provision** (after ES is healthy, ES auth is on by
+default): every client authenticates as `es_app`, provision it once:
 
-## Production Considerations
+```bash
+export ELASTIC_PASSWORD=<superuser-password> ES_PASSWORD=<app-user-password>
+docker compose --profile provision up es-provision
+```
+
+(Idempotent; script: `scripts/es_provision_app_user.sh`. This replaced the
+retired `k8s/elasticsearch/provision-job.yaml` — without it the stack
+fail-closes under ES auth.)
+
+### Service Dependencies
 
 ### Resource Limits
 
@@ -173,7 +136,7 @@ Ensure data volumes are backed up:
 
 | Volume | Service | Backup Strategy |
 |---|---|---|
-| `elasticsearch_data` | Elasticsearch | Snapshot to S3/GCS daily |
+| `elasticsearch_data` | Elasticsearch | Snapshot to local backup dir (`scripts/es_backup.sh`) + offsite copy |
 | `hadoop_namenode` | HDFS NameNode | Snapshot + fsimage export |
 | `hadoop_datanode` | HDFS DataNode | Replication handles loss |
 | `kafka_data` | Kafka | Retained for 7 days; replicate topics |
@@ -182,8 +145,22 @@ Ensure data volumes are backed up:
 ### Networking
 
 - **Docker Compose**: All services on a bridge network `bigdata_net`
-- **Kubernetes**: Services in `bigdata` namespace with DNS-based discovery
-- **External access**: Only expose dashboard (8008), Kibana (5601), and Grafana (3000) through a reverse proxy
+- **External access (2026-09-23)**: None of the bigdata ports are exposed on
+  the host except the Caddy reverse proxy — **host `:8090` → Caddy :8080**
+  (`docker-compose.boot.yml`, project `bigdata-boot`). Caddy routes
+  `/api/analyze` → `analyzer:8010` (the dashboard's websockets server cannot
+  read a POST body) and everything else (SPA, `/api/*`, WebSocket) →
+  `dashboard:8008`.
+- **Public (Cloudflare Tunnel)**: `sentiment.caphesuachua.blog` → tunnel
+  `lxd-cluster` (user systemd `cloudflared-tunnel.service`, enabled) →
+  `http://127.0.0.1:8090` → Caddy. TLS at Cloudflare edge; no router ports
+  opened. SPA/WS/auth all same-origin — no CORS/CSP changes, no bundle rebuild
+  (all API paths are relative).
+- WebSocket through the proxy: upgrade + `dashboard-auth.<token>` subprotocol
+  pass through Caddy and cloudflared unchanged.
+- **Local entry**: `http://localhost:8090` (spark-master owns host 8080).
+- Kibana (5601) was removed from the stack on 2026-09-23 (both compose files +
+  container). Grafana stays internal-only.
 
 ### Security
 
@@ -191,11 +168,16 @@ Ensure data volumes are backed up:
 
 1. **Elasticsearch**: Enable `xpack.security.enabled=true`, configure TLS, set passwords
 2. **Kafka**: Enable SASL/SCRAM or SSL authentication, encrypt inter-broker traffic
-3. **Kibana**: Enable authentication, restrict access by IP
-4. **Grafana**: Change default admin password, enable OAuth if possible
-5. **Reverse Proxy**: Terminate TLS, set up OAuth2/OIDC for dashboard access
-6. **Network Policies**: Restrict pod-to-pod communication in Kubernetes
-7. **Environment Variables**: Never commit `.env` to version control. Use secrets manager (HashiCorp Vault, Kubernetes Secrets, AWS Secrets Manager)
+3. **Grafana**: Change default admin password, enable OAuth if possible
+4. **Reverse Proxy**: Terminate TLS, set up OAuth2/OIDC for dashboard access
+5. **Network Policies**: Restrict service-to-service communication (compose
+   internal network + firewall rules on the VM)
+6. **Environment Variables**: Never commit `.env` to version control. On the
+   single-VM compose deploy, secrets live in the VM's `.env` (gitignored) +
+   compose `env_file`; `docker-compose.prod.yml` fails closed when required
+   secrets (`ELASTIC_PASSWORD`, `GRAFANA_PASSWORD`, `DASHBOARD_TOKEN`) are
+   unset. A full secrets-manager path (Vault, external-secrets) is a future
+   hardening step for multi-node — not part of the current deploy model.
 
 ### Environment Variables
 
@@ -208,7 +190,7 @@ Reference: See `.env.example` in the project root.
 | `ES_HOST` | `localhost` | Yes | Elasticsearch host |
 | `ES_PORT` | `9200` | Yes | Elasticsearch port |
 | `ES_INDEX` | `reddit_sentiment_index` | Yes | Elasticsearch index name |
-| `ES_URL` | `http://elasticsearch:9200` | Yes (dashboard) | Full ES URL for dashboard |
+| `ES_URL` | `http://elasticsearch:9200` | Yes (dashboard) | Full ES URL for dashboard — inside Docker use `elasticsearch:9200`; from the host use `localhost:9200` |
 | `HDFS_PATH` | `hdfs://namenode:9000/user/hadoop/reddit_data` | Yes | HDFS Parquet path |
 | `CHECKPOINT_PATH` | `hdfs://namenode:9000/user/hadoop/checkpoints` | Yes | Spark checkpoint location |
 | `DATA_FILE` | `data/sentiment140.csv` | No | Simulator dataset path |
@@ -225,9 +207,16 @@ Reference: See `.env.example` in the project root.
 | `ANOMALY_WINDOW` | `30` | No | Z-score anomaly window size |
 | `ANOMALY_ZSCORE` | `2.5` | No | Z-score anomaly threshold |
 | `WEBHOOK_URL` | -- | No | Webhook URL for alerts (Slack/Discord) |
-| `THRESHOLD` | `30.0` | No | Alert threshold (% negative) |
-| `WINDOW_MINUTES` | `15` | No | Alert evaluation window |
-| `CHECK_INTERVAL` | `60` | No | Alert check interval (seconds) |
+| `NEG_THRESHOLD_PCT` | `25` | No | Alert threshold (% negative) — alerting daemon reads this, not `THRESHOLD` |
+| `ALERT_WINDOW` | `120` | No | Alert look-back window (seconds) — not `WINDOW_MINUTES` |
+| `CHECK_INTERVAL` | `30` | No | Alert poll interval (seconds) — matches alerting daemon default |
+| `ADMIN_USER` / `CLIENT_USER` | `admin` / `client` | No | SCRAM account names created by `scripts/bootstrap_kafka_security.sh`; `ADMIN_PASS`/`CLIENT_PASS` are fail-hard in prod-like envs |
+| `DEV_MODE` | -- | No | Force explicit `ADMIN_PASS`/`CLIENT_PASS` even on dev hosts (CI/cloud) |
+| `SNAPSHOT_REPO` / `BACKUP_DIR` | `sentiment_backup` / `/usr/share/elasticsearch/data/snapshots` | No | `scripts/es_backup.sh` snapshot repo + data-dir location. `BACKUP_DIR` lives inside the `elasticsearch_data` Docker volume — size the volume with it |
+| `ES_AUTH` | `true` | Yes (prod) | ES auth on by default (`xpack.security.enabled`); prod compose requires `ELASTIC_PASSWORD`. Dev opt-out only via explicit `ES_AUTH=false` |
+| `ELASTIC_PASSWORD` / `ES_USERNAME` / `ES_PASSWORD` | -- | Yes (prod) | ES superuser password + app user (`es_app`) credentials; clients read `ES_USERNAME`/`ES_PASSWORD` |
+| `DASHBOARD_AUTH` / `DASHBOARD_TOKEN` | `off` / -- | Yes (prod) | Bearer-token gate on REST + WS; prod compose defaults `on` and requires a real token |
+| `CRAWL_ALLOWED_HOSTS` | -- | No | Comma-separated allowlist for crawl-bar scraping (SSRF guard); empty = crawling disabled |
 | `USE_AVRO` | `0` | No | Enable Avro serialization |
 | `SCHEMA_REGISTRY_URL` | `http://localhost:8082` | For Avro | Schema Registry URL |
 | `DLQ_TOPIC` | `dead-letter-queue` | No | Dead letter queue topic |
@@ -284,21 +273,42 @@ python src/alerting/sentiment_alert.py \
 
 ### Elasticsearch Snapshots
 
+Backups are driven by the hardened **`scripts/es_backup.sh`** (auth-aware,
+env-configurable; env contract in the script header): `ES_HOST` (localhost),
+`ES_PORT` (9200), `ES_INDEX` (default `reddit_sentiment_index`),
+`SNAPSHOT_REPO` (default `sentiment_backup`),
+`BACKUP_DIR` (default `/usr/share/elasticsearch/data/snapshots`),
+`ES_USERNAME`/`ES_PASSWORD` — **required** with prod compose (`ES_AUTH=true`;
+without credentials every snapshot call 401s on a healthy stack).
+
+```bash
+# Env + credentials (prod compose default has ES auth on)
+export ES_USERNAME=elastic ES_PASSWORD="$ELASTIC_PASSWORD"
+
+# Create a snapshot (registers the fs repo, then snapshots the index)
+./scripts/es_backup.sh
+
+# List snapshots / show stats / delete
+./scripts/es_backup.sh --list
+./scripts/es_backup.sh --stats
+./scripts/es_backup.sh --delete snapshot_20260724
+```
+
+Equivalent raw API (only if you need to bypass the script — note the repo name
+and location must match the script default `sentiment_backup` /
+`BACKUP_DIR`):
+
 ```bash
 # Register a snapshot repository
-curl -X PUT "localhost:9200/_snapshot/es_backup" -H 'Content-Type: application/json' -d'
-{
-  "type": "fs",
-  "settings": {
-    "location": "/usr/share/elasticsearch/backup"
-  }
-}'
+curl -sf -u "$ES_USERNAME:$ES_PASSWORD" -X PUT "localhost:9200/_snapshot/sentiment_backup" \
+  -H 'Content-Type: application/json' -d'
+{ "type": "fs", "settings": { "location": "/usr/share/elasticsearch/data/snapshots" } }'
 
 # Create a snapshot
-curl -X PUT "localhost:9200/_snapshot/es_backup/snapshot_$(date +%Y%m%d)"
+curl -sf -u "$ES_USERNAME:$ES_PASSWORD" -X PUT "localhost:9200/_snapshot/sentiment_backup/snapshot_$(date +%Y%m%d)"
 
 # Restore from snapshot
-curl -X POST "localhost:9200/_snapshot/es_backup/snapshot_20260724/_restore"
+curl -sf -u "$ES_USERNAME:$ES_PASSWORD" -X POST "localhost:9200/_snapshot/sentiment_backup/snapshot_20260724/_restore"
 ```
 
 ### HDFS Data

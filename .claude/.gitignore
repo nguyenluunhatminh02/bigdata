@@ -56,3 +56,48 @@ GoogleService-Info.plist
 
 .mcp.json
 .gemini/*
+
+# Local-only dirs (synced in from other projects, not part of this repo)
+artifacts/
+deploy/
+plans/
+projects/
+
+# Untracked skill/agent/command files synced from other projects
+skills/bug_report/
+skills/cross_branch_qa/
+skills/deep-budget-mode/
+deep-budget-plan-phase-09.md
+
+# Medium-clone agent smoke (`.ts.md` suffix not used by this repo)
+agents/*.ts.md
+
+# QA-toolkit commands from other project
+commands/*_test*.md
+commands/*_requirement*.md
+commands/*_automation*.md
+commands/analyze_flaky_tests.md
+commands/fetch_jira_requirements.md
+commands/generate_locator.md
+commands/import_test_results_xray.md
+commands/qa-flow.md
+commands/qa-full.md
+
+# Other-project hooks/workflows
+hooks/check_budget.js
+workflows/deep-research-db.mjs
+
+# Other-project skill packs
+skills/common/
+skills/flaky_test_analyzer/
+skills/framework_architect/
+skills/jira_integration/
+skills/locator_healer_agent/
+skills/qa_automation_engineer/
+skills/qa_flow_orchestrator/
+skills/rbt_manual_testing/
+skills/requirements_analyzer/
+skills/sbtm_exploratory/
+skills/smart_locator_agent/
+skills/test_data_generator/
+skills/ui_debug_agent/

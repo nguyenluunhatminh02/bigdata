@@ -33,10 +33,6 @@ services:
     ports:
       - "3000:3000"
 
-  kibana:
-    ports:
-      - "5601:5601"
-
   prometheus:
     ports:
       - "9090:9090"

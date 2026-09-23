@@ -7,6 +7,17 @@ Báo cáo xác minh dự án **Big Data Sentiment Analysis Platform** bằng dee
 Trạng thái: **sau khi các thay đổi P0/P1 (xem git log) được thực hiện, các mục
 "Deploy gates" bên dưới cần được re-verify bằng một lần `docker compose up` thật.**
 
+> **📍 Deployment note (2026-09-22) — version hiện tại là 3.3.0, không phải 3.4.1.**
+> Báo cáo này xác minh chống source **v3.4.1** (đúng thời điểm 2026-08-29). Stack
+> deploy thực tế trên host chạy **Spark 3.3.0** (`docker-compose.boot.yml`, Spark images
+> 3.3.0-hadoop3.3 + connector `spark-sql-kafka-0-10_2.12:3.3.0`) và deck thuyết trình
+> ghi 3.3.0. Hệ quả: các mục bên dưới ghi "đã fix bởi upgrade 3.1.1 → 3.4.1" (SPARK-41375)
+> hoặc "chưa fix trên 3.4.1" (SPARK-49878) là đúng chống source v3.4.1 nhưng **không áp
+> dụng nguyên văn cho 3.3.0** — trên 3.3.0 cả hai issue đều thuộc nhánh cũ hơn và các
+> mitigation (validation offset startup `validate_kafka_offsets.py` + `failOnDataLoss=true`)
+> vẫn là biện pháp giữ nguyên. Cần re-verify các mục này trên 3.3.0 khi hạ tầng chạy
+> lại đủ stack (xem "what is NOT verified" trong docs/STATUS.md).
+
 ---
 
 ## 1. Kết luận tổng quát
@@ -30,7 +41,8 @@ trong [HashtagCashtag](https://github.com/shafiab/HashtagCashtag) và
 
 - Trạng thái: PLAINTEXT listeners, không SASL, không TLS, không authorizer/ACLs
   ([docker-compose.yml](docker-compose.yml) `KAFKA_LISTENER_SECURITY_PROTOCOL_MAP
-  =PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT`; [k8s/kafka/statefulset.yaml](k8s/kafka/statefulset.yaml)).
+  =PLAINTEXT:PLAINTEXT,PLAINTEXT_INTERNAL:PLAINTEXT`; the k8s manifest mirror
+  was retired with `k8s/` 2026-09-19).
 - Hệ quả (nguồn: [Confluent security overview](https://docs.confluent.io/platform/current/security/overview.html),
   [Kafka authorization docs](https://kafka.apache.org/34/security/authorization-and-acls/)):
   không cấu hình authorizer → **mọi authorization check pass**; nếu cấu hình AclAuthorizer mà

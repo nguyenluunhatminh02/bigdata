@@ -25,9 +25,12 @@ class TestRedditProducerImport:
 
         praw is installed in the venv; the module's import-time `import praw`
         is real, but the connectivity check needs a fake praw client (praw_ok).
+        env_clear=True wipes runner env (CI sets REDDIT_CLIENT_ID=test), so
+        the "missing" state is hermetic.
         """
         with pytest.raises(SystemExit):
-            import_producer_module("reddit_producer", env={}, praw_ok=True)
+            import_producer_module("reddit_producer", env={}, praw_ok=True,
+                                   env_clear=True)
 
     def test_missing_only_secret_exits(self, import_producer_module):
         with pytest.raises(SystemExit):
@@ -35,6 +38,7 @@ class TestRedditProducerImport:
                 "reddit_producer",
                 env={"REDDIT_CLIENT_ID": "cid123"},
                 praw_ok=True,
+                env_clear=True,
             )
 
 
@@ -51,10 +55,6 @@ class TestRedditStreaming:
             env={"REDDIT_CLIENT_ID": "cid123", "REDDIT_CLIENT_SECRET": "secret123"},
             praw_ok=True,
         )
-
-    def _restore_search_keyword(self, mod):
-        """stream_comments reads module-global SEARCH_KEYWORD each call."""
-        mod.SEARCH_KEYWORD = ""
 
     def _comment(self, cid="abc123", body="I love this architecture", author="alice"):
         c = MagicMock()

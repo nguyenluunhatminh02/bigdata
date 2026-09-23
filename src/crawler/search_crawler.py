@@ -195,12 +195,12 @@ def crawl_and_push_keyword(
         articles.append(article)
 
     # Push to Kafka
+    pushed = 0
     try:
         kafka_bootstrap = __import__("os").getenv("KAFKA_SERVERS", "localhost:9092")
         topic = __import__("os").getenv("KAFKA_TOPIC", "social-media-topic")
 
         producer = make_producer(kafka_bootstrap)
-        pushed = 0
 
         for art in articles:
             body = art["text"] or f"{art['title']}. {art.get('snippet', '')}"
@@ -231,7 +231,7 @@ def crawl_and_push_keyword(
     return {
         "keyword": keyword,
         "found": len(items),
-        "scraped": sum(1 for a in articles if a["text"]),
+        "scraped": sum(1 for a in articles if a["text"] and not a["scrape_error"]),
         "pushed": pushed,
         "articles": articles[:max_results],
         "duration": duration,

@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -73,18 +74,32 @@ class TestSentimentAlertEsQuery:
         assert labels["POSITIVE"] == 25
 
     def test_es_query_window_parameter(self):
-        """The window parameter is sent in the ES range query."""
+        """The window parameter is sent as NUMERIC epoch-millis in the range query.
+
+        Regression guard (2026-09-22): the ES ``timestamp`` field is a long
+        epoch-millis (elasticsearch-spark writes TimestampType as millis), so
+        date-math strings ("now-300s") 400 against it — the alerting daemon
+        then silently saw empty windows and never fired (live-proven: 151
+        checks / 0 alerts / no ``sentiment_neg_ratio`` series). Bounds must be
+        numbers.
+        """
         mock_resp = MagicMock()
         mock_resp.__enter__.return_value = mock_resp
         mock_resp.read.return_value = json.dumps({}).encode()
 
+        before = int(time.time() * 1000)
         with patch("src.alerting.sentiment_alert.urlopen", return_value=mock_resp) as mk:
             sa_es_query(window=300)
+        after = int(time.time() * 1000)
 
         req = mk.call_args[0][0]
         body = json.loads(req.data)
-        gte = body["query"]["range"]["timestamp"]["gte"]
-        assert "now-300s" in gte
+        rng = body["query"]["range"]["timestamp"]
+        assert isinstance(rng["gte"], int), "gte must be numeric epoch-millis (date-math 400s on long fields)"
+        assert isinstance(rng["lte"], int), "lte must be numeric epoch-millis"
+        assert abs((rng["lte"] - rng["gte"]) - 300_000) <= 1_000, "window must be 300s in ms"
+        assert before <= rng["lte"] <= after + 1_000, "lte must be 'now' at query time"
+        assert rng["gte"] >= before - 300_000, "gte must open the 300s window before now"
 
     def test_es_query_zero_results(self):
         """Query returning empty aggregations is handled gracefully."""

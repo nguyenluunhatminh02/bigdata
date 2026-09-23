@@ -7,7 +7,7 @@ import {
   useReducer,
 } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
-import { useChat } from './hooks/useChat';
+import { apiFetch } from './auth';
 import Header from './components/Header';
 import KPICards from './components/KPICards';
 import SentimentTrendChart from './components/charts/SentimentTrendChart';
@@ -17,16 +17,16 @@ import SubredditChart from './components/charts/SubredditChart';
 import AnomalyAlerts from './components/AnomalyAlerts';
 import CommentsTable from './components/CommentsTable';
 import CommentsFeed from './components/CommentsFeed';
-import ChatBot from './components/ChatBot';
+import CrawlBar from './components/CrawlBar';
+import CrawlToast from './components/CrawlToast';
 import { YouTubeAnalyzer } from './components/YouTubeAnalyzer';
 import type { TimeRange, Anomaly, TrendPoint, Stats, Comment } from './types';
 
-const WS_URL = `ws://${window.location.hostname}:8008`;
 const MAX_TREND = 60;
 
 async function fetchTrend(range: TimeRange): Promise<TrendPoint[]> {
   try {
-    const res = await fetch(`/api/trend?range=${range}`);
+    const res = await apiFetch(`/api/trend?range=${range}`);
     const json = await res.json();
     return (json.data || []).map((d: Record<string, unknown>) => ({
       timestamp: d.timestamp as string,
@@ -64,8 +64,10 @@ function feedReducer(state: Comment[], action: FeedAction): Comment[] {
 }
 
 function commentsQuery(range: TimeRange): string {
-  // 1500 covers the max ingest (1000) + any WS-scoped extras with headroom.
-  const params = new URLSearchParams({ limit: '1500', range });
+  // Server caps /api/comments limit at 500 (see realtime_server get_comments
+  // route: "limit must be 1..500"). Request the cap — the corpus can outgrow
+  // it (max ingest 1000 + WS extras); 500 is the most a single fetch returns.
+  const params = new URLSearchParams({ limit: '500', range });
   return `/api/comments?${params}`;
 }
 
@@ -73,7 +75,7 @@ async function fetchScores(range: TimeRange, keyword: string): Promise<Array<{ke
   try {
     const params = new URLSearchParams({ range });
     if (keyword) params.set('q', keyword);
-    const res = await fetch(`/api/scores?${params}`);
+    const res = await apiFetch(`/api/scores?${params}`);
     const json = await res.json();
     return json.data || [];
   } catch {
@@ -82,9 +84,8 @@ async function fetchScores(range: TimeRange, keyword: string): Promise<Array<{ke
 }
 
 export default function App() {
-  const wsHook = useWebSocket(WS_URL);
+  const wsHook = useWebSocket();
   const { data, isConnected, sendMessage: wsSend, onMessage: wsOnMessage } = wsHook;
-  const chat = useChat();
   const [timeRange, setTimeRange] = useState<TimeRange>('1h');
   const [sentimentFilter, setSentimentFilter] = useState<string[]>([
     'POSITIVE',
@@ -98,16 +99,36 @@ export default function App() {
   const [scores, setScores] = useState<Array<{key: string; count: number}>>([]);
   const [totalComments, setTotalComments] = useState<number>(0);
   const [feed, dispatchFeed] = useReducer(feedReducer, []);
+  // Crawl state — replaces the chat state entirely.
+  const [crawlMsg, setCrawlMsg] = useState<string | null>(null);
+  const [crawlBusy, setCrawlBusy] = useState(false);
+  const crawlInFlight = useRef(false);
   const prevAnomalyRef = useRef<string>('');
   // Full-comment feed is re-fetched whenever the corpus grows (see the two
   // effects below keyed on totalComments) so newly analyzed comments always
   // show up in "All Comments", not just a one-time snapshot at mount.
   const lastLoadedTotalRef = useRef<number>(-1);
 
-  // Wire chat message listener to WebSocket
+  // Crawl WS listener: crawl_response = result/ack, crawl_update = async
+  // background crawl finished. Borrow the same WS send path — no chat layer.
   useEffect(() => {
-    wsOnMessage(chat.processIncoming);
-  }, [wsOnMessage, chat.processIncoming]);
+    return wsOnMessage((raw: string) => {
+      let parsed: { type?: string; text?: string };
+      try {
+        parsed = JSON.parse(raw);
+      } catch {
+        return;
+      }
+      if (!parsed.type || !parsed.text) return;
+      if (parsed.type === 'crawl_response' || parsed.type === 'crawl_update') {
+        setCrawlMsg(parsed.text);
+        if (parsed.type === 'crawl_response') {
+          setCrawlBusy(false);
+          crawlInFlight.current = false;
+        }
+      }
+    });
+  }, [wsOnMessage]);
 
   useEffect(() => {
     fetchTrend(timeRange).then(setTrendHistory);
@@ -126,12 +147,14 @@ export default function App() {
   useEffect(() => {
     if (totalComments === lastLoadedTotalRef.current) return;
     lastLoadedTotalRef.current = totalComments;
-    fetch(commentsQuery(timeRange))
+    const controller = new AbortController();
+    apiFetch(commentsQuery(timeRange), { signal: controller.signal })
       .then((res) => res.json().catch(() => null))
       .then((json) => {
         if (json?.data) dispatchFeed({ type: 'rest', comments: json.data });
       })
       .catch(() => {});
+    return () => controller.abort();
   }, [totalComments, timeRange]);
 
   // Merge WS-scoped comments into the feed (dedup keyed by body).
@@ -148,7 +171,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await fetch(`/api/search?q=${encodeURIComponent(keyword)}&range=all`);
+      const res = await apiFetch(`/api/search?q=${encodeURIComponent(keyword)}&range=all`);
       if (res.ok) {
         const json = await res.json();
         setSearchResults(json);
@@ -157,6 +180,46 @@ export default function App() {
       // ignore
     }
   }, []);
+
+  // Crawl send — the direct dashboard action that used to go through chat.
+  const handleCrawl = useCallback((command: string) => {
+    if (crawlInFlight.current) return;
+    crawlInFlight.current = true;
+    setCrawlBusy(true);
+    setCrawlMsg(null);
+    wsSend(JSON.stringify({ type: 'crawl', command }));
+  }, [wsSend]);
+
+  const handleClear = useCallback(async () => {
+    if (crawlBusy) return; // de-dup: WS crawl + clear both mutate the corpus
+    crawlInFlight.current = true;
+    setCrawlBusy(true);
+    setCrawlMsg(null);
+    try {
+      const res = await apiFetch('/api/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setCrawlMsg(`❌ Clear thất bại: ${json.error || `HTTP ${res.status}`}`);
+        return;
+      }
+      setCrawlMsg(`✅ Đã xóa ${json.deleted ?? 0} comment khỏi index`);
+      setTotalComments(0);
+      setAlerts([]);
+      setSearchResults(null);
+      setSearchKeyword('');
+      setScores([]);
+      dispatchFeed({ type: 'rest', comments: [] });
+    } catch (e) {
+      setCrawlMsg(`❌ Clear thất bại: ${(e as Error).message || 'Network error'}`);
+    } finally {
+      crawlInFlight.current = false;
+      setCrawlBusy(false);
+    }
+  }, [crawlBusy]);
 
   const lastUpdate = useMemo(() => {
     if (!data?.stats?.timestamp) return null;
@@ -206,13 +269,15 @@ export default function App() {
     setSentimentFilter(labels);
   }, []);
 
-  if (data?.anomaly) {
+  // New anomalies from the WS feed push alerts — side effect must live in
+  // useEffect, not the render body (React rule: no setState during render).
+  useEffect(() => {
+    if (!data?.anomaly) return;
     const key = `${data.anomaly.timestamp}-${data.anomaly.type}`;
-    if (key !== prevAnomalyRef.current) {
-      prevAnomalyRef.current = key;
-      setAlerts((prev) => [data.anomaly!, ...prev].slice(0, 50));
-    }
-  }
+    if (key === prevAnomalyRef.current) return;
+    prevAnomalyRef.current = key;
+    setAlerts((prev) => [data.anomaly!, ...prev].slice(0, 50));
+  }, [data?.anomaly]);
 
   const displayStats = searchResults ? searchResults.stats : data?.stats;
   const displayComments = useMemo(() => {
@@ -233,20 +298,15 @@ export default function App() {
           onSentimentFilterChange={handleSentimentFilterChange}
           searchKeyword={searchKeyword}
           onSearch={handleSearch}
+          crawlBar={<CrawlBar onSend={handleCrawl} isConnected={isConnected} busy={crawlBusy} />}
+          onClear={handleClear}
+          clearBusy={crawlBusy}
         />
         <div className="waiting">
           <div className="spinner" />
           <div>Đang kết nối...</div>
         </div>
-        <ChatBot
-          messages={chat.messages}
-          isOpen={chat.isOpen}
-          onToggle={() => chat.setIsOpen(!chat.isOpen)}
-          onSend={chat.sendMessage}
-          sendToServer={(text) => wsSend(JSON.stringify({ type: 'chat', message: text }))}
-          onClear={chat.clearMessages}
-          isProcessing={chat.isProcessing}
-        />
+        <CrawlToast message={crawlMsg} busy={crawlBusy} onDismiss={() => setCrawlMsg(null)} />
       </>
     );
   }
@@ -263,6 +323,9 @@ export default function App() {
         onSentimentFilterChange={handleSentimentFilterChange}
         searchKeyword={searchKeyword}
         onSearch={handleSearch}
+        crawlBar={<CrawlBar onSend={handleCrawl} isConnected={isConnected} busy={crawlBusy} />}
+        onClear={handleClear}
+        clearBusy={crawlBusy}
       />
       <div className="dashboard">
         {displayStats && <KPICards stats={displayStats} />}
@@ -284,15 +347,7 @@ export default function App() {
 
         <CommentsFeed comments={feed} total={totalComments} />
       </div>
-      <ChatBot
-        messages={chat.messages}
-        isOpen={chat.isOpen}
-        onToggle={() => chat.setIsOpen(!chat.isOpen)}
-        onSend={chat.sendMessage}
-        sendToServer={(text) => wsSend(JSON.stringify({ type: 'chat', message: text }))}
-        onClear={chat.clearMessages}
-        isProcessing={chat.isProcessing}
-      />
+      <CrawlToast message={crawlMsg} busy={crawlBusy} onDismiss={() => setCrawlMsg(null)} />
     </>
   );
 }

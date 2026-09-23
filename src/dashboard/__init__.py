@@ -1,1 +1,1 @@
-# Dashboard package — realtime server + chatbot engine
+# Dashboard package — realtime server + crawler-driven ingest

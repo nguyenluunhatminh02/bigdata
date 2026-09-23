@@ -364,33 +364,38 @@ When a sentiment anomaly is detected (z-score > 2.5), the `anomaly` field is pop
 
 Possible anomaly types: `negative_spike`, `positive_surge`.
 
-### Chat Messages (Client to Server)
+### Crawl Commands (Client to Server)
 
-The WebSocket supports a simple chat protocol for the chatbot engine:
+The WebSocket accepts crawl commands from the dashboard crawl bar (no chat layer):
 
 **Send**:
 ```json
 {
-  "type": "chat",
-  "message": "show me negative comments in the last hour"
+  "type": "crawl",
+  "command": "crawl AI 3 bài"
 }
 ```
 
-**Receive**:
+**Receive** (synchronous result / async ack):
 ```json
 {
-  "type": "chat_response",
-  "text": "Found 143 negative comments in the last hour. The most recent: '@user: This update broke everything...'"
+  "type": "crawl_response",
+  "text": "⏳ Đang crawl **AI** (3 bài)... Tôi sẽ báo khi xong!"
 }
 ```
 
-The chatbot supports intents for:
-- Stats queries ("how many positive comments?")
-- Trend analysis ("show me the trend for the last hour")
-- Comment listing ("show me 5 negative comments")
-- Keyword search ("search for AI")
-- Health checks ("is the system healthy?")
-- Crawl commands ("crawl AI news 5 articles")
+Background keyword crawls also push a `crawl_update` frame to all connected
+clients when they finish.
+
+Supported commands:
+- `crawl <keyword> <N> bài` → Google News search + scrape + Kafka
+- `scrape <url>` → single-URL scrape + Kafka (SSRF-guarded by `CRAWL_ALLOWED_HOSTS`)
+- `crawl status` → current crawl tasks
+- `crawl stop <task_id>` → cancel a running crawl
+- `crawl RSS <source>` → trigger RSS ingest for a source
+
+Rate limiting: per-connection budget (3 commands / 10s → 429 text reply) and a
+global 1-concurrent-keyword-crawl cap (60s refill).
 
 ---
 

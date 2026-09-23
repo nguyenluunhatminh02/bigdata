@@ -22,7 +22,8 @@ def import_producer_module():
 
     Usage: ``mod = import_producer_module("simulated_producer", env=..., praw_ok=True)``
     """
-    def _get(module_name: str, env: dict | None = None, *, praw_ok: bool = False) -> object:
+    def _get(module_name: str, env: dict | None = None, *, praw_ok: bool = False,
+             env_clear: bool = False) -> object:
         # Accept both "simulated_producer" and "src.producers.simulated_producer".
         full_name = (
             module_name
@@ -39,7 +40,9 @@ def import_producer_module():
 
         patchers = [
             patch("src.producers.base_producer.make_producer", return_value=fake_producer),
-            patch.dict("os.environ", env, clear=False),
+            # env_clear=True wipes inherited CI env (e.g. REDDIT_CLIENT_ID=test)
+            # so "missing creds" tests are hermetic regardless of the runner.
+            patch.dict("os.environ", env, clear=env_clear),
         ]
         if praw_ok:
             # Fake a praw module so the import-time `import praw` and the

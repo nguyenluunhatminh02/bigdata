@@ -14,6 +14,7 @@ import asyncio
 import json
 import os
 import sys
+import time
 import types
 from unittest.mock import MagicMock, patch
 
@@ -107,15 +108,27 @@ class TestTimeRangeQuery:
         assert rs._time_range_query("all") is None
 
     def test_time_range_query_valid(self):
-        """Valid range key returns correct ES range syntax."""
+        """Valid range key returns numeric epoch-millis bounds.
+
+        ``timestamp`` is a long epoch-millis field — ES date-math strings
+        (``now-60m``) 400 against it, so bounds must be numbers.
+        """
+        before = int(time.time() * 1000)
         result = rs._time_range_query("1h")
-        assert result == {"range": {"timestamp": {"gte": "now-60m", "lte": "now"}}}
+        after = int(time.time() * 1000)
 
-        result_5m = rs._time_range_query("5m")
-        assert result_5m["range"]["timestamp"]["gte"] == "now-5m"
+        assert result is not None
+        rng = result["range"]["timestamp"]
+        assert isinstance(rng["gte"], int), "gte must be numeric epoch-millis (date-math 400s on long fields)"
+        assert isinstance(rng["lte"], int), "lte must be numeric epoch-millis"
+        assert abs((rng["lte"] - rng["gte"]) - 3_600_000) <= 1_000, "1h window must be 3600000ms"
+        assert before <= rng["lte"] <= after + 1_000, "lte must be 'now' at query time"
 
-        result_24h = rs._time_range_query("24h")
-        assert result_24h["range"]["timestamp"]["gte"] == "now-1440m"
+        rng_5m = rs._time_range_query("5m")["range"]["timestamp"]
+        assert abs((rng_5m["lte"] - rng_5m["gte"]) - 5 * 60_000) <= 1_000
+
+        rng_24h = rs._time_range_query("24h")["range"]["timestamp"]
+        assert abs((rng_24h["lte"] - rng_24h["gte"]) - 24 * 3_600_000) <= 1_000
 
     def test_time_range_query_unknown_key(self):
         """Unknown key returns None."""
@@ -246,7 +259,9 @@ class TestGetComments:
         body = json.loads(req.data)
         assert body["size"] == 5
         must = body["query"]["bool"]["must"]
-        assert {"term": {"sentiment_label": "POSITIVE"}} in must
+        # term filters on text-mapped fields need the .keyword subfield —
+        # a bare term on sentiment_label is not queryable in ES 8.
+        assert {"term": {"sentiment_label.keyword": "POSITIVE"}} in must
         assert {"match": {"body": "AI"}} in must
 
     def test_get_comments_sentiment_all(self, mock_es_resp):
@@ -320,15 +335,21 @@ class TestGetTrend:
 
     def test_get_trend_default_range(self, mock_es_resp):
         """get_trend with range_key='all' should use a default 24h range."""
+        before = int(time.time() * 1000)
         with patch.object(rs, "urlopen", return_value=mock_es_resp({
             "aggregations": {"timeline": {"buckets": []}},
         })) as mk:
             rs.get_trend(range_key="all")
+        after = int(time.time() * 1000)
 
         req = mk.call_args[0][0]
         body = json.loads(req.data)
-        # The query should contain a range (not be None) even for 'all'
-        assert body["query"]["range"]["timestamp"]["gte"] == "now-24h"
+        # The query should contain a range (not be None) even for 'all',
+        # as numeric epoch-millis (timestamp is a long field).
+        rng = body["query"]["range"]["timestamp"]
+        assert isinstance(rng["gte"], int), "default 24h range must be numeric epoch-millis"
+        assert abs((rng["lte"] - rng["gte"]) - 24 * 3_600_000) <= 1_000, "window must be 24h"
+        assert before <= rng["lte"] <= after + 1_000
 
 
 # =============================================================================
@@ -711,40 +732,41 @@ class TestHttpHandler:
 
 
 class TestWsHandler:
-    def test_ws_handler_chat(self):
-        """WebSocket chat messages are processed and echoed back."""
+    def test_ws_handler_crawl(self):
+        """WebSocket crawl commands are dispatched and echoed back."""
         ws = MockWebSocket([
-            json.dumps({"type": "chat", "message": "xin chào"}),
+            json.dumps({"type": "crawl", "command": "crawl AI 3 bài"}),
         ])
 
-        with patch.object(rs, "_chat_process", return_value="Xin chào! Bạn cần gì?") as mock_chat:
+        with patch.object(
+            rs,
+            "_handle_crawl_command",
+            return_value={"type": "crawl_response", "text": "⏳ Đang crawl AI..."},
+        ) as mock_crawl:
             asyncio.run(rs.ws_handler(ws))
 
         assert len(ws.sent) == 1
         response = json.loads(ws.sent[0])
-        assert response["type"] == "chat_response"
-        assert response["text"] == "Xin chào! Bạn cần gì?"
-        mock_chat.assert_called_once()
-        # Verify deps are passed
-        _, kwargs = mock_chat.call_args
-        assert kwargs["stats_fn"] is rs.get_stats
-        assert kwargs["trend_fn"] is rs.get_trend
+        assert response["type"] == "crawl_response"
+        assert response["text"] == "⏳ Đang crawl AI..."
+        mock_crawl.assert_called_once_with("crawl AI 3 bài")
 
-    def test_ws_handler_chat_disabled(self):
-        """When _CHAT_ENABLED is False, chat messages are silently ignored."""
+    def test_ws_handler_crawl_disabled(self):
+        """When _CRAWL_ENABLED is False, crawl commands are silently ignored."""
         ws = MockWebSocket([
-            json.dumps({"type": "chat", "message": "xin chào"}),
+            json.dumps({"type": "crawl", "command": "crawl AI 3 bài"}),
         ])
 
-        with patch.object(rs, "_CHAT_ENABLED", False):
+        with patch.object(rs, "_CRAWL_ENABLED", False):
             asyncio.run(rs.ws_handler(ws))
 
         assert len(ws.sent) == 0
 
-    def test_ws_handler_non_chat_skipped(self):
-        """Non-chat messages (e.g. 'ping') are ignored."""
+    def test_ws_handler_non_crawl_skipped(self):
+        """Non-crawl messages (e.g. 'ping', old 'chat') are ignored."""
         ws = MockWebSocket([
             json.dumps({"type": "ping", "message": "keepalive"}),
+            json.dumps({"type": "chat", "message": "xin chào"}),
         ])
 
         asyncio.run(rs.ws_handler(ws))
@@ -757,28 +779,28 @@ class TestWsHandler:
         asyncio.run(rs.ws_handler(ws))
         assert len(ws.sent) == 0
 
-    def test_ws_handler_empty_message_skipped(self):
-        """Empty or whitespace-only chat messages are skipped."""
+    def test_ws_handler_empty_command_skipped(self):
+        """Empty or whitespace-only crawl commands are skipped."""
         ws = MockWebSocket([
-            json.dumps({"type": "chat", "message": ""}),
-            json.dumps({"type": "chat", "message": "   "}),
+            json.dumps({"type": "crawl", "command": ""}),
+            json.dumps({"type": "crawl", "command": "   "}),
         ])
 
         asyncio.run(rs.ws_handler(ws))
         assert len(ws.sent) == 0
 
-    def test_ws_handler_chat_error_handled(self):
-        """When _chat_process raises, an error message is sent back."""
+    def test_ws_handler_crawl_error_handled(self):
+        """When _handle_crawl_command raises, an error message is sent back."""
         ws = MockWebSocket([
-            json.dumps({"type": "chat", "message": "hello"}),
+            json.dumps({"type": "crawl", "command": "crawl AI 3 bài"}),
         ])
 
-        with patch.object(rs, "_chat_process", side_effect=ValueError("Oops")):
+        with patch.object(rs, "_handle_crawl_command", side_effect=ValueError("Oops")):
             asyncio.run(rs.ws_handler(ws))
 
         assert len(ws.sent) == 1
         response = json.loads(ws.sent[0])
-        assert response["type"] == "chat_response"
+        assert response["type"] == "crawl_response"
         assert "Lỗi" in response["text"]
 
     def test_ws_handler_connected_set_cleans_up(self):

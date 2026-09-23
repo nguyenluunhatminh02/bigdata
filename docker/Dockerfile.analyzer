@@ -1,0 +1,18 @@
+FROM python:3.10-slim
+
+WORKDIR /app
+
+# Lightweight analyzer service (scripts/analyze_server.py): YouTube/Reddit
+# fetch + scoring via sentiment-service HTTP + bulk-index into ES.
+# NO heavy NLP here — that lives in sentiment-service (transformers/ONNX).
+RUN pip install --no-cache-dir \
+    fastapi uvicorn httpx python-dotenv
+
+# Copy the whole scripts/ package (analyze_youtube, analyze_reddit are
+# imported lazily inside the handler; sys.path already includes /app).
+COPY scripts/ /app/scripts/
+COPY nlp/ /app/nlp/
+
+EXPOSE 8010
+
+CMD ["uvicorn", "scripts.analyze_server:app", "--host", "0.0.0.0", "--port", "8010"]

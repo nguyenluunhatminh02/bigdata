@@ -1,4 +1,5 @@
 import { useState, useRef, useCallback } from 'react';
+import type { ReactNode } from 'react';
 import type { TimeRange } from '../types';
 import { TIME_RANGE_LABELS } from '../types';
 
@@ -11,7 +12,18 @@ interface HeaderProps {
   onSentimentFilterChange: (labels: string[]) => void;
   searchKeyword: string;
   onSearch: (keyword: string) => void;
+  crawlBar?: ReactNode;
+  /** Xóa toàn bộ dữ liệu comment khỏi ES index. */
+  onClear?: () => void;
+  /** Đang có request Clear chạy (disable nút + confirm). */
+  clearBusy?: boolean;
 }
+
+const SEG_CLASS: Record<string, string> = {
+  POSITIVE: 'on-pos',
+  NEGATIVE: 'on-neg',
+  NEUTRAL: 'on-neu',
+};
 
 export default function Header({
   isConnected,
@@ -22,9 +34,14 @@ export default function Header({
   onSentimentFilterChange,
   searchKeyword,
   onSearch,
+  crawlBar,
+  onClear,
+  clearBusy,
 }: HeaderProps) {
   const [input, setInput] = useState(searchKeyword);
   const timer = useRef<ReturnType<typeof setTimeout>>();
+  const [confirming, setConfirming] = useState(false);
+  const confirmTimer = useRef<ReturnType<typeof setTimeout>>();
 
   const handleChange = useCallback((value: string) => {
     setInput(value);
@@ -41,57 +58,74 @@ export default function Header({
     }
   };
 
+  const handleClearClick = () => {
+    clearTimeout(confirmTimer.current);
+    if (!confirming) {
+      setConfirming(true);
+      confirmTimer.current = setTimeout(() => setConfirming(false), 4000);
+      return;
+    }
+    setConfirming(false);
+    onClear?.();
+  };
+
   return (
     <header className="header">
-      <h1>Real-Time Sentiment Monitor</h1>
+      <h1>
+        Real-Time Sentiment <span className="mono">Monitor</span>
+      </h1>
       <div className="controls">
         <input
           type="text"
           placeholder="Tìm kiếm keyword..."
           value={input}
           onChange={(e) => handleChange(e.target.value)}
-          style={{
-            background: '#1e293b',
-            color: '#e2e8f0',
-            border: '1px solid #334155',
-            borderRadius: 8,
-            padding: '8px 12px',
-            fontSize: 13,
-            outline: 'none',
-            width: 200,
-          }}
+          aria-label="Search keyword"
         />
-        <div style={{ display: 'flex', gap: 6 }}>
+
+        <div className="segment" role="group" aria-label="Lọc theo cảm xúc">
           {['POSITIVE', 'NEGATIVE', 'NEUTRAL'].map((label) => (
             <button
               key={label}
+              type="button"
               onClick={() => toggleSentiment(label)}
-              style={{
-                padding: '4px 10px',
-                borderRadius: 6,
-                border: `1px solid ${sentimentFilter.includes(label) ? '#60a5fa' : '#334155'}`,
-                background: sentimentFilter.includes(label) ? '#1e3a5f' : 'transparent',
-                color: sentimentFilter.includes(label) ? '#60a5fa' : '#94a3b8',
-                cursor: 'pointer',
-                fontSize: 12,
-                fontWeight: 500,
-              }}
+              className={sentimentFilter.includes(label) ? SEG_CLASS[label] : undefined}
+              aria-pressed={sentimentFilter.includes(label)}
             >
               {label}
             </button>
           ))}
         </div>
-        <select value={timeRange} onChange={(e) => onTimeRangeChange(e.target.value as TimeRange)}>
+
+        <select value={timeRange} onChange={(e) => onTimeRangeChange(e.target.value as TimeRange)} aria-label="Khoảng thời gian">
           {Object.entries(TIME_RANGE_LABELS).map(([key, label]) => (
-            <option key={key} value={key}>{label}</option>
+            <option key={key} value={key}>
+              {label}
+            </option>
           ))}
         </select>
-        <span className={`badge ${isConnected ? 'online' : 'offline'}`}>
-          ● {isConnected ? 'Connected' : 'Disconnected'}
+
+        <span className="conn readout">
+          <span className={`dot ${isConnected ? 'live' : 'down'}`} aria-hidden />
+          {isConnected ? 'LIVE' : 'LOOKING'}
         </span>
-        <span className="last-update">
-          {lastUpdate ? `Last: ${lastUpdate}` : '—'}
-        </span>
+
+        <span className="last-update">{lastUpdate ? `last ${lastUpdate}` : '—'}</span>
+
+        {onClear && (
+          <button
+            type="button"
+            className={`clear-btn ${confirming ? 'confirm' : ''}`}
+            onClick={handleClearClick}
+            disabled={clearBusy}
+            aria-label="Xóa toàn bộ dữ liệu"
+            title="Xóa toàn bộ comment khỏi index"
+          >
+            {clearBusy ? 'Đang xóa…' : confirming ? 'Chắc chắn?' : 'Clear'}
+          </button>
+        )}
+
+        {crawlBar}
       </div>
     </header>
   );

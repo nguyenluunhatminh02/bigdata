@@ -1,0 +1,1594 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Sentiment Stack · Câu chuyện của một comment — giải thích cho mọi lứa tuổi</title>
+<meta name="description" content="Giải thích kiến trúc nền tảng phân tích cảm xúc mạng xã hội bằng hai chế độ: câu chuyện dễ hiểu cho trẻ em và bản kỹ thuật cho chuyên gia.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@600;700;800&family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&display=swap">
+<style>
+  /* ─────────────────────────── Theme tokens ─────────────────────────── */
+  :root {
+    --bg: #eef2f7;
+    --surface: #ffffff;
+    --surface-2: #f5f8fc;
+    --text: #14263c;
+    --text-2: #3d546e;
+    --muted: #60748c;
+    --border: #d5deea;
+    --accent: #0f6cbd;
+    --accent-soft: rgba(15, 108, 189, 0.08);
+    --hero-bg: #0b1d30;
+    --hero-bg-2: #10263e;
+    --hero-text: #f1f7fd;
+    --hero-muted: #9db4cc;
+    --ok: #15854a;
+    --bad: #c92a2a;
+    --warn: #a05c00;
+    --shadow: 0 1px 2px rgba(16, 42, 75, 0.06), 0 8px 24px -12px rgba(16, 42, 75, 0.18);
+
+    /* Brand colors (identity — fixed across themes) */
+    --c-kafka: #e5484d;
+    --c-zookeeper: #6b7f96;
+    --c-schema: #8b5cf6;
+    --c-producers: #c2410c;
+    --c-dlq: #64748b;
+    --c-spark: #e25a1c;
+    --c-hdfs: #eab308;
+    --c-es: #0d9488;
+    --c-kibana: #06b6d4;
+    --c-fastapi: #0e9f9f;
+    --c-onnx: #6366f1;
+    --c-phobert: #8b5cf6;
+    --c-vader: #5b6b84;
+    --c-react: #0ea5e9;
+    --c-ws: #10b981;
+    --c-crawler: #84cc16;
+    --c-reddit: #ff4500;
+    --c-alert: #f43f5e;
+    --c-prom: #e6522c;
+    --c-grafana: #f46800;
+    --c-docker: #2496ed;
+    --c-batch: #7c3aed;
+    --c-ml: #4f46e5;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b1420;
+      --surface: #111c2b;
+      --surface-2: #16233a;
+      --text: #e7eef7;
+      --text-2: #a5b8cd;
+      --muted: #7489a3;
+      --border: #24374c;
+      --accent: #4d94dc;
+      --accent-soft: rgba(77, 148, 220, 0.12);
+      --hero-bg: #071624;
+      --hero-bg-2: #0b1f31;
+      --hero-text: #f2f8fe;
+      --hero-muted: #8faac6;
+      --ok: #4cb782;
+      --bad: #f07171;
+      --warn: #e0a34e;
+      --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px -14px rgba(0, 0, 0, 0.55);
+    }
+  }
+
+  :root[data-theme="dark"] {
+    --bg: #0b1420;
+    --surface: #111c2b;
+    --surface-2: #16233a;
+    --text: #e7eef7;
+    --text-2: #a5b8cd;
+    --muted: #7489a3;
+    --border: #24374c;
+    --accent: #4d94dc;
+    --accent-soft: rgba(77, 148, 220, 0.12);
+    --hero-bg: #071624;
+    --hero-bg-2: #0b1f31;
+    --hero-text: #f2f8fe;
+    --hero-muted: #8faac6;
+    --ok: #4cb782;
+    --bad: #f07171;
+    --warn: #e0a34e;
+    --shadow: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 28px -14px rgba(0, 0, 0, 0.55);
+  }
+
+  /* ─────────────────────────── Base ─────────────────────────── */
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: "IBM Plex Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+    font-size: 16px;
+    line-height: 1.7;
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, h4 {
+    font-family: "Sora", "Segoe UI", system-ui, sans-serif;
+    text-wrap: balance;
+    line-height: 1.25;
+  }
+  code, .mono {
+    font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 0.85em;
+    overflow-wrap: anywhere;
+  }
+  a { color: var(--accent); }
+  [hidden] { display: none !important; }
+
+  .wrap {
+    max-width: 1100px;
+    margin: 0 auto;
+    padding-inline: clamp(16px, 4vw, 36px);
+    padding-block: 24px;
+  }
+
+  /* ─────────────────────────── Top bar (mode toggle) ─────────────────────────── */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 60;
+    height: 52px;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  .topbar .wrap { padding-block: 0; height: 52px; display: flex; align-items: center; gap: 14px; }
+  .topbar .brand { font-family: "Sora", sans-serif; font-weight: 800; font-size: 14px; letter-spacing: 0.02em; color: var(--text); }
+  .topbar .brand small { color: var(--muted); font-weight: 500; font-size: 11.5px; margin-left: 6px; }
+  #modeBtn {
+    margin-left: auto;
+    font: 600 13px/1 "IBM Plex Sans", sans-serif;
+    color: var(--text);
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 9px 16px;
+    cursor: pointer;
+    box-shadow: var(--shadow);
+    transition: border-color 0.15s ease, background 0.15s ease;
+  }
+  #modeBtn:hover { border-color: var(--accent); }
+  #modeBtn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+
+  /* ─────────────────────────── Nav ─────────────────────────── */
+  nav {
+    position: sticky;
+    top: 52px;
+    z-index: 50;
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+    border-bottom: 1px solid var(--border);
+  }
+  nav .wrap { padding-block: 10px; display: flex; gap: 18px; align-items: center; flex-wrap: wrap; }
+  nav a {
+    font-size: 13px; font-weight: 600; color: var(--muted); text-decoration: none;
+    letter-spacing: 0.01em;
+  }
+  nav a:hover { color: var(--accent); }
+
+  /* ─────────────────────────── Hero ─────────────────────────── */
+  .hero {
+    background:
+      radial-gradient(900px 340px at 85% -10%, rgba(77, 148, 220, 0.22), transparent 60%),
+      radial-gradient(700px 300px at 8% 110%, rgba(15, 108, 189, 0.18), transparent 60%),
+      linear-gradient(180deg, var(--hero-bg), var(--hero-bg-2));
+    color: var(--hero-text);
+  }
+  .hero .wrap { padding-block: clamp(48px, 7vw, 84px) clamp(40px, 6vw, 72px); }
+  .eyebrow {
+    font-size: 12.5px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+    color: #7fb4e8; margin: 0 0 14px;
+  }
+  .hero h1 {
+    font-size: clamp(32px, 5.2vw, 54px);
+    font-weight: 700; margin: 0 0 18px; letter-spacing: -0.015em;
+    max-width: 18ch;
+  }
+  .hero .lede {
+    font-size: clamp(16px, 2vw, 19px); color: var(--hero-muted);
+    max-width: 66ch; margin: 0 0 30px; line-height: 1.65;
+  }
+  .hero strong { color: var(--hero-text); }
+
+  /* Pipeline strip (expert) */
+  .pipestrip {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 8px;
+  }
+  .pstep {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: rgba(255, 255, 255, 0.07);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 13px; font-weight: 600; color: var(--hero-text);
+  }
+  .pstep .dot { width: 9px; height: 9px; border-radius: 50%; flex: none; }
+  .psep { color: rgba(255, 255, 255, 0.42); font-weight: 700; font-size: 14px; }
+
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 30px; }
+  .badge {
+    font-size: 12px; font-weight: 600; letter-spacing: 0.02em;
+    border: 1px solid rgba(255, 255, 255, 0.22); border-radius: 6px;
+    padding: 5px 10px; color: #cfe3f7; background: rgba(255, 255, 255, 0.05);
+  }
+
+  /* ─────────────────────────── Sections ─────────────────────────── */
+  section { scroll-margin-top: 132px; }
+  .sec-head { margin: clamp(48px, 6vw, 72px) 0 8px; }
+  .sec-head .no {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.16em; text-transform: uppercase;
+    color: var(--accent);
+  }
+  .sec-head h2 { font-size: clamp(24px, 3.4vw, 34px); margin: 6px 0 10px; }
+  .sec-head p { color: var(--text-2); max-width: 72ch; margin: 0; }
+
+  /* ─────────────────────────── Diagram ─────────────────────────── */
+  .diagram-box {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: clamp(14px, 3vw, 28px);
+    margin: 24px 0 8px;
+    box-shadow: var(--shadow);
+    overflow-x: auto;
+  }
+  .diagram-box pre { text-align: center; }
+  .diagram-box .mermaid svg { max-width: 100%; height: auto; }
+  .diagram-cap {
+    font-size: 13.5px; color: var(--muted); margin: 6px 0 34px;
+    display: flex; gap: 8px; align-items: baseline;
+  }
+
+  /* ─────────────────────────── Tech groups ─────────────────────────── */
+  .group { margin: 40px 0 0; }
+  .group h3 {
+    font-size: 17px; margin: 0 0 4px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .group h3 .gdot { width: 10px; height: 10px; border-radius: 50%; flex: none; }
+  .group .gsub { color: var(--muted); font-size: 14px; margin: 0 0 18px; }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 18px; }
+  .grid > * { min-width: 0; }
+
+  .tech {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--tech, var(--accent));
+    border-radius: 12px;
+    padding: 20px 22px 18px;
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 12px;
+  }
+  .tech-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+  .tech-head h4 { margin: 0; font-size: 17px; letter-spacing: -0.01em; }
+  .tech-head .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--tech); align-self: center; flex: none; }
+  .ver {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.04em;
+    color: var(--tech); border: 1px solid color-mix(in srgb, var(--tech) 45%, transparent);
+    background: color-mix(in srgb, var(--tech) 10%, transparent);
+    border-radius: 5px; padding: 2px 7px; margin-left: auto;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+  }
+  .tech .role { margin: 0; font-size: 14.5px; color: var(--text-2); }
+  .tech .role strong { color: var(--text); font-weight: 600; }
+  .tech ul.why { margin: 0; padding-left: 18px; font-size: 14px; color: var(--text-2); display: grid; gap: 4px; }
+  .tech ul.why li::marker { color: var(--tech); }
+  .facts {
+    margin-top: auto;
+    display: flex; flex-wrap: wrap; gap: 6px; padding-top: 10px;
+    border-top: 1px dashed var(--border);
+  }
+  .facts .f {
+    font-size: 12px; font-weight: 600;
+    background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 5px; padding: 3px 8px; color: var(--muted);
+  }
+  .facts .f code { font-size: 11.5px; color: var(--text-2); font-weight: 600; }
+
+  .tech.wide { grid-column: 1 / -1; }
+
+  /* Producers mini-grid */
+  .sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 12px; }
+  .src {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .src .sname { font-weight: 700; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+  .src .sname .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c-producers); flex: none; }
+  .src .smeta { font-size: 12.5px; color: var(--muted); margin-top: 3px; }
+
+  /* ─────────────────────────── Data journey ─────────────────────────── */
+  .steps { display: grid; gap: 0; counter-reset: step; margin-top: 26px; }
+  .step {
+    display: grid; grid-template-columns: 44px 1fr; gap: 16px;
+    padding: 18px 0; border-bottom: 1px dashed var(--border);
+  }
+  .step:last-child { border-bottom: none; }
+  .step .sn {
+    counter-increment: step;
+    width: 38px; height: 38px; border-radius: 50%;
+    background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 40%, transparent);
+    color: var(--accent);
+    display: flex; align-items: center; justify-content: center;
+    font-family: "Sora", sans-serif; font-weight: 700; font-size: 15px;
+  }
+  .step .sn::before { content: counter(step); }
+  .step h4 { margin: 2px 0 6px; font-size: 16px; }
+  .step p { margin: 0; color: var(--text-2); font-size: 14.5px; max-width: 78ch; }
+  .step .hl { font-weight: 600; color: var(--text); }
+
+  /* ─────────────────────────── Tables ─────────────────────────── */
+  .table-box { overflow-x: auto; margin-top: 20px; }
+  table {
+    width: 100%; border-collapse: collapse; background: var(--surface);
+    border: 1px solid var(--border); border-radius: 12px; overflow: hidden;
+    font-size: 14.5px;
+  }
+  thead th {
+    text-align: left; background: var(--surface-2); color: var(--text);
+    font-weight: 700; font-size: 13px; letter-spacing: 0.03em;
+    padding: 12px 18px; border-bottom: 1px solid var(--border);
+    font-family: "Sora", sans-serif;
+  }
+  tbody td { padding: 12px 18px; border-bottom: 1px solid var(--border); color: var(--text-2); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody td:first-child { font-weight: 600; color: var(--text); }
+  td .num { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--text); }
+
+  /* ─────────────────────────── Security strips ─────────────────────────── */
+  .strips { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 14px; margin-top: 24px; }
+  .strip {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px 18px; display: flex; gap: 12px; align-items: flex-start;
+  }
+  .strip .ico {
+    flex: none; width: 30px; height: 30px; border-radius: 8px; margin-top: 2px;
+    display: flex; align-items: center; justify-content: center;
+    font-size: 15px; font-weight: 700; color: var(--surface);
+  }
+  .strip h4 { margin: 0 0 3px; font-size: 14.5px; }
+  .strip p { margin: 0; font-size: 13px; color: var(--muted); }
+
+  /* ─────────────────────────── KID MODE ─────────────────────────── */
+  .kid-hero h1 { font-size: clamp(34px, 5.6vw, 60px); max-width: 20ch; }
+  .kid-hero .lede { font-size: clamp(16.5px, 2.1vw, 20px); max-width: 70ch; }
+
+  /* Journey strip (station emoji) */
+  .journey {
+    display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+    margin-top: 26px; row-gap: 12px;
+  }
+  .jstop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+    width: 84px; height: 84px; border-radius: 22px;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    font-size: 32px; line-height: 1;
+  }
+  .jstop span {
+    font-size: 10.5px; font-weight: 700; color: var(--hero-muted);
+    text-align: center; letter-spacing: 0.01em;
+  }
+  .jarrow { color: rgba(255, 255, 255, 0.4); font-weight: 800; font-size: 17px; }
+
+  /* Kid sections */
+  .ksec .sec-head h2 { font-size: clamp(26px, 3.6vw, 38px); }
+  .ksec .sec-head p { font-size: 16.5px; max-width: 66ch; }
+  .ksec p { line-height: 1.75; }
+
+  /* Kid story steps */
+  .ksteps { display: grid; gap: 14px; margin-top: 26px; }
+  .kstep {
+    display: grid; grid-template-columns: 56px 1fr; gap: 16px; align-items: start;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 16px;
+    padding: 16px 20px; box-shadow: var(--shadow);
+  }
+  .kstep .ksn {
+    width: 48px; height: 48px; border-radius: 50%;
+    background: color-mix(in srgb, var(--kc, var(--accent)) 13%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--kc, var(--accent)) 32%, transparent);
+    display: flex; align-items: center; justify-content: center;
+    font-size: 22px;
+  }
+  .kstep h4 { margin: 0 0 6px; font-size: 17px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .kstep p { margin: 0; color: var(--text-2); font-size: 15.5px; max-width: 80ch; }
+  .kstep .hl { font-weight: 600; color: var(--text); }
+
+  /* Kid cards */
+  .kgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
+  .kgrid > * { min-width: 0; }
+  .kcard {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-top: 3px solid var(--kc, var(--accent));
+    border-radius: 16px;
+    padding: 18px 20px;
+    box-shadow: var(--shadow);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .kcard .khead { display: flex; align-items: center; gap: 10px; }
+  .kcard .kico {
+    flex: none; width: 44px; height: 44px; border-radius: 14px;
+    display: flex; align-items: center; justify-content: center; font-size: 22px;
+    background: color-mix(in srgb, var(--kc, var(--accent)) 14%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--kc, var(--accent)) 30%, transparent);
+  }
+  .kcard h4 { margin: 0; font-size: 16.5px; }
+  .kcard p { margin: 0; color: var(--text-2); font-size: 15px; line-height: 1.72; }
+  .kcard .ksub { font-size: 12.5px; color: var(--muted); margin-top: auto; padding-top: 8px; border-top: 1px dashed var(--border); }
+  .kcard.wide { grid-column: 1 / -1; }
+
+  /* Sources grid (kid) */
+  .ksources { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+  .ksrc {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 14px 16px; display: flex; gap: 10px; align-items: flex-start;
+  }
+  .ksrc .emo { font-size: 22px; line-height: 1; }
+  .ksrc .ksname { font-weight: 700; font-size: 14px; }
+  .ksrc .ksmeta { font-size: 12.5px; color: var(--muted); margin-top: 2px; }
+
+  /* Kid callout tip */
+  .ktip {
+    margin-top: 18px;
+    background: color-mix(in srgb, var(--warn) 9%, var(--surface));
+    border: 1px dashed color-mix(in srgb, var(--warn) 45%, transparent);
+    border-radius: 14px; padding: 14px 18px;
+    font-size: 14.5px; color: var(--text-2);
+  }
+  .ktip b { color: var(--text); }
+
+  /* Fun facts chips */
+  .funfacts { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 8px; }
+  .ff {
+    display: inline-flex; align-items: center; gap: 8px;
+    background: var(--surface); border: 1px solid var(--border);
+    border-radius: 999px; padding: 10px 16px;
+    font-size: 14px; font-weight: 600; color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  .ff .emo { font-size: 17px; }
+
+  /* Glossary */
+  .gl-list { display: grid; gap: 10px; margin-top: 20px; }
+  .gl {
+    background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+    padding: 12px 18px;
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 6px 22px;
+    align-items: baseline;
+  }
+  .gl .kid { font-size: 15px; color: var(--text-2); }
+  .gl .kid b { color: var(--text); font-weight: 700; }
+  .gl .real {
+    font-size: 12.5px; color: var(--muted); text-align: right;
+    font-family: "JetBrains Mono", ui-monospace, monospace;
+    overflow-wrap: anywhere;
+  }
+
+  /* ─────────────────────────── Footer ─────────────────────────── */
+  footer { margin-top: clamp(56px, 8vw, 90px); border-top: 1px solid var(--border); }
+  footer .wrap { padding-block: 34px; display: flex; flex-wrap: wrap; gap: 10px 26px; align-items: center; }
+  footer .meta { font-size: 13px; color: var(--muted); margin-right: auto; }
+
+  /* ─────────────────────────── Responsive ─────────────────────────── */
+  @media (max-width: 640px) {
+    .grid, .kgrid { grid-template-columns: 1fr; }
+    nav .wrap { gap: 10px; }
+    .step { grid-template-columns: 34px 1fr; gap: 12px; }
+    .step .sn { width: 30px; height: 30px; font-size: 13px; }
+    .kstep { grid-template-columns: 44px 1fr; gap: 12px; }
+    .kstep .ksn { width: 38px; height: 38px; font-size: 18px; }
+    .jstop { width: 68px; height: 68px; font-size: 26px; border-radius: 18px; }
+    .gl { grid-template-columns: 1fr; }
+    .gl .real { text-align: left; }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .hero { transition: background 0.3s ease; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    * { animation: none !important; transition: none !important; }
+  }
+
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+</head>
+<body>
+
+<!-- ═══════════════════════ TOP BAR — chế độ đọc ═══════════════════════ -->
+<div class="topbar">
+  <div class="wrap">
+    <span class="brand">Sentiment Stack<small>· đọc theo hai cách</small></span>
+    <button type="button" id="modeBtn" aria-pressed="false">🎓 Xem như chuyên gia</button>
+  </div>
+</div>
+
+<!-- ═══════════════════════ CHẾ ĐỘ TRẺ EM ═══════════════════════ -->
+<div id="kid">
+
+  <!-- HERO — kid -->
+  <header class="hero kid-hero">
+    <div class="wrap">
+      <p class="eyebrow">Câu chuyện cho mọi lứa tuổi</p>
+      <h1>Một lời bình luận bé tí, một chuyến đi thật dài 🚂</h1>
+      <p class="lede">
+        Khi bạn gõ một bình luận trên mạng xã hội, nó sẽ đi qua <strong>7 trạm</strong> trước khi xuất hiện
+        trên màn hình của bạn. Dọc đường, một "bác sĩ cảm xúc" đọc giúp mọi người hiểu câu đó đang
+        <strong>vui</strong> 🟢, <strong>buồn</strong> 🔴 hay <strong>trung tính</strong> ⚪.
+        Cả chuyến đi xong trong vài giây — và <strong>không bao giờ làm mất một lá thư nào</strong>.
+      </p>
+
+      <div class="journey" role="img" aria-label="7 trạm: bảy vòi nước, bưu điện, nhà máy, bác sĩ cảm xúc, hai kho báu, người đưa tin, màn hình của bạn">
+        <span class="jstop">🌊<span>1 · Bảy vòi nước</span></span>
+        <span class="jarrow">→</span>
+        <span class="jstop">🏤<span>2 · Bưu điện</span></span>
+        <span class="jarrow">→</span>
+        <span class="jstop">🏭<span>3 · Nhà máy</span></span>
+        <span class="jarrow">→</span>
+        <span class="jstop">🩺<span>4 · Bác sĩ cảm xúc</span></span>
+        <span class="jarrow">→</span>
+        <span class="jstop">🗄️<span>5 · Hai kho báu</span></span>
+        <span class="jarrow">→</span>
+        <span class="jstop">📮<span>6 · Người đưa tin</span></span>
+        <span class="jarrow">→</span>
+        <span class="jstop">🖥️<span>7 · Màn hình của bạn</span></span>
+      </div>
+
+      <div class="badges">
+        <span class="badge">✨ 453 / 469 bài kiểm tra đậu</span>
+        <span class="badge">🚂 50/50 chuyến đi Reddit thành công</span>
+        <span class="badge">💌 Không mất một lá thư nào</span>
+        <span class="badge">🔒 44/44 bài kiểm tra an ninh</span>
+        <span class="badge">🏠 19 bộ máy cùng làm việc</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- NAV — kid -->
+  <nav aria-label="Mục lục dành cho trẻ em">
+    <div class="wrap">
+      <a href="#k-chuyen-di">1 · Chuyến đi</a>
+      <a href="#k-vòi">2 · Bảy vòi nước</a>
+      <a href="#k-buu-dien">3 · Bưu điện</a>
+      <a href="#k-nha-may">4 · Nhà máy</a>
+      <a href="#k-bac-si">5 · Bác sĩ cảm xúc</a>
+      <a href="#k-hai-kho">6 · Hai kho báu</a>
+      <a href="#k-gac-cong">7 · Người gác cổng</a>
+      <a href="#k-tu-dien">8 · Từ điển nhỏ</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+
+    <!-- ═══════════ 1 · CHUYẾN ĐI ═══════════ -->
+    <section id="k-chuyen-di" class="ksec">
+      <div class="sec-head">
+        <div class="no">01 · Chuyến đi</div>
+        <h2>Một lá thư đi qua 7 trạm</h2>
+        <p>
+          Mỗi bình luận trên mạng xã hội giống như <strong>một lá thư</strong>. Từ lúc bạn bấm "gửi" đến
+          lúc nó hiện trên màn hình, lá thư đi qua 7 trạm. Trạm nào cũng có việc riêng, và chẳng trạm nào
+          làm rơi thư cả.
+        </p>
+      </div>
+
+      <div class="ksteps">
+        <div class="kstep" style="--kc: var(--c-producers)">
+          <div class="ksn">🌊</div>
+          <div>
+            <h4>1 · Viết thư</h4>
+            <p><span class="hl">7 nguồn</span> (giống 7 vòi nước) đổ bình luận vào bưu điện. Mỗi bình luận là
+              một tấm phiếu ghi rõ: <span class="hl">ai viết, viết gì, viết lúc nào, ở đâu</span>.</p>
+          </div>
+        </div>
+        <div class="kstep" style="--kc: var(--c-kafka)">
+          <div class="ksn">🏤</div>
+          <div>
+            <h4>2 · Bưu điện nhận thư</h4>
+            <p>Bưu điện <span class="hl">Kafka</span> giữ mọi lá thư trong <span class="hl">7 ngày</span>,
+              xếp vào 3 ngăn để chia việc, rồi phát cho nhà máy đúng phiên. Cửa bưu điện có khóa —
+              chỉ ai có thẻ mới vào được.</p>
+          </div>
+        </div>
+        <div class="kstep" style="--kc: var(--c-spark)">
+          <div class="ksn">🏭</div>
+          <div>
+            <h4>3 · Nhà máy rửa thư</h4>
+            <p>Nhà máy <span class="hl">Spark</span> gom thư <span class="hl">5 giây một mẻ lớn</span>
+              (~10.000 lá thư mỗi giây), lau chùi từng lá: bỏ link, bỏ chữ @, biến 😀 thành chữ "cười".
+              Nhà máy ghi nhật ký từng bước nên <span class="hl">không bao giờ làm mất hay gửi trùng</span> thư.</p>
+          </div>
+        </div>
+        <div class="kstep" style="--kc: var(--c-fastapi)">
+          <div class="ksn">🩺</div>
+          <div>
+            <h4>4 · Bác sĩ cảm xúc khám bệnh</h4>
+            <p>Bác sĩ <span class="hl">NLP</span> đọc từng câu và chấm điểm từ <span class="hl">−1 (buồn nhất)</span>
+              đến <span class="hl">+1 (vui nhất)</span>, rồi dán nhãn: 🟢 vui · 🔴 buồn · ⚪ trung tính.</p>
+          </div>
+        </div>
+        <div class="kstep" style="--kc: var(--c-es)">
+          <div class="ksn">🗄️</div>
+          <div>
+            <h4>5 · Cất vào hai kho báu</h4>
+            <p>Mỗi lá thư được sao ra <span class="hl">2 bản</span>: bản nóng vào <span class="hl">Thư viện siêu tốc</span>
+              (tìm trong nháy mắt), bản đầy đủ vào <span class="hl">Kho lạnh</span> (giữ mãi mãi, giá rẻ).</p>
+          </div>
+        </div>
+        <div class="kstep" style="--kc: var(--c-ws)">
+          <div class="ksn">📮</div>
+          <div>
+            <h4>6 · Người đưa tin</h4>
+            <p>Mỗi <span class="hl">2 giây</span>, người đưa tin <span class="hl">WebSocket</span> tự chạy tới
+              màn hình của bạn với tin mới nhất — <span class="hl">bạn không cần bấm "làm mới"</span> bao giờ.</p>
+          </div>
+        </div>
+        <div class="kstep" style="--kc: var(--c-react)">
+          <div class="ksn">🖥️</div>
+          <div>
+            <h4>7 · Màn hình của bạn</h4>
+            <p>Biểu đồ nhảy múa, bức tường bình luận có nhãn cảm xúc 🟢🔴⚪, và một
+              <span class="hl">chuông báo 🔔</span>: nếu bỗng dưng cả mạng buồn bất thường, chuông kêu
+              để người lớn biết ngay.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="ktip">
+        <b>Ba người giúp việc bí mật:</b> 🧭 <b>Người chỉ đường</b> (Zookeeper) biết bưu điện có mấy phòng,
+        phòng nào khỏe mạnh · 📭 <b>Thùng thư lỗi</b> (Dead Letter Queue) giữ riêng những lá thư viết hỏng
+        để sửa sau, không vứt đi · 🔔 <b>Chuông báo lạ</b> so sánh với 30 lần đo gần nhất — hôm nay buồn
+        "lạ thường" thì kêu.
+      </div>
+    </section>
+
+    <!-- ═══════════ 2 · BẢY VÒI NƯỚC ═══════════ -->
+    <section id="k-vòi" class="ksec">
+      <div class="sec-head">
+        <div class="no">02 · Bảy vòi nước</div>
+        <h2>Bảy nguồn khác nhau, một loại nước</h2>
+        <p>
+          Bảy nguồn dữ liệu khác nhau (mạng xã hội, tin tức, tin giả mô phỏng...) cùng đổ bình luận vào bưu điện.
+          Tuy khác trường, các bạn đều viết trên <strong>cùng một mẫu phiếu</strong> — nên nhà máy chỉ cần học
+          một cách đọc.
+        </p>
+      </div>
+
+      <div class="ksources">
+        <div class="ksrc"><span class="emo">🐦</span><div><div class="ksname">Tin cũ để tập (Sentiment140)</div><div class="ksmeta">1,6 triệu tin mô phỏng · tốc độ chỉnh được</div></div></div>
+        <div class="ksrc"><span class="emo">🤖</span><div><div class="ksname">Reddit</div><div class="ksmeta">lấy bằng trình duyệt thật · 50/50 chuyến OK, trung bình 24,4 lá/bài</div></div></div>
+        <div class="ksrc"><span class="emo">▶️</span><div><div class="ksname">YouTube</div><div class="ksmeta">30 giây ghé thăm một lần</div></div></div>
+        <div class="ksrc"><span class="emo">📰</span><div><div class="ksname">NewsAPI</div><div class="ksmeta">60 giây một lượt tin</div></div></div>
+        <div class="ksrc"><span class="emo">🔥</span><div><div class="ksname">HackerNews</div><div class="ksmeta">tin công nghệ · 60 giây một lần</div></div></div>
+        <div class="ksrc"><span class="emo">📡</span><div><div class="ksname">RSS / Atom</div><div class="ksmeta">180 giây (3 phút) một lần, nhẹ nhàng</div></div></div>
+        <div class="ksrc"><span class="emo">🛰️</span><div><div class="ksname">Data Bot</div><div class="ksmeta">máy tự chạy, thu thập nhiều nơi</div></div></div>
+        <div class="ksrc"><span class="emo">🕷️</span><div><div class="ksname">Máy quét web (crawler)</div><div class="ksmeta">gõ lệnh "quét 'AI' 5 bài" là đi tìm · chỉ đến những địa chỉ được phép</div></div></div>
+      </div>
+
+      <div class="kgrid" style="margin-top:16px">
+        <div class="kcard wide" style="--kc: var(--c-producers)">
+          <div class="khead"><span class="kico">🪪</span><h4>Tấm phiếu chung của mọi lá thư</h4></div>
+          <p>Dù đến từ vòi nào, mỗi bình luận cũng ghi đúng mẫu phiếu — giống như cả lớp dùng chung
+            một mẫu giấy kiểm tra. Nhà máy chỉ cần học <em>một</em> cách đọc là đọc được hết.</p>
+          <p class="ksub">Mẫu phiếu: <code>comment_id</code> · <code>author</code> · <code>body</code> · <code>created_utc</code> · <code>subreddit</code> · <code>collected_at</code></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 3 · BƯU ĐIỆN ═══════════ -->
+    <section id="k-buu-dien" class="ksec">
+      <div class="sec-head">
+        <div class="no">03 · Bưu điện</div>
+        <h2>Bưu điện Kafka và người quản lý</h2>
+        <p>
+          Một bưu điện làm tốt phải làm ba việc: <strong>không làm rớt thư</strong>,
+          <strong>phát đúng người nhận</strong>, và <strong>giữ thư đủ lâu</strong> để ai cần đọc lại đều đọc được.
+        </p>
+      </div>
+
+      <div class="kgrid">
+        <div class="kcard" style="--kc: var(--c-kafka)">
+          <div class="khead"><span class="kico">🏤</span><h4>Bưu điện Kafka</h4></div>
+          <p>Nhận <span class="hl">~15.000 lá thư/giây</span>, giữ <span class="hl">7 ngày</span> (168 tiếng),
+            xếp 3 ngăn để chia việc. Người gửi phải đợi bên nhận <em>ký nhận</em> mới thôi — nên
+            <span class="hl">không mất thư, không lộn thứ tự</span>.</p>
+          <p class="ksub">Quy tắc "chờ ký nhận" = <code>acks=all</code> · thư được ép nhỏ = nén <code>gzip</code> · cửa khóa = SASL/SCRAM + ACL</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-zookeeper)">
+          <div class="khead"><span class="kico">🧭</span><h4>Người quản lý Zookeeper</h4></div>
+          <p>Biết tòa nhà có mấy phòng (broker), phòng nào còn khỏe, ngăn nào do ai trông.
+            Phòng hỏng → <span class="hl">chỉ định phòng khác trông hộ trong vài giây</span>.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-dlq)">
+          <div class="khead"><span class="kico">📭</span><h4>Thùng thư lỗi (DLQ)</h4></div>
+          <p>Lá thư nào <em>viết hỏng</em> (sai mẫu phiếu) sẽ không bị vứt đi! Nó được để riêng vào một thùng —
+            <span class="hl">tìm ra được, sửa được, bỏ lại đường ống sau</span>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 4 · NHÀ MÁY ═══════════ -->
+    <section id="k-nha-may" class="ksec">
+      <div class="sec-head">
+        <div class="no">04 · Nhà máy</div>
+        <h2>Nhà máy Spark, thầy tổng kết và thầy giáo máy</h2>
+        <p>
+          Ban ngày nhà máy làm việc cực nhanh. Ban đêm, hai "người thầy" lặng lẽ đọc lại toàn bộ kho
+          để mọi con số luôn đúng và máy móc ngày càng thông minh.
+        </p>
+      </div>
+
+      <div class="kgrid">
+        <div class="kcard" style="--kc: var(--c-spark)">
+          <div class="khead"><span class="kico">🏭</span><h4>Nhà máy Spark (ban ngày)</h4></div>
+          <p>Mỗi <span class="hl">5 giây</span> múc một mẻ to (~10.000 lá thư/giây). Mỗi bước đều ghi
+            <span class="hl">nhật ký (checkpoint)</span>: điện cúp giữa chừng vẫn chạy tiếp, không trùng,
+            không mất. Nếu đành phải chọn giữa "đoán bừa" và "dừng lại" — nhà máy chọn <span class="hl">dừng và báo động</span>.</p>
+          <p class="ksub">Quy tắc "thà dừng còn hơn mất" = <code>failOnDataLoss=true</code></p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-batch)">
+          <div class="khead"><span class="kico">📅</span><h4>Thầy tổng kết (Batch)</h4></div>
+          <p>Mỗi tối, đọc lại <em>toàn bộ</em> kho lạnh và ghi bản tổng kết: "hôm nay cả mạng vui hay buồn,
+            chủ đề gì nổi nhất". Kiểm tra sai vài câu ban ngày → <span class="hl">tối nay được sửa lại cho đúng</span>.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-ml)">
+          <div class="khead"><span class="kico">🧠</span><h4>Thầy giáo máy (ML)</h4></div>
+          <p>Dạy máy đoán cảm xúc từ lịch sử: thử <span class="hl">3 kiểu bài tập × 3 cách chấm điểm</span>,
+            giữ cách giỏi nhất. Chưa đủ <span class="hl">5.000 lá thư</span> thì chưa dạy — tránh dạy dở, "học láo".</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 5 · BÁC SĨ CẢM XÚC ═══════════ -->
+    <section id="k-bac-si" class="ksec">
+      <div class="sec-head">
+        <div class="no">05 · Bác sĩ cảm xúc</div>
+        <h2>Đội ngũ bác sĩ đọc hộ cảm xúc</h2>
+        <p>
+          "Bác sĩ cảm xúc" (dịch vụ NLP) đọc từng câu và cho điểm từ −1 (buồn nhất) đến +1 (vui nhất).
+          Trong phòng khám có <strong>bác sĩ giỏi tiếng Việt</strong>, <strong>bác sĩ giỏi tiếng Anh</strong>
+          và <strong>bác sĩ phụ tá</strong> dùng lúc khẩn cấp.
+        </p>
+      </div>
+
+      <div class="kgrid">
+        <div class="kcard" style="--kc: var(--c-phobert)">
+          <div class="khead"><span class="kico">👩‍⚕️</span><h4>Bác sĩ PhoBERT — giỏi tiếng Việt</h4></div>
+          <p>Hiểu cả <span class="hl">teencode</span>: "ko", "cx", viết thiếu dấu... Có câu tiếng Việt thì
+            luôn tìm bác sĩ này trước.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-onnx)">
+          <div class="khead"><span class="kico">👨‍⚕️</span><h4>Bác sĩ XLM-R — giỏi tiếng Anh</h4></div>
+          <p>Bản ONNX <span class="hl">nhẹ 4 lần</span> nên chạy nhanh trên máy thường. Có "tủ thuốc ghi nhớ"
+            (cache): câu na ná câu vừa đọc thì khám nhanh, không cần suy nghĩ lại.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-vader)">
+          <div class="khead"><span class="kico">🩹</span><h4>Bác sĩ phụ tá + từ điển VN</h4></div>
+          <p>Khi mạng chậm hoặc máy chủ model bận, phụ tá <span class="hl">VADER</span> và
+            <span class="hl">từ điển cảm xúc tiếng Việt</span> (~300 từ: "tuyệt vời" = +0,9, "tệ hại" = −0,8)
+            lo được. <span class="hl">Tiếng Việt không bao giờ bị đẩy sang bác sĩ tiếng Anh</span> — sai văn hóa!</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-fastapi)">
+          <div class="khead"><span class="kico">🗂️</span><h4>Bàn phân phát bệnh nhân</h4></div>
+          <p>Trước khi gặp bác sĩ, mỗi câu được kiểm tra <span class="hl">1 lần duy nhất</span>: phòng tiếp nhận
+            đoán nhanh tiếng Việt hay Anh (fastText → dấu câu → từ thường dùng) rồi chỉ đúng bác sĩ.
+            Câu tiếng khác → dán nhãn ⚪ trung tính.</p>
+        </div>
+        <div class="kcard wide" style="--kc: var(--c-fastapi)">
+          <div class="khead"><span class="kico">🫒</span><h4>Phòng khám rộng và nhanh</h4></div>
+          <p>Khám <span class="hl">~500 câu mỗi giây</span>, mỗi câu ~10 phần nghìn giây. Nhà máy gửi sang
+            <span class="hl">100 câu một mẻ</span> để đỡ phải chờ từng câu — và nếu bác sĩ có chuyện bận,
+            nhà máy tự khám giúp bằng từ điển ngay tại chỗ (không bao giờ bỏ ngang đường ống).</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 6 · HAI KHO BÁU ═══════════ -->
+    <section id="k-hai-kho" class="ksec">
+      <div class="sec-head">
+        <div class="no">06 · Hai kho báu</div>
+        <h2>Vì sao phải cất tận <em>hai</em> kho?</h2>
+        <p>
+          Một lá thư gửi đi, ai cũng muốn <strong>tìm thấy ngay</strong>; nhưng cũng cần giữ lại
+          <strong>cả kho ký ức</strong> để mãi sau này tra cứu. Hai nhu cầu khác nhau → hai kho khác nhau.
+        </p>
+      </div>
+
+      <div class="kgrid">
+        <div class="kcard" style="--kc: var(--c-es)">
+          <div class="khead"><span class="kico">📚</span><h4>Thư viện siêu tốc (Elasticsearch)</h4></div>
+          <p>Tra nhanh trong <span class="hl">vài phần nghìn giây</span>: hôm nay cả mạng vui mấy phần trăm?
+            50 câu mới nhất? Tìm câu có chữ "phở"? Đều có ngay. Mỗi lá thư có <span class="hl">số hiệu riêng</span>
+            (comment_id) — gửi lại lần nữa không thể tạo bản trùng.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-hdfs)">
+          <div class="khead"><span class="kico">🧊</span><h4>Kho lạnh (HDFS Parquet)</h4></div>
+          <p>Cất <span class="hl">tất cả</span> lịch sử, giá rẻ, giữ mãi — dạng bảng cột nén nhỏ (Parquet).
+            Nếu thư viện siêu tốc có sự cố phải xây lại, kho lạnh <span class="hl">dựng lại được từ đầu</span>.</p>
+        </div>
+        <div class="kcard wide" style="--kc: var(--c-batch)">
+          <div class="khead"><span class="kico">🔄</span><h4>Mối quan hệ hai chiều</h4></div>
+          <p>Ban ngày: lá thư → 2 bản (nóng + lạnh). Ban đêm: thầy tổng kết đọc kho lạnh → viết bản tổng kết
+            hàng ngày vào thư viện siêu tốc để màn hình hiển thị "cả tuần này vui hay buồn".</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 7 · NGƯỜI GÁC CỔNG ═══════════ -->
+    <section id="k-gac-cong" class="ksec">
+      <div class="sec-head">
+        <div class="no">07 · Người gác cổng</div>
+        <h2>Người gác cổng — an toàn từ cổng vào</h2>
+        <p>
+          Tòa nhà này cẩn thận lắm: <strong>cửa nào cũng có khóa</strong>, và có <strong>44 bài kiểm tra an ninh</strong>
+          để chắc chắn không kẻ gian lọt vào.
+        </p>
+      </div>
+
+      <div class="kgrid">
+        <div class="kcard" style="--kc: var(--c-kafka)">
+          <div class="khead"><span class="kico">🔐</span><h4>Bưu điện chỉ nhận có thẻ</h4></div>
+          <p>Cửa bưu điện khóa bằng <span class="hl">mật khẩu mạnh (SASL/SCRAM)</span> và danh sách khách quen (ACL):
+            không có thẻ là không vào được — kể cả đứng gõ cửa từ trong mạng nội bộ.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-es)">
+          <div class="khead"><span class="kico">🗝️</span><h4>Thư viện cũng có khóa</h4></div>
+          <p>Thư viện siêu tốc bật xác thực mặc định. Thú nuôi của nhà máy dùng thẻ <code>es_app</code>
+            (quyền đủ việc), không bao giờ mượn chìa khóa chủ tòa nhà.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-react)">
+          <div class="khead"><span class="kico">🎫</span><h4>Màn hình phải có vé</h4></div>
+          <p>Xem dashboard cần <span class="hl">vé (token)</span> 2 lớp: một vé để vào cửa, một vé đổi thường xuyên
+            cho luồng tin 2 giây. Cửa dashboard chỉ mở ở <span class="hl">máy chủ nhà</span> (localhost) —
+            ngoài đường không ai thấy được.</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-crawler)">
+          <div class="khead"><span class="kico">🕷️</span><h4>Máy quét web có dây buộc</h4></div>
+          <p>Máy quét chỉ được chạy tới <span class="hl">danh sách địa chỉ được phép</span> — mặc định là
+            <em>không đi đâu cả</em>! Như vậy kẻ xấu không thể điều khiển máy quét đi dò la
+            máy chủ người khác (chống SSRF).</p>
+        </div>
+        <div class="kcard" style="--kc: var(--c-docker)">
+          <div class="khead"><span class="kico">🩺</span><h4>Tòa nhà hay tự kiểm tra sức khỏe</h4></div>
+          <p>Máy kiểm tra gõ cửa từng phòng thường xuyên (Prometheus + Grafana). Có
+            <span class="hl">469 bài kiểm tra</span> trước khi tòa nhà được "cấp phép hoạt động" —
+            trong đó 44 bài chuyên về an ninh, <span class="hl">44/44 đậu</span>.</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 8 · TỪ ĐIỂN NHỎ ═══════════ -->
+    <section id="k-tu-dien" class="ksec">
+      <div class="sec-head">
+        <div class="no">08 · Từ điển nhỏ</div>
+        <h2>Người lớn gọi mấy thứ này là gì?</h2>
+        <p>
+          Bạn đã đọc truyện bằng tiếng trẻ em 🎈 — đây là "bản dịch" sang tiếng người lớn 🎓.
+          Nút <strong>"Xem như chuyên gia"</strong> ở trên cùng sẽ mở ra bản kỹ thuật đầy đủ.
+        </p>
+      </div>
+
+      <div class="gl-list">
+        <div class="gl"><div class="kid"><b>Bưu điện giữ thư 7 ngày</b> — Kafka retention</div><div class="real">topic <code>social-media-topic</code> · retention 168h · 3 partitions</div></div>
+        <div class="gl"><div class="kid"><b>Chờ người nhận ký nhận</b> — <code>acks=all</code> · retries=3 · max_in_flight=1</div><div class="real">Kafka producer QoS (không mất, không lệch thứ tự)</div></div>
+        <div class="gl"><div class="kid"><b>Người quản lý tòa nhà</b> — Zookeeper</div><div class="real">quản lý metadata broker · bầu leader partition</div></div>
+        <div class="gl"><div class="kid"><b>Nhà máy ghi nhật ký chống cúp điện</b> — Spark checkpoint</div><div class="real">Structured Streaming · exactly-once · Kryo + AQE</div></div>
+        <div class="gl"><div class="kid"><b>Thà dừng còn hơn mất</b> — <code>failOnDataLoss=true</code></div><div class="real">chính sách dữ liệu của Spark (SPARK-49878)</div></div>
+        <div class="gl"><div class="kid"><b>Thùng thư lỗi</b> — Dead Letter Queue</div><div class="real">topic <code>dead-letter-queue</code> · trigger 10s</div></div>
+        <div class="gl"><div class="kid"><b>Bác sĩ cảm xúc</b> — NLP Service</div><div class="real">FastAPI <code>:8000</code> · ~500 req/s · ~10ms/req · /predict · /batch_predict</div></div>
+        <div class="gl"><div class="kid"><b>Bác sĩ tiếng Việt</b> — PhoBERT · từ điển VN</div><div class="real"><code>wonrax/phobert-base-vietnamese-sentiment</code> · vn_lexicon ~300+ từ · negation flip</div></div>
+        <div class="gl"><div class="kid"><b>Bác sĩ tiếng Anh</b> — XLM-R ONNX int8 · fallback VADER</div><div class="real"><code>nlp/models/xlmr-int8.onnx</code> · cache 8.192 · batch ≤ 128</div></div>
+        <div class="gl"><div class="kid"><b>Bàn phân phát bệnh nhân</b> — Language Router</div><div class="real">fastText lid.176 → bảng mã → dấu VN → stopword · 1 lần/request</div></div>
+        <div class="gl"><div class="kid"><b>Thư viện siêu tốc</b> — Elasticsearch</div><div class="real"><code>:9200</code> · <code>reddit_sentiment_index</code> · upsert by comment_id · bulk 1000/5MB</div></div>
+        <div class="gl"><div class="kid"><b>Kho lạnh</b> — HDFS Parquet</div><div class="real"><code>hdfs://namenode:9000/user/hadoop/reddit_data</code> · NN 9870 · DN 9864</div></div>
+        <div class="gl"><div class="kid"><b>Thầy tổng kết</b> — Batch Analysis</div><div class="real">hàng ngày · <code>sentiment_insights_daily</code> · upsert by date</div></div>
+        <div class="gl"><div class="kid"><b>Thầy giáo máy</b> — ML Training</div><div class="real">3 vector hóa × 3 model (LogReg/SVC/NaiveBayes) · MIN_SAMPLES=5000 · seed 42</div></div>
+        <div class="gl"><div class="kid"><b>Người đưa tin</b> — WebSocket push</div><div class="real">2s · payload <code>{stats, comments(50), total, anomaly}</code> · subprotocol <code>dashboard-auth.&lt;token&gt;</code></div></div>
+        <div class="gl"><div class="kid"><b>Chuông báo lạ</b> — Anomaly detection</div><div class="real">z-score |z| &gt; 2,5 · cửa sổ 30 mẫu · min 10 mẫu · poll 2s ±20% jitter</div></div>
+        <div class="gl"><div class="kid"><b>Chuông báo qua điện thoại</b> — Alerting Service</div><div class="real"><code>:9101</code> · check 60s · cửa sổ 900s · negative &gt; 30% → webhook Slack/Discord/Telegram</div></div>
+        <div class="gl"><div class="kid"><b>Máy kiểm tra sức khỏe</b> — Prometheus + Grafana</div><div class="real"><code>:9090</code> scrape 15s · <code>:3000</code> dashboard-as-code · alert groups</div></div>
+        <div class="gl"><div class="kid"><b>Máy quét web có dây buộc</b> — Web Crawler / chống SSRF</div><div class="real"><code>CRAWL_ALLOWED_HOSTS</code> — mặc định chặn tất cả · 3 tầng trích xuất</div></div>
+        <div class="gl"><div class="kid"><b>19 bộ máy cùng nhà</b> — Docker Compose</div><div class="real">1 VM + domain · profile <code>submit</code>/<code>provision</code> · k8s/Helm rút 2026-09-19</div></div>
+        <div class="gl"><div class="kid"><b>Chuyến tàu Reddit</b> — file-workflow Đường A / Đường B</div><div class="real"><code>reddit_browser_fetch.py</code> · <code>analyze_reddit.py</code> · 50/50 benchmark · botwall retry ~30′</div></div>
+        <div class="gl"><div class="kid"><b>Bài kiểm tra của tòa nhà</b> — bộ test</div><div class="real">469 collected · 453 pass / 8 skip (2026-09-19) · security 44/44</div></div>
+      </div>
+
+      <div class="funfacts" style="margin-top:26px">
+        <span class="ff"><span class="emo">📚</span>453 / 469 bài kiểm tra đậu</span>
+        <span class="ff"><span class="emo">🛡️</span>44/44 bài kiểm tra an ninh</span>
+        <span class="ff"><span class="emo">🚂</span>50/50 chuyến Reddit · 1.218 lá thư</span>
+        <span class="ff"><span class="emo">⚡</span>~10.000 bình luận/giây qua nhà máy</span>
+        <span class="ff"><span class="emo">🐘</span>1,6 triệu tin mô phỏng để tập</span>
+        <span class="ff"><span class="emo">☁️</span>Tiếng Việt không bao giờ bị trao cho bác sĩ tiếng Anh</span>
+        <span class="ff"><span class="emo">🏠</span>19 bộ máy · 1 máy chủ · 1 lệnh khởi động</span>
+      </div>
+    </section>
+
+  </main>
+</div><!-- ═══════════════════════ CHẾ ĐỘ CHUYÊN GIA ═══════════════════════ -->
+<div id="expert" hidden>
+
+  <!-- HERO — expert -->
+  <header class="hero">
+    <div class="wrap">
+      <p class="eyebrow">Bản kỹ thuật · chuyên gia</p>
+      <h1>Từ vòi dữ liệu đến màn hình real-time</h1>
+      <p class="lede">
+        Nền tảng phân tích cảm xúc mạng xã hội theo <strong>Lambda architecture</strong>: lớp
+        <strong>Speed</strong> xử lý stream theo micro-batch, lớp <strong>Batch</strong> tổng kết lịch sử,
+        một màn hình dashboard đẩy kết quả qua WebSocket mỗi 2 giây. Toàn bộ triển khai bằng
+        <strong>Docker Compose trên một VM + domain</strong>.
+      </p>
+
+      <div class="pipestrip">
+        <span class="pstep"><span class="dot" style="background:#c2410c"></span>7 Producers</span>
+        <span class="psep">→</span>
+        <span class="pstep"><span class="dot" style="background:#e5484d"></span>Kafka</span>
+        <span class="psep">→</span>
+        <span class="pstep"><span class="dot" style="background:#e25a1c"></span>Spark + NLP</span>
+        <span class="psep">→</span>
+        <span class="pstep"><span class="dot" style="background:#0d9488"></span>Elasticsearch · HDFS</span>
+        <span class="psep">→</span>
+        <span class="pstep"><span class="dot" style="background:#0ea5e9"></span>Dashboard</span>
+      </div>
+
+      <div class="badges">
+        <span class="badge">469 tests collected · 453 passed</span>
+        <span class="badge">Coverage đo thật 74% · nền cũ ≥ 48%</span>
+        <span class="badge">Security 44/44</span>
+        <span class="badge">Benchmark Reddit 50/50</span>
+        <span class="badge">19 dịch vụ · Docker Compose</span>
+        <span class="badge">k8s/Helm rút gọn 2026-09-19</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- NAV — expert -->
+  <nav aria-label="Mục lục kỹ thuật">
+    <div class="wrap">
+      <a href="#tong-quan">01 · Tổng quan</a>
+      <a href="#luong-du-lieu">02 · Luồng dữ liệu</a>
+      <a href="#cong-nghe">03 · Công nghệ</a>
+      <a href="#hieu-nang">04 · Hiệu năng</a>
+      <a href="#bao-mat">05 · Bảo mật</a>
+      <a href="#chat-luong">06 · Chất lượng &amp; CI</a>
+      <a href="#demo">07 · Demo &amp; File-Workflow</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+
+    <!-- ═══════════ 01 · TỔNG QUAN ═══════════ -->
+    <section id="tong-quan">
+      <div class="sec-head">
+        <div class="no">01 · Tổng quan</div>
+        <h2>Kiến trúc Lambda: một luồng dữ liệu, hai đường xử lý</h2>
+        <p>
+          Nền tảng thu thập bình luận từ 7 nguồn mạng xã hội, xử lý theo micro-batch, phân tích cảm xúc đa ngôn ngữ
+          (tiếng Việt là ưu tiên), lưu song song vào Elasticsearch (truy vấn nhanh) và HDFS (lịch sử đầy đủ),
+          rồi đẩy kết quả ra dashboard real-time qua WebSocket.
+        </p>
+      </div>
+
+      <div class="diagram-box">
+        <pre class="mermaid">
+graph TD
+    subgraph INGEST["INGEST · 7 bộ thu thập"]
+        P1["🐦 Sentiment140<br/>(1.6M tin mô phỏng · tốc độ cấu hình)"]
+        P2["🤖 Reddit Browser Fetch<br/>(DOM server-render)"]
+        P3["▶️ YouTube<br/>(30s interval)"]
+        P4["📰 NewsAPI<br/>(60s)"]
+        P5["🔥 HackerNews<br/>(60s)"]
+        P6["📡 RSS / Atom<br/>(180s)"]
+        P7["🛰️ Data Bot<br/>(tổng hợp)"]
+        P8["🕷️ Web Crawler<br/>(CRAWL_ALLOWED_HOSTS)"]
+    end
+
+    subgraph SPEED["SPEED LAYER · 5s micro-batch"]
+        KAFKA["Kafka 7.3.0<br/>SCRAM-SHA-512 · ACL · 3 partitions<br/>retention 168h · gzip"]
+        SPARK["Spark Structured Streaming 3.3.0<br/>mapInPandas · circuit breaker<br/>failOnDataLoss=true"]
+        NLP["NLP Service FastAPI :8000<br/>PhoBERT · XLM-R ONNX int8 · VADER+vn_lexicon<br/>~500 req/s · ~10ms"]
+    end
+
+    subgraph STORAGE["STORAGE"]
+        ES[("Elasticsearch 8.12<br/>reddit_sentiment_index<br/>upsert by comment_id")]
+        HDFS[("HDFS 3.2.1 Parquet<br/>/user/hadoop/reddit_data")]
+    end
+
+    subgraph BATCH["BATCH LAYER · hàng ngày"]
+        BATCHJOB["Batch Analysis<br/>Spark đọc HDFS → tổng kết"]
+        ML["ML Training<br/>3 vectorizer × 3 models · MIN_SAMPLES=5000"]
+    end
+
+    subgraph SERVE["SERVE"]
+        DLQ["Dead Letter Queue<br/>trigger 10s"]
+        ALERT["Alerting :9101<br/>neg &gt; 30% trong cửa sổ 900s"]
+        WS["Dashboard Server :8008<br/>WebSocket push 2s · so sánh leftpad"]
+        UI["React Dashboard<br/>Recharts · 50 comments · anomaly z-score |z|&gt;2.5"]
+    end
+
+    subgraph OPS["OPS"]
+        PROM["Prometheus v2.51 · scrape 15s"]
+        GRAFANA["Grafana 10.4 · dashboard-as-code"]
+    end
+
+    P1 &amp; P2 &amp; P3 &amp; P4 &amp; P5 &amp; P6 &amp; P7 &amp; P8 --> KAFKA
+    KAFKA --> SPARK --> NLP --> ES
+    SPARK --> HDFS
+    HDFS --> BATCHJOB --> ES
+    HDFS --> ML
+    SPARK -- "lỗi parse" --> DLQ
+    ES --> WS --> UI
+    KAFKA --> PROM &amp; GRAFANA
+    ALERT --> UI
+        </pre>
+      </div>
+      <p class="diagram-cap">Sơ đồ kiến trúc chuẩn hay dùng — click vào các node để xem chi tiết từng tầng, hoặc cuộn xuống Mục 3 để đọc phân tích.</p>
+    </section>
+
+    <!-- ═══════════ 02 · LUỒNG DỮ LIỆU ═══════════ -->
+    <section id="luong-du-lieu">
+      <div class="sec-head">
+        <div class="no">02 · Luồng dữ liệu</div>
+        <h2>Một comment du hành qua 7 trạm</h2>
+        <p>Hành trình của một bình luận từ lúc producer ghi vào Kafka cho đến khi hiện trên dashboard real-time.</p>
+      </div>
+
+      <div class="steps">
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>Thu thập</h4>
+            <p><span class="hl">7 producer</span> ghi bình luận vào Kafka theo schema chuẩn:
+              <span class="hl">comment_id · author · body · created_utc · subreddit · collected_at</span>. Mỗi producer độc lập,
+              tự cấu hình interval và định dạng riêng, đều đổ về cùng một topic.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>Kafka</h4>
+            <p>Topic <span class="hl">social-media-topic</span>: retention <span class="hl">168h</span>, <span class="hl">3 partitions</span>,
+              nén <span class="hl">gzip</span>, producer <span class="hl">acks=all · retries=3 · max_in_flight=1</span> — không mất message,
+              không lệch thứ tự. Cổng xác thực <span class="hl">SASL/SCRAM-SHA-512 + ACL</span>.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>Spark</h4>
+            <p><span class="hl">Spark Structured Streaming 3.3.0</span>, micro-batch <span class="hl">5 giây</span>. Tiền xử lý
+              (bỏ link/@/emoji, chuẩn hóa teencode), UDF <span class="hl">mapInPandas</span> với <span class="hl">circuit breaker</span>
+              bảo vệ NLP. Checkpoint ghi nhật ký từng batch — <span class="hl">exactly-once</span>, null → DLQ, không bao giờ mất dữ liệu.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>NLP cảm xúc</h4>
+            <p>FastAPI <span class="hl">:8000</span> chấm điểm <span class="hl">−1 → +1</span>, dán nhãn
+              <span class="hl">positive · negative · neutral</span> theo độ lớn. Router ngôn ngữ chỉ đúng model:
+              tiếng Việt → <span class="hl">PhoBERT + vn_lexicon fallback</span>, tiếng Anh → <span class="hl">XLM-R ONNX int8</span> + VADER.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>Ghi hai nơi</h4>
+            <p>Mỗi comment được upsert vào <span class="hl">Elasticsearch</span> (tìm nhanh, id <span class="hl">comment_id</span> — tránh trùng)
+              và ghi <span class="hl">Parquet</span> xuống HDFS (lịch sử đầy đủ, tái dựng được). <span class="hl">Writer song song cả hai nơi</span>.</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>Serving // poll 2s</h4>
+            <p>Dashboard Server <span class="hl">:8008</span> truy vấn ES mỗi <span class="hl">2 giây</span> (±20% jitter),
+              tính stats, lấy 50 comment mới nhất, kiểm tra anomaly bằng <span class="hl">z-score |z| &gt; 2,5</span> (cửa sổ 30 mẫu, tối thiểu 10).</p>
+          </div>
+        </div>
+        <div class="step">
+          <div class="sn"></div>
+          <div>
+            <h4>WebSocket push</h4>
+            <p>Payload <span class="hl">2s</span> gồm <code>{stats, comments(50), total, anomaly}</code> đẩy đến browser qua WebSocket có
+              <span class="hl">subprotocol xác thực</span> — dashboard cập nhật real-time, không cần refresh.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 03 · CÔNG NGHỆ ═══════════ -->
+    <section id="cong-nghe">
+      <div class="sec-head">
+        <div class="no">03 · Công nghệ</div>
+        <h2>Các thành phần, nhiệm vụ và con số thật</h2>
+        <p>Mỗi block dưới đây khớp đúng một dịch vụ trong <code>docker-compose.yml</code> — 19 dịch vụ tất cả.</p>
+      </div>
+
+      <div class="group">
+        <h3><span class="gdot" style="background:#c2410c"></span>Ingest — 7 producer</h3>
+        <p class="gsub">Bộ thu thập dữ liệu, trong đó pipeline Reddit có file-workflow riêng (xem Mục 07).</p>
+        <div class="sources">
+          <div class="src"><div class="sname"><span class="dot"></span>Sentiment140</div><div class="smeta">1,6 triệu tin mô phỏng · tốc độ cấu hình được</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>Reddit</div><div class="smeta">browser DOM fetch · benchmark 50/50</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>YouTube</div><div class="smeta">interval 30s</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>NewsAPI</div><div class="smeta">interval 60s</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>HackerNews</div><div class="smeta">interval 60s</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>RSS / Atom</div><div class="smeta">interval 180s</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>Data Bot</div><div class="smeta">thu thập tổng hợp</div></div>
+          <div class="src"><div class="sname"><span class="dot"></span>Web Crawler</div><div class="smeta">SSRF allowlist · 3 tầng trích xuất</div></div>
+        </div>
+
+        <div class="grid" style="margin-top:18px">
+          <div class="tech wide" style="--tech:#ff4500">
+            <div class="tech-head"><span class="dot"></span><h4>Pipeline Reddit — file-workflow</h4><span class="ver">2 đường</span></div>
+            <p class="role"><strong>Đường A (host):</strong> <code>reddit_browser_fetch.py</code> — browser thật headless, móc
+              <code>&lt;shreddit-comment&gt;</code> từ server-render DOM, vượt 403 datacenter. <span class="hl">50/50 thread (2026-09-20)</span>,
+              avg 24,4 comments/thread (min 18 · max 34), 1 lần gặp datadome → retry ~30′ pass. Lọc <code>[deleted]</code>/<code>[removed]</code>,
+              strip markdown, xuất <code>raw/</code> → <code>finalize.py</code> → <code>out/&lt;slug&gt;.json</code>.</p>
+            <p class="role"><strong>Đường B (máy nhà, IP residential):</strong> <code>analyze_reddit.py</code> — urllib, dùng khi cần
+              <span class="hl">> 500 comments</span> (browser chỉ lấy được phần server-render).</p>
+            <p class="role"><strong>Nhận link:</strong> <code>/r/&lt;sub&gt;/comments/&lt;id&gt;/</code> ✅ · <code>redd.it</code> ❌ · trang subreddit ❌</p>
+            <div class="facts"><span class="f">Thread mẫu: <code>sample_vietnam_thread.json</code></span><span class="f">Thật: <code>thread_trochuyenlinhtinh_bds.json</code></span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3><span class="gdot" style="background:#e5484d"></span>Messaging — Kafka làm trung tâm</h3>
+        <p class="gsub">Tầng trung gian bền bỉ: giữ message 7 ngày, không mất, không lệch thứ tự, có cơ chế phạt nguội.</p>
+        <div class="grid">
+          <div class="tech" style="--tech:#e5484d">
+            <div class="tech-head"><span class="dot"></span><h4>Kafka</h4><span class="ver">7.3.0</span></div>
+            <p class="role"><strong>Topic chính</strong> <code>social-media-topic</code> — nơi 7 producer đổ về.</p>
+            <ul class="why">
+              <li>Retention 168h, 3 partitions, nén gzip</li>
+              <li><code>acks=all</code> · retries=3 · max_in_flight=1 (không mất, đúng thứ tự)</li>
+              <li>SASL/SCRAM-SHA-512 + ACL</li>
+            </ul>
+            <div class="facts"><span class="f"><code>listeners 29092</code></span><span class="f">SCRAM verified live 2026-08-29</span></div>
+          </div>
+          <div class="tech" style="--tech:#6b7f96">
+            <div class="tech-head"><span class="dot"></span><h4>Zookeeper</h4><span class="ver">7.3.0</span></div>
+            <p class="role">Metadata broker, bầu leader partition, quản lý health cluster.</p>
+            <div class="facts"><span class="f">1 node duy nhất</span></div>
+          </div>
+          <div class="tech" style="--tech:#8b5cf6">
+            <div class="tech-head"><span class="dot"></span><h4>Schema Registry</h4><span class="ver">:8082</span></div>
+            <p class="role">Hợp đồng dữ liệu giữa producer và consumer — sai shape là từ chối ngay từ cổng.</p>
+            <div class="facts"><span class="f">validate-comments.py</span></div>
+          </div>
+          <div class="tech" style="--tech:#64748b">
+            <div class="tech-head"><span class="dot"></span><h4>Dead Letter Queue</h4><span class="ver">trigger 10s</span></div>
+            <p class="role">Topic <code>dead-letter-queue</code> cho message parse hỏng — không mất, chỉ chuyển ngăn.</p>
+            <div class="facts"><span class="f">auc: không bao giờ vứt dữ liệu</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3><span class="gdot" style="background:#e25a1c"></span>Processing — Spark, Batch và ML</h3>
+        <p class="gsub">Lớp Speed chạy 5s micro-batch; lớp Batch tổng kết mỗi đêm; ML tái huấn luyện có điều kiện.</p>
+        <div class="grid">
+          <div class="tech" style="--tech:#e25a1c">
+            <div class="tech-head"><span class="dot"></span><h4>Spark Structured Streaming</h4><span class="ver"3.3.0</span></div>
+            <p class="role">Micro-batch 5s, <code>mapInPandas</code> UDF đẩy 100 câu/lần sang NLP.</p>
+            <ul class="why">
+              <li>Checkpoint Streaming (exactly-once, Kryo) + AQE</li>
+              <li>Circuit breaker bảo vệ NLP (fallback lexicon ngay tại Spark)</li>
+              <li><code>failOnDataLoss=true</code> — thà stop còn hơn mất data</li>
+            </ul>
+            <div class="facts"><span class="f">~10.000 msg/s</span><span class="f">checkpoint distinct (finding ̂2)</span></div>
+          </div>
+          <div class="tech" style="--tech:#7c3aed">
+            <div class="tech-head"><span class="dot"></span><h4>Batch Analysis</h4><span class="ver">hàng ngày</span></div>
+            <p class="role">Spark đọc HDFS Parquet, tổng kết sentiment, upsert vào <code>sentiment_insights_daily</code>.</p>
+            <div class="facts"><span class="f">upsert by date</span><span class="f">so sánh speed vs batch</span></div>
+          </div>
+          <div class="tech" style="--tech:#4f46e5">
+            <div class="tech-head"><span class="dot"></span><h4>ML Training</h4><span class="ver">MIN_SAMPLES=5000</span></div>
+            <p class="role">Ma trận 3 × 3: vectorizer (Tfidf/Count/Hashing) × model (LogReg/SVC/NaiveBayes), chọn best theo macro-F1.</p>
+            <div class="facts"><span class="f">seed 42</span><span class="f">train/test split 80/20</span></div>
+          </div>
+          <div class="tech" style="--tech:#eab308">
+            <div class="tech-head"><span class="dot"></span><h4>HDFS</h4><span class="ver">3.2.1</span></div>
+            <p class="role">Kho lạnh Parquet <code>hdfs://namenode:9000/user/hadoop/reddit_data</code>.</p>
+            <div class="facts"><span class="f">NN :9870</span><span class="f">DN :9864</span></div>
+          </div>
+        </div>
+      </div><div class="group">
+        <h3><span class="gdot" style="background:#0e9f9f"></span>NLP — đội ngũ bác sĩ cảm xúc</h3>
+        <p class="gsub">FastAPI :8000, ~500 req/s, ~10ms/req. Router ngôn ngữ 5 tầng chỉ đúng model — tiếng Việt luôn ở nhà.</p>
+        <div class="grid">
+          <div class="tech" style="--tech:#0e9f9f">
+            <div class="tech-head"><span class="dot"></span><h4>NLP Service</h4><span class="ver">:8000</span></div>
+            <p class="role">FastAPI, endpoints <code>/predict</code> và <code>/batch_predict</code> (batch ≤ 128).</p>
+            <ul class="why">
+              <li>~500 req/s · ~10ms/req</li>
+              <li>Circuit breaker từ Spark phối hợp</li>
+            </ul>
+            <div class="facts"><span class="f">fake-ES demo: <code>demo_server.py</code></span></div>
+          </div>
+          <div class="tech" style="--tech:#6366f1">
+            <div class="tech-head"><span class="dot"></span><h4>XLM-R + ONNX</h4><span class="ver">int8</span></div>
+            <p class="role"><strong>Model tiếng Anh</strong> — ONNX int8, kích thước giảm ~4 lần, chạy ngon trên CPU.</p>
+            <ul class="why">
+              <li>Cache 8.192 entry — câu na ná trả ngay</li>
+              <li>Quantization int8 (DynamicInt8Quantize)</li>
+            </ul>
+            <div class="facts"><span class="f"><code>nlp/models/xlmr-int8.onnx</code></span></div>
+          </div>
+          <div class="tech" style="--tech:#8b5cf6">
+            <div class="tech-head"><span class="dot"></span><h4>PhoBERT</h4><span class="ver">wonrax</span></div>
+            <p class="role"><strong>Model tiếng Việt</strong> — <code>wonrax/phobert-base-vietnamese-sentiment</code>.
+              Xử lý teencode: "ko", "cx", viết thiếu dấu.</p>
+            <div class="facts"><span class="f">VN luôn ưu tiên — không trao cho model EN</span></div>
+          </div>
+          <div class="tech" style="--tech:#5b6b84">
+            <div class="tech-head"><span class="dot"></span><h4>VADER + vn_lexicon</h4><span class="ver">fallback</span></div>
+            <p class="role">Fallback khi model bận/lỗi: <strong>VADER</strong> (EN) + <strong>từ điển cảm xúc tiếng Việt</strong>
+              (~300+ từ, có negation flip: "không vui" = buồn) — chạy ngay tại chỗ, không bỏ ngang pipeline.</p>
+            <div class="facts"><span class="f">điểm từ -1 → +1</span></div>
+          </div>
+          <div class="tech" style="--tech:#0e9f9f">
+            <div class="tech-head"><span class="dot"></span><h4>Language Router</h4><span class="ver">5 tầng</span></div>
+            <p class="role">fastText <code>lid.176</code> → bảng mã → dấu VN → stopword → dự phòng. Chạy
+              <span class="hl">1 lần/request</span> — tiếng khác → dán nhãn <code>neutral</code>.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3><span class="gdot" style="background:#0d9488"></span>Serving — hai kho + màn hình</h3>
+        <p class="gsub">ES truy vấn nhanh cho dashboard; HDFS giữ lịch sử; WebSocket đẩy kết quả 2 giây.</p>
+        <div class="grid">
+          <div class="tech" style="--tech:#0d9488">
+            <div class="tech-head"><span class="dot"></span><h4>Elasticsearch</h4><span class="ver">8.12</span></div>
+            <p class="role">Index <code>reddit_sentiment_index</code>, <span class="hl">upsert by comment_id</span>
+              (gửi lại không trùng) — bulk 1000 comment / 5MB.</p>
+            <ul class="why">
+              <li>xpack security — không có anonymous</li>
+              <li>User <code>es_app</code> (đủ quyền job, không root)</li>
+            </ul>
+            <div class="facts"><span class="f"><code>:9200</code></span><span class="f">fake-ES demo: <code>/</code> → {"docs":N}</span></div>
+          </div>
+          <div class="tech" style="--tech:#06b6d4">
+            <div class="tech-head"><span class="dot"></span><h4>Kibana</h4><span class="ver">8.12</span></div>
+            <p class="role">Khám phá dữ liệu, debug mapping, ad-hoc query.</p>
+            <div class="facts"><span class="f">cùng version ES</span></div>
+          </div>
+          <div class="tech" style="--tech:#0ea5e9">
+            <div class="tech-head"><span class="dot"></span><h4>Dashboard Server</h4><span class="ver">:8008</span></div>
+            <p class="role">Poll ES mỗi <span class="hl">2s</span> (±20% jitter), tính stats, lấy 50 comment mới nhất,
+              anomaly <span class="hl">z-score |z| &gt; 2,5</span> (window 30 mẫu · min 10).</p>
+            <ul class="why">
+              <li>2-layer token: page token + WS token (rotate)</li>
+              <li>Publish loopback-only <code>127.0.0.1:8008</code> (SSRF)</li>
+            </ul>
+            <div class="facts"><span class="f">websocket subprotocol handshake</span></div>
+          </div>
+          <div class="tech" style="--tech:#10b981">
+            <div class="tech-head"><span class="dot"></span><h4>WebSocket</h4><span class="ver">2s push</span></div>
+            <p class="role">Payload <code>{stats, comments(50), total, anomaly}</code>, subprotocol
+              <code>dashboard-auth.&lt;token&gt;</code> — connection bị chặn nếu token sai.</p>
+            <div class="facts"><span class="f">no refresh — real-time</span></div>
+          </div>
+          <div class="tech" style="--tech:#0ea5e9">
+            <div class="tech-head"><span class="dot"></span><h4>React Dashboard</h4><span class="ver">18.3.1</span></div>
+            <p class="role">Vite 5 · Recharts 2.15.4. Biểu đồ sentiment, bảng comment có nhãn + score,
+              "Sentiment by Source" nhóm theo subreddit, cờ anomaly.</p>
+            <div class="facts"><span class="f">50 comments mới nhất</span></div>
+          </div>
+          <div class="tech" style="--tech:#84cc16">
+            <div class="tech-head"><span class="dot"></span><h4>Web Crawler</h4><span class="ver">SSRF-safe</span></div>
+            <p class="role"><code>CRAWL_ALLOWED_HOSTS</code> — <span class="hl">mặc định chặn tất cả</span>,
+              chỉ đi đúng danh sách được phép; 3 tầng trích xuất content.</p>
+            <div class="facts"><span class="f">chống SSRF từ đầu</span></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3><span class="gdot" style="background:#f46800"></span>Ops — quan sát và cảnh báo</h3>
+        <p class="gsub">Prometheus quét 15s, Grafana dashboard-as-code, Alerting chốt 30% negative trong 900s.</p>
+        <div class="grid">
+          <div class="tech" style="--tech:#f43f5e">
+            <div class="tech-head"><span class="dot"></span><h4>Alerting</h4><span class="ver">:9101</span></div>
+            <p class="role">Check 60s, cửa sổ 900s (15 phút). Negative &gt; 30% → webhook Slack/Discord/Telegram.
+              Anomaly flag từ z-score đẩy trong WS payload.</p>
+          </div>
+          <div class="tech" style="--tech:#e6522c">
+            <div class="tech-head"><span class="dot"></span><h4>Prometheus</h4><span class="ver">2.51</span></div>
+            <p class="role">Scrape 15s, lưu metrics hệ thống cho Grafana và alert groups.</p>
+          </div>
+          <div class="tech" style="--tech:#f46800">
+            <div class="tech-head"><span class="dot"></span><h4>Grafana</h4><span class="ver">10.4</span></div>
+            <p class="role"><span class="hl">Dashboard-as-code</span> — config trong repo, render được khi
+              <code>GRAFANA_PASSWORD</code> có trong <code>.env</code>.</p>
+            <div class="facts"><span class="f"><code>:3000</code></span></div>
+          </div>
+          <div class="tech" style="--tech:#2496ed">
+            <div class="tech-head"><span class="dot"></span><h4>Docker Compose</h4><span class="ver">19 services</span></div>
+            <p class="role">1 VM + domain, profiles <code>submit</code>/<code>provision</code>, healthchecks,
+              entrypoint tạo user SCRAM khi boot. Demo 1 lệnh: <code>scripts/demo_server.py</code> (fake-ES + dashboard).
+              k8s/Helm rút gọn 2026-09-19 — compose-only.</p>
+            <div class="facts"><span class="f">demo: 1 lệnh python</span><span class="f">GRAFANA_PASSWORD bắt buộc khi boot</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 04 · HIỆU NĂNG ═══════════ -->
+    <section id="hieu-nang">
+      <div class="sec-head">
+        <div class="no">04 · Hiệu năng</div>
+        <h2>Mục tiêu throughput và latency — con số thật của hệ thống</h2>
+        <p>Số liệu đo trên chính repo này (2026-09-19/20) — không phải ước lượng.</p>
+      </div>
+
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr><th>Chỉ số</th><th>Mục tiêu</th><th>Ghi chú</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Kafka ingestion</td><td><span class="num">~15.000 msg/s</span></td><td>3 partitions · acks=all · gzip</td></tr>
+            <tr><td>Spark transform</td><td><span class="num">~10.000 msg/s</span></td><td>micro-batch 5s · mapInPandas</td></tr>
+            <tr><td>NLP inference</td><td><span class="num">~500 req/s · ~10ms</span></td><td>PhoBERT · XLM-R ONNX int8 · cache</td></tr>
+            <tr><td>WebSocket push</td><td><span class="num">2s</span></td><td>±20% jitter · payload {stats, 50 comments, anomaly}</td></tr>
+            <tr><td>Kafka retention</td><td><span class="num">168h</span></td><td>7 ngày · tái dựng được từ kho lạnh</td></tr>
+            <tr><td>Anomaly detection</td><td><span class="num">|z| &gt; 2,5</span></td><td>window 30 mẫu · min 10 mẫu</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- ═══════════ 05 · BẢO MẬT ═══════════ -->
+    <section id="bao-mat">
+      <div class="sec-head">
+        <div class="no">05 · Bảo mật</div>
+        <h2>Bảy lớp phòng thủ — từ cổng Kafka đến vòng ngoài</h2>
+        <p>Security suite 44/44 test (2026-09-19). Thiết kế theo "defense in depth": mỗi tầng đứng riêng cũng chặn được.</p>
+      </div>
+
+      <div class="strips">
+        <div class="strip">
+          <div class="ico" style="background:#e5484d">🔐</div>
+          <div>
+            <h4>Kafka — SASL/SCRAM + ACL</h4>
+            <p>Không mật khẩu mạnh là không vào cổng, kể cả từ trong docker network. Verified live 2026-08-29. User tạo tự động khi boot.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#0d9488">🗝️</div>
+          <div>
+            <h4>Elasticsearch — xpack security</h4>
+            <p>Xác thực mặc định bật, không anonymous. User <code>es_app</code> đủ quyền job, không dùng superuser.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#0ea5e9">🎫</div>
+          <div>
+            <h4>Dashboard — 2-layer token</h4>
+            <p>Page token vào cửa + WS token (rotate) cho kênh 2s. WebSocket subprotocol handshake bắt buộc — token sai là connection chết.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#6b7f96">🖥️</div>
+          <div>
+            <h4>Loopback-only publish</h4>
+            <p>Dashboard publish <code>127.0.0.1:8008</code> — không mở ra ngoài, không expose qua inbound khác. Lựa chọn có chủ đích.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#84cc16">🕷️</div>
+          <div>
+            <h4>Web Crawler — SSRF guard</h4>
+            <p><code>CRAWL_ALLOWED_HOSTS</code> mặc định chặn tất cả. Crawler không thể bị điều khiển quét nội bộ — tấn công SSRF bị chặn ngay cấu hình.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#e25a1c">🧱</div>
+          <div>
+            <h4>Spark — failOnDataLoss=true</h4>
+            <p>Thà dừng pipeline còn hơn lặng lẽ ăn mất dữ liệu (SPARK-49878). Checkpoint distinct chống lẫn giữa các lần chạy.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#2496ed">🐳</div>
+          <div>
+            <h4>Container an toàn</h4>
+            <p>Healthchecks, profiles, không publish port thừa. <code>GRAFANA_PASSWORD</code> bắt buộc khi boot compose demo — không secret mặc định.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 06 · CHẤT LƯỢNG & CI ═══════════ -->
+    <section id="chat-luong">
+      <div class="sec-head">
+        <div class="no">06 · Chất lượng &amp; CI</div>
+        <h2>Không có "phiên bản demo" — mọi thứ đều có test</h2>
+        <p>469 bài test trong repo; security suite 44/44. CI chặn trước khi merge, không phải sau khi vỡ.</p>
+      </div>
+
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr><th>Suite</th><th>Kết quả</th><th>Ghi chú</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>Bộ test tổng</td><td><span class="num">469 collected · 453 passed · 8 skipped</span></td><td>2026-09-19</td></tr>
+            <tr><td>Security suite</td><td><span class="num">44/44</span></td><td><code>tests/test_security.py</code></td></tr>
+            <tr><td>Coverage thật</td><td><span class="num">74% trên toàn src</span></td><td>≥ 48% trên nền cũ (core paths)</td></tr>
+            <tr><td>Benchmark Reddit</td><td><span class="num">50/50 thread</span></td><td>avg 24,4 comments/thread · 1.218 comments</td></tr>
+            <tr><td>Unit producers</td><td><span class="num">HN 90% · NewsAPI 88% · RSS 94%</span></td><td>spark_processor 78%</td></tr>
+            <tr><td>Integration</td><td><span class="num">live dashboard → fake-ES + WS round-trip</span></td><td>d65f064</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="strips">
+        <div class="strip">
+          <div class="ico" style="background:#2496ed">🛡️</div>
+          <div>
+            <h4>GitHub Actions — 6 lanes</h4>
+            <p>test · build · security · lint · gitleaks · helm-lint(k8s rút). SHA-pin tất cả actions (2026-09-20, 2d6bede).</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#e5484d">📟</div>
+          <div>
+            <h4>Kafka SCRAM verified live</h4>
+            <p>CI có job thật sự kết nối Kafka SCRAM (2026-08-29) — không chỉ chạy "config trông đúng".</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#0d9488">🧪</div>
+          <div>
+            <h4>Test isolation</h4>
+            <p>Producer patterns: urlopen patch seam, run_loop_once helper, sys.modules cleanup. Không test phụ thuộc nhau.</p>
+          </div>
+        </div>
+        <div class="strip">
+          <div class="ico" style="background:#eab308">📊</div>
+          <div>
+            <h4>VERIFY-REPORT 24/25 claims</h4>
+            <p><code>docs/VERIFY-REPORT.md</code>: 103 agents · 24/25 claims verified · coverage đo thật 74%.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ═══════════ 07 · DEMO ═══════════ -->
+    <section id="demo">
+      <div class="sec-head">
+        <div class="no">07 · Demo &amp; File-Workflow</div>
+        <h2>Chạy demo trong 3 bước — không cần khởi động cả cụm</h2>
+        <p>Demo dùng <strong>fake-ES</strong> (mô phỏng Elasticsearch) + dashboard real — 1 lệnh python, không Docker.</p>
+      </div>
+
+      <div class="table-box">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Hành động</th><th>Kỳ vọng</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>1</td><td><code>.venv-demo/bin/python scripts/demo_server.py</code></td><td>fake-ES :9200 + dashboard :8008</td></tr>
+            <tr><td>2</td><td><code>curl -X POST http://localhost:9200/api/analyze_reddit_file -H 'Content-Type: application/json' --data-binary @thread.json</code></td><td><code>{video, analyzed, total, summary}</code> · cap 300 · trần 1000 · body ≤ 10MB</td></tr>
+            <tr><td>3</td><td>Mở <code>http://localhost:8008</code></td><td>KPI + bảng comment nhãn cảm xúc · poll 2s · WebSocket push, không cần refresh</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="grid" style="margin-top:22px">
+        <div class="tech" style="--tech:#ff4500">
+          <div class="tech-head"><span class="dot"></span><h4>Đường A — browser DOM fetch</h4><span class="ver">host · MCP</span></div>
+          <p class="role"><code>reddit_browser_fetch.py</code> — browser thật headless, móc <code>&lt;shreddit-comment&gt;</code> từ HTML.
+            Vượt 403 datacenter; thread ngoài botwall chạy thẳng, thread trong botwall dùng MCP profile tin cậy (retry ~30′).</p>
+          <div class="facts"><span class="f">benchmark 50/50 ✅</span><span class="f">only /r/&lt;sub&gt;/comments/&lt;id&gt;/</span></div>
+        </div>
+        <div class="tech" style="--tech:#5b6b84">
+          <div class="tech-head"><span class="dot"></span><h4>Đường B — urllib residential</h4><span class="ver">máy nhà</span></div>
+          <p class="role"><code>analyze_reddit.py</code> — dùng khi cần <strong>&gt; 500 comments</strong>. IP datacenter bị 403;
+            phải chạy từ máy nhà (IP residential). Output shape giống hệt Đường A → demo ăn luôn.</p>
+          <div class="facts"><span class="f">lọc [deleted]/[removed]</span><span class="f">strip markdown tự động</span></div>
+        </div>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- ═══════════════════════ FOOTER ═══════════════════════ -->
+<footer>
+  <div class="wrap">
+    <span class="meta"><b>Sentiment Stack</b> · Lambda real-time sentiment platform · 19 services · Docker Compose 1 VM</span>
+    <span class="meta">Con số thật từ repo <code>bigdata</code> (docs/VERIFY-REPORT.md, benchmarking 2026-09-20, tests 2026-09-19)</span>
+  </div>
+</footer>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/mermaid/10.9.1/mermaid.min.js"></script>
+<script>
+  /* ── Sơ đồ Mermaid: chỉ render khi vào chế độ chuyên gia (element phải visible) ── */
+  (function () {
+    var font = '"IBM Plex Sans","Segoe UI",system-ui,sans-serif';
+    var rendered = false;
+    var isDark = function () {
+      return getComputedStyle(document.body).backgroundColor === 'rgb(11, 20, 32)'
+        || getComputedStyle(document.body).backgroundColor === 'rgb(7, 22, 36)';
+    };
+
+    function renderMermaid() {
+      if (rendered || !window.mermaid) return;
+      rendered = true;
+      try {
+        mermaid.initialize({
+          startOnLoad: false,
+          theme: isDark() ? 'dark' : 'base',
+          fontFamily: font,
+          securityLevel: 'loose',
+          flowchart: { curve: 'basis', nodeSpacing: 48, rankSpacing: 56 },
+          themeVariables: { fontFamily: font, fontSize: '13px' }
+        });
+        mermaid.run({ querySelector: '.mermaid' }).catch(function (e) {
+          console.warn('Mermaid render failed:', e);
+          var box = document.querySelector('.diagram-box');
+          if (box && !box.querySelector('.mermaid-fallback')) {
+            var fb = document.createElement('div');
+            fb.className = 'mermaid-fallback';
+            fb.style.cssText = 'padding:18px;border:1px dashed var(--border);border-radius:10px;font-size:13px;color:var(--muted);';
+            fb.textContent = 'Sơ đồ không vẽ được trong trình duyệt này — mã nguồn Mermaid nằm bên dưới.';
+            box.appendChild(fb);
+          }
+        });
+      } catch (e) {
+        console.warn('Mermaid unavailable:', e);
+      }
+    }
+
+    // Mở rộng API cho mode-toggle bên dưới
+    window.__renderMermaid = renderMermaid;
+  })();
+
+  /* ── Chuyển chế độ 🎈 trẻ em ↔ 🎓 chuyên gia ── */
+  (function () {
+    var btn = document.getElementById('modeBtn');
+    var kid = document.getElementById('kid');
+    var exp = document.getElementById('expert');
+    var KEY = 'sd-mode';
+    var saved = null;
+    try { saved = localStorage.getItem(KEY); } catch (e) { /* storage không có */ }
+
+    function apply(mode) {
+      var expert = mode === 'expert';
+      kid.hidden = expert;
+      exp.hidden = !expert;
+      btn.setAttribute('aria-pressed', String(expert));
+      btn.textContent = expert ? '🎈 Đọc như trẻ con' : '🎓 Xem như chuyên gia';
+      // Scroll về đầu để chuyển cảnh rõ ràng
+      window.scrollTo({ top: 0, behavior: 'instant' });
+      // Render sơ đồ khi vào chế độ chuyên gia (lần đầu, element phải visible)
+      if (expert) {
+        try { window.__renderMermaid && window.__renderMermaid(); } catch (e) {}
+      }
+    }
+
+    apply(saved === 'expert' ? 'expert' : 'kid');
+
+    btn.addEventListener('click', function () {
+      var next = kid.hidden ? 'kid' : 'expert';
+      apply(next);
+      try { localStorage.setItem(KEY, next); } catch (e) {}
+    });
+  })();
+</script>
+</body>
+</html>

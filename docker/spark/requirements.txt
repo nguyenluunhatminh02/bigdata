@@ -2,7 +2,7 @@
 # Python packages for the custom Spark container
 # =============================================================================
 # These run INSIDE the Docker container (Alpine Linux / Python 3.9)
-# Keep versions pinned to avoid breaking the Spark 3.4.1 / pandas ABI.
+# Keep versions pinned to avoid breaking the Spark 3.3.0 / pandas ABI.
 # =============================================================================
 
 pandas==1.5.3

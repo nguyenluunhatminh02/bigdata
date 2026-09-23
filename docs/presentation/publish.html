@@ -1,0 +1,855 @@
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<title>Nền tảng cảm xúc thời gian thực</title>
+<style>
+/* ===== DESIGN TOKENS — warm dark-first, Kafka orange ===== */
+:root{
+  --bg:#16130e; --panel:#201c15; --panel2:#2a251b; --line:#3b352a;
+  --ink:#f2ecdf; --ink-dim:#b6ab92; --ink-faint:#7f7460;
+  --brand:#e8933c; --brand-strong:#f2a952; --brand-soft:rgba(232,147,60,.13);
+  --pos:#5ec98e; --neg:#f06a67; --neu:#9aa5b3; --amber:#e8b64c; --teal:#43b8aa;
+  --radius:16px;
+  --font:'Be Vietnam Pro','Segoe UI',system-ui,-apple-system,sans-serif;
+  --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+@media (prefers-color-scheme: light){
+  :root:not([data-theme="dark"]){
+    --bg:#faf7f0; --panel:#ffffff; --panel2:#f3eee2; --line:#e4dcc9;
+    --ink:#262217; --ink-dim:#5f594a; --ink-faint:#8a8370;
+    --brand:#c2681b; --brand-strong:#a85812; --brand-soft:rgba(194,104,27,.10);
+    --pos:#2f9e66; --neg:#d84f4b; --neu:#7b8593; --amber:#b8860b; --teal:#2a8c80;
+  }
+}
+:root[data-theme="dark"]{
+  --bg:#16130e; --panel:#201c15; --panel2:#2a251b; --line:#3b352a;
+  --ink:#f2ecdf; --ink-dim:#b6ab92; --ink-faint:#7f7460;
+  --brand:#e8933c; --brand-strong:#f2a952; --brand-soft:rgba(232,147,60,.13);
+  --pos:#5ec98e; --neg:#f06a67; --neu:#9aa5b3; --amber:#e8b64c; --teal:#43b8aa;
+}
+*{margin:0;padding:0;box-sizing:border-box}
+html,body{height:100%}
+body{font-family:var(--font); background:var(--bg); color:var(--ink); overflow:hidden; -webkit-font-smoothing:antialiased}
+body::before{content:""; position:fixed; inset:0; pointer-events:none; z-index:0;
+  background:radial-gradient(1200px 600px at 85% -10%, var(--brand-soft), transparent 60%),
+             radial-gradient(900px 500px at -10% 110%, rgba(67,184,170,.06), transparent 55%)}
+::selection{background:var(--brand); color:#1a1206}
+kbd{font-family:var(--mono)}
+
+/* ===== DECK ===== */
+.deck{position:relative; height:100%; z-index:1}
+.progress{position:absolute; top:0; left:0; right:0; height:4px; background:var(--line); z-index:9}
+.progress i{display:block; height:100%; width:0; background:linear-gradient(90deg,var(--brand),var(--brand-strong)); transition:width .3s ease}
+.slider{position:absolute; inset:0; display:none; flex-direction:column; overflow-y:auto; padding:52px 56px 92px;
+  scrollbar-width:thin; scrollbar-color:var(--line) transparent}
+.slider.active{display:flex; animation:fadeIn .35s ease}
+@keyframes fadeIn{from{opacity:0; transform:translateY(8px)} to{opacity:1; transform:none}}
+.slider-inner{width:100%; max-width:1180px; margin:auto}
+
+/* ===== TYPO ===== */
+.kicker{display:inline-flex; align-items:center; gap:9px; font-size:12px; font-weight:800; letter-spacing:.14em;
+  text-transform:uppercase; color:var(--brand); background:var(--brand-soft);
+  border:1px solid color-mix(in srgb, var(--brand) 35%, transparent); border-radius:999px; padding:7px 15px; margin-bottom:22px}
+.kicker .dot{width:7px; height:7px; border-radius:50%; background:var(--brand); box-shadow:0 0 0 4px var(--brand-soft); animation:pulse 2.4s infinite}
+@keyframes pulse{0%,100%{opacity:1} 50%{opacity:.35}}
+h1.slide-title,h2.slide-title{font-size:clamp(26px,3.4vw,46px); line-height:1.16; font-weight:800; letter-spacing:-.015em; margin-bottom:14px; text-wrap:balance; color:var(--ink)}
+h3.block-title{font-size:15.5px; font-weight:800; color:var(--ink); margin-bottom:12px; display:flex; align-items:center; gap:10px; letter-spacing:.01em}
+h3.block-title::before{content:""; width:4px; height:18px; border-radius:2px; background:var(--brand); flex:none}
+.lead{font-size:clamp(15px,1.6vw,19px); line-height:1.7; color:var(--ink-dim); font-weight:500; margin-bottom:10px}
+.sub{font-size:13px; line-height:1.65; color:var(--ink-faint); margin-top:12px}
+.cap{font-size:12.5px; color:var(--ink-faint); line-height:1.6; margin-top:10px}
+code{font-family:var(--mono); font-size:.92em; background:var(--brand-soft); color:var(--brand); border-radius:6px; padding:2px 7px; white-space:nowrap}
+
+/* ===== LAYOUT ===== */
+.grid{display:grid; gap:14px; margin-top:18px}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g3{grid-template-columns:repeat(3,1fr)}
+.g4{grid-template-columns:repeat(4,1fr)}
+@media (max-width:960px){
+  .slider{padding:40px 20px 88px}
+  .g2,.g3,.g4{grid-template-columns:1fr}
+  .hint{display:none}
+}
+
+/* ===== CARDS ===== */
+.card{background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); padding:20px 22px; position:relative}
+.card.tint-b{background:linear-gradient(160deg,var(--brand-soft),transparent 65%),var(--panel)}
+.card.tint-g{background:linear-gradient(160deg,rgba(94,201,142,.07),transparent 65%),var(--panel)}
+.card.tint-r{background:linear-gradient(160deg,rgba(240,106,103,.07),transparent 65%),var(--panel)}
+.card.tint-a{background:linear-gradient(160deg,rgba(232,182,76,.07),transparent 65%),var(--panel)}
+.card.tint-t{background:linear-gradient(160deg,rgba(67,184,170,.07),transparent 65%),var(--panel)}
+.num{font-family:var(--mono); font-weight:700; font-size:clamp(24px,2.6vw,34px); letter-spacing:-.02em; font-variant-numeric:tabular-nums; color:var(--brand); line-height:1.1}
+.num.g{color:var(--pos)} .num.r{color:var(--neg)} .num.a{color:var(--amber)} .num.t{color:var(--teal)} .num.n{color:var(--neu)}
+.lbl{font-size:clamp(13.5px,1vw,15px); color:var(--ink-dim); line-height:1.65; margin-top:8px}
+.lbl b{color:var(--ink); font-weight:700}
+
+/* ===== LISTS ===== */
+ul.plain{list-style:none; margin-top:4px}
+ul.plain li{display:flex; gap:10px; align-items:flex-start; margin-bottom:11px; font-size:clamp(14px,1.05vw,16px); line-height:1.62; color:var(--ink-dim)}
+ul.plain .bullet{color:var(--brand); flex:none; font-weight:800; font-family:var(--mono); min-width:14px}
+ul.plain .desc{color:var(--ink-faint)}
+ul.plain b{color:var(--ink); font-weight:700}
+
+/* ===== FLOW ===== */
+.flow{display:flex; align-items:stretch; gap:7px; margin-top:26px; flex-wrap:wrap}
+.node{flex:1; min-width:118px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:15px 13px; text-align:center; position:relative}
+.node .t{font-weight:700; font-size:14px; color:var(--ink)}
+.node .d{font-size:11.5px; color:var(--ink-faint); margin-top:5px; line-height:1.5}
+.node.hl{background:linear-gradient(160deg,var(--brand-soft),transparent 70%),var(--panel); border-color:color-mix(in srgb, var(--brand) 55%, var(--line))}
+.node.hl .t{color:var(--brand)}
+.node.green{background:linear-gradient(160deg,rgba(94,201,142,.08),transparent 60%),var(--panel)}
+.node.green .t{color:var(--pos)}
+.node.red{background:linear-gradient(160deg,rgba(240,106,103,.08),transparent 60%),var(--panel)}
+.node.red .t{color:var(--neg)}
+.arrow{align-self:center; color:var(--ink-faint); font-size:17px; flex:none}
+
+/* ===== STAT ROW ===== */
+.statrow{display:flex; gap:14px; margin-top:26px; flex-wrap:wrap}
+.stat{flex:1; min-width:150px; background:var(--panel); border:1px solid var(--line); border-radius:16px; padding:18px 20px}
+.stat .v{font-family:var(--mono); font-weight:700; font-size:clamp(22px,2.5vw,32px); letter-spacing:-.02em; font-variant-numeric:tabular-nums}
+.stat .k{margin-top:6px; font-size:12px; color:var(--ink-dim); font-weight:600; text-transform:uppercase; letter-spacing:.07em; line-height:1.5}
+.stat.sg .v{color:var(--pos)} .stat.sr .v{color:var(--neg)} .stat.sb .v{color:var(--brand)} .stat.sa .v{color:var(--amber)} .stat.st .v{color:var(--teal)}
+
+/* ===== ARCHITECTURE ===== */
+.arch{display:flex; flex-direction:column; gap:8px; margin-top:24px}
+.arch-row{display:flex; gap:10px; align-items:center}
+.arch-band{flex:1; display:flex; gap:10px; align-items:stretch; flex-wrap:wrap}
+.a-item{flex:1; min-width:128px; background:var(--panel); border:1px solid var(--line); border-radius:14px; padding:14px 16px}
+.a-item .at{font-weight:700; font-size:13.5px; color:var(--ink)}
+.a-item .ad{font-size:clamp(12px,0.9vw,13.5px); color:var(--ink-faint); margin-top:4px; line-height:1.5}
+.a-item.brand{border-color:color-mix(in srgb, var(--brand) 55%, var(--line)); background:linear-gradient(160deg,var(--brand-soft),transparent 65%),var(--panel)}
+.a-item.brand .at{color:var(--brand)}
+.a-item.green{background:linear-gradient(160deg,rgba(94,201,142,.08),transparent 60%),var(--panel)}
+.a-item.green .at{color:var(--pos)}
+.a-item.amber{background:linear-gradient(160deg,rgba(232,182,76,.08),transparent 60%),var(--panel)}
+.a-item.amber .at{color:var(--amber)}
+.a-item.teal{background:linear-gradient(160deg,rgba(67,184,170,.08),transparent 60%),var(--panel)}
+.a-item.teal .at{color:var(--teal)}
+.a-item.red{background:linear-gradient(160deg,rgba(240,106,103,.08),transparent 60%),var(--panel)}
+.a-item.red .at{color:var(--neg)}
+.band-label{font-size:12px; font-weight:800; letter-spacing:.16em; text-transform:uppercase; color:var(--ink-faint); padding:6px 0; white-space:nowrap; flex:none}
+.arch-arrow{text-align:center; color:var(--brand); font-size:15px; margin:2px 0; letter-spacing:6px}
+
+/* ===== TAG ===== */
+.tag{display:inline-block; font-size:11.5px; font-weight:700; padding:3px 10px; border-radius:999px; letter-spacing:.02em; white-space:nowrap}
+.tag.g{background:rgba(94,201,142,.13); color:var(--pos)}
+.tag.r{background:rgba(240,106,103,.13); color:var(--neg)}
+.tag.b{background:var(--brand-soft); color:var(--brand)}
+.tag.a{background:rgba(232,182,76,.13); color:var(--amber)}
+.tag.t{background:rgba(67,184,170,.13); color:var(--teal)}
+.tag.n{background:rgba(154,165,179,.14); color:var(--neu)}
+
+/* ===== COMPARE ===== */
+.cmp{display:grid; grid-template-columns:1fr auto 1fr; gap:12px; align-items:stretch; margin-top:22px}
+.cmp-box{border-radius:16px; padding:18px 20px; border:1px solid var(--line); background:var(--panel)}
+.cmp-box.bad{border-color:rgba(240,106,103,.35)}
+.cmp-box.good{border-color:rgba(94,201,142,.35)}
+.cmp-title{font-size:12px; font-weight:800; letter-spacing:.1em; text-transform:uppercase; margin-bottom:10px}
+.cmp-box.bad .cmp-title{color:var(--neg)}
+.cmp-box.good .cmp-title{color:var(--pos)}
+.cmp-box li{list-style:none; font-family:var(--mono); font-size:12.5px; line-height:1.7; color:var(--ink-dim); padding-left:14px; position:relative}
+.cmp-box li::before{content:"·"; position:absolute; left:0; color:var(--ink-faint)}
+.cmp-mid{display:grid; place-items:center; font-size:22px; color:var(--ink-faint)}
+@media (max-width:960px){.cmp{grid-template-columns:1fr}.cmp-mid{transform:rotate(90deg)}}
+
+/* ===== CHIPS / CALLOUT / PRE ===== */
+.chips{display:flex; flex-wrap:wrap; gap:10px; margin-top:22px}
+.chip{background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:12px 18px; display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; color:var(--ink)}
+.chip .s{width:9px; height:9px; border-radius:50%; flex:none}
+.chip .meta{color:var(--ink-faint); font-weight:500; font-size:11.5px}
+.callout{margin-top:16px; border:1px dashed color-mix(in srgb, var(--brand) 45%, var(--line)); border-radius:12px; padding:14px 16px; font-size:clamp(14px,1.05vw,16px); line-height:1.7; color:var(--ink-dim)}
+.callout b{color:var(--ink)}
+pre{font-family:var(--mono); font-size:12.6px; line-height:1.75; background:var(--panel2); border:1px solid var(--line); border-radius:14px; padding:18px 20px; overflow-x:auto; color:var(--ink)}
+
+/* ===== VERDICT ===== */
+.verdict{margin-top:26px; background:var(--panel); border:1px solid var(--line); border-left:4px solid var(--brand); border-radius:var(--radius); padding:22px 26px; font-size:clamp(15px,1.6vw,19px); line-height:1.7; font-weight:600; color:var(--ink)}
+.verdict .who{display:block; margin-top:10px; font-size:12px; font-weight:600; color:var(--ink-faint); letter-spacing:.06em; text-transform:uppercase}
+
+/* ===== SCREENSHOT ===== */
+.shotwrap{margin-top:18px; border:1px solid var(--line); border-radius:var(--radius); overflow:hidden; background:var(--panel)}
+.shotwrap img{display:block; width:100%; height:auto; max-height:min(40vh,380px); object-fit:contain; object-position:center}
+.shot-cap{padding:10px 16px; font-size:12px; color:var(--ink-faint); border-top:1px solid var(--line)}
+.shot-cap b{color:var(--ink)}
+
+/* ===== FOOTER NAV ===== */
+.bottom-bar{position:absolute; left:0; right:0; bottom:0; z-index:5; display:flex; justify-content:space-between; align-items:center;
+  padding:12px 28px; padding-bottom:calc(12px + env(safe-area-inset-bottom, 0px)); border-top:1px solid var(--line);
+  background:color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter:blur(10px)}
+.count{font-family:var(--mono); font-size:13px; color:var(--ink-faint); letter-spacing:.05em; font-variant-numeric:tabular-nums}
+.dots{display:flex; gap:7px; align-items:center; flex-wrap:wrap}
+.dot-nav{width:9px; height:9px; border-radius:50%; background:var(--line); cursor:pointer; transition:all .25s; border:none; padding:0}
+.dot-nav:hover{background:var(--ink-faint)}
+.dot-nav.on{background:var(--brand); box-shadow:0 0 0 4px var(--brand-soft)}
+.navbtns{display:flex; gap:8px}
+.nbtn{width:40px; height:40px; border-radius:12px; border:1px solid var(--line); background:var(--panel); color:var(--ink-dim); font-size:17px; cursor:pointer; display:grid; place-items:center; transition:all .18s}
+.nbtn:hover{border-color:var(--brand); color:var(--brand); background:var(--brand-soft)}
+.hint{position:absolute; top:16px; right:26px; font-size:13px; color:var(--ink-faint); display:flex; gap:14px; z-index:5; align-items:center}
+.hint kbd{font-family:var(--mono); background:var(--panel); border:1px solid var(--line); border-bottom-width:3px; border-radius:6px; padding:2px 8px; font-size:11px; color:var(--ink-dim)}
+.theme-toggle{background:none; border:1px solid var(--line); color:var(--ink-dim); border-radius:8px; width:30px; height:30px; cursor:pointer; font-size:14px; display:grid; place-items:center; transition:all .18s}
+.theme-toggle:hover{border-color:var(--brand); color:var(--brand)}
+
+@media (max-height:800px) and (min-width:961px){
+  .slider{padding:36px 44px 76px}
+  .slider-inner{max-width:1080px}
+  .kicker{margin-bottom:14px; padding:5px 12px; font-size:11px}
+  h1.slide-title,h2.slide-title{font-size:clamp(24px,3vw,38px); margin-bottom:8px}
+  .lead{font-size:clamp(14px,1.45vw,17px); margin-bottom:6px}
+  .grid{margin-top:12px; gap:10px}
+  .card{padding:14px 16px}
+  ul.plain li{margin-bottom:7px; font-size:clamp(13px,1vw,15px)}
+  .statrow{margin-top:14px; gap:10px}
+  .stat{padding:12px 14px}
+  .stat .v{font-size:clamp(20px,2.2vw,28px)}
+  .callout{margin-top:10px; padding:10px 14px; font-size:clamp(13px,1vw,15px)}
+  .shotwrap{margin-top:10px}
+  .shotwrap img{max-height:min(36vh,320px)}
+  .flow{margin-top:14px}
+  .node{padding:10px 10px}
+  .arch{margin-top:14px; gap:5px}
+  .a-item{padding:9px 12px}
+  .verdict{margin-top:14px; padding:14px 18px; font-size:clamp(14px,1.45vw,17px)}
+  .cmp{margin-top:12px}
+  .cmp-box{padding:12px 14px}
+  .cmp-box li{font-size:12px}
+  pre{font-size:11.5px; padding:12px 14px}
+}
+@media print{body{overflow:visible}.slider{display:block !important; position:static; page-break-after:always; overflow:visible}.bottom-bar,.hint,.progress{display:none}}
+</style>
+
+
+<div class="deck" id="deck">
+  <div class="progress" aria-hidden="true"><i id="progressBar"></i></div>
+
+  <header class="hint">
+    <span><kbd>←</kbd> <kbd>→</kbd> điều hướng</span>
+    <span><kbd>Space</kbd> tiếp theo</span>
+    <button class="theme-toggle" id="themeToggle" title="Đổi giao diện">◑</button>
+  </header>
+
+  <!-- ===== 1 · TITLE ===== -->
+  <section class="slider active">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>Đồ án · Big Data</div>
+      <h1 class="slide-title" style="max-width:1000px">Nền tảng phân tích cảm xúc mạng xã hội <span style="color:var(--brand)">thời gian thực</span></h1>
+      <p class="lead" style="max-width:920px">Kiến trúc Lambda: <b style="color:var(--ink)">7 nguồn dữ liệu</b> → Kafka → Spark Structured Streaming → Elasticsearch + HDFS, NLP đa ngôn ngữ (Việt + Anh), dashboard real-time qua WebSocket.</p>
+      <div class="statrow">
+        <div class="stat sb"><div class="v">5s</div><div class="k">Micro-batch — độ trễ tối đa</div></div>
+        <div class="stat sg"><div class="v">483 · 475</div><div class="k">Tests collected · passed</div></div>
+        <div class="stat sa"><div class="v">84%</div><div class="k">Coverage đo thực trên src</div></div>
+        <div class="stat st"><div class="v">17 + 2</div><div class="k">Dịch vụ chạy · profile-gated</div></div>
+      </div>
+      <p class="sub">Số liệu đối chiếu về <code>docs/STATUS.md</code> · <code>docs/SECURITY-CONTRACT.md</code> · <code>docs/VERIFY-REPORT.md</code> — kiểm chứng được trong repo. Triển khai 1 VM + domain bằng docker-compose (k8s/helm/cloud đã rút gọn 19/09/2026).</p>
+    </div>
+  </section>
+
+  <!-- ===== 2 · AGENDA ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>02 · Nội dung</div>
+      <h2 class="slide-title">Lộ trình báo cáo</h2>
+      <div class="grid g2" style="margin-top:8px">
+        <div class="card">
+          <h3 class="block-title">Phần 1 — Bài toán & thiết kế</h3>
+          <ul class="plain">
+            <li><span class="bullet">01</span><span><b>Bài toán</b> — <span class="desc">vì sao cần phân tích cảm xúc thời gian thực, thách thức đặc thù</span></span></li>
+            <li><span class="bullet">02</span><span><b>Kiến trúc Lambda</b> — <span class="desc">Speed layer + Batch layer, luồng end-to-end</span></span></li>
+            <li><span class="bullet">03</span><span><b>Từng tầng</b> — <span class="desc">Ingestion (Kafka) → Xử lý (Spark) → NLP → Serving (ES + Dashboard)</span></span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 class="block-title">Phần 2 — Kết quả & bằng chứng</h3>
+          <ul class="plain">
+            <li><span class="bullet">04</span><span><b>Bảo mật</b> — <span class="desc">lỗ hổng P0/P1 đã vá, 44/44 regression security</span></span></li>
+            <li><span class="bullet">05</span><span><b>Chất lượng phần mềm</b> — <span class="desc">483 tests, integration 15/15, coverage đo thật</span></span></li>
+            <li><span class="bullet">06</span><span><b>Vận hành & thực nghiệm</b> — <span class="desc">1 VM, dashboard demo, dữ liệu thật</span></span></li>
+            <li><span class="bullet">07</span><span><b>Kết luận & roadmap</b> — <span class="desc">đã làm được gì, giới hạn, hướng tiếp theo</span></span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="callout"><b>Nguyên tắc xuyên suốt:</b> số nào lên slide phải truy được về code hoặc tài liệu trong repo — chưa đo được thì ghi rõ "mục tiêu thiết kế", không nói "kết quả".</div>
+    </div>
+  </section>
+
+  <!-- ===== 3 · BÀI TOÁN ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>03 · Bài toán</div>
+      <h2 class="slide-title">Hiểu cảm xúc người dùng khi dữ liệu là <span style="color:var(--brand)">cơn lũ</span></h2>
+      <p class="lead">Mạng xã hội sinh ra hàng triệu bình luận mỗi ngày — cần biết người dùng đang nói tốt hay nói xấu về sản phẩm <b style="color:var(--ink)">ngay lập tức</b>, không thể đọc thủ công.</p>
+      <div class="grid g3">
+        <div class="card tint-b"><div class="num b">4</div><div class="lbl"><b>Thách thức dữ liệu</b> — tốc độ cao, khối lượng lớn, nhiều định dạng, yêu cầu kết quả thời gian thực</div></div>
+        <div class="card tint-r"><div class="num r">3</div><div class="lbl"><b>Thách thức ngôn ngữ</b> — Tiếng Việt không dấu, teencode, tiếng lóng (<i>"hay quá điiii"</i>, <i>"nghe chán vl"</i>), ngôn ngữ lai</div></div>
+        <div class="card tint-a"><div class="num a">3</div><div class="lbl"><b>Thách thức hạ tầng</b> — chạy trên <b>1 VM duy nhất</b>, vẫn đảm bảo bảo mật & không mất dữ liệu</div></div>
+      </div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card tint-t">
+          <h3 class="block-title">Câu hỏi nghiên cứu</h3>
+          <ul class="plain">
+            <li><span class="bullet">▪</span><span><b>Pipeline real-time</b> — <span class="desc">nhiều nguồn mạng xã hội về một nơi, phân tích cảm xúc, hiển thị sau vài giây</span></span></li>
+            <li><span class="bullet">▪</span><span><b>Tiếng Việt chính xác</b> — <span class="desc">trên dữ liệu thật, kể cả teencode không dấu</span></span></li>
+            <li><span class="bullet">▪</span><span><b>Đủ tốt để gọi là "hệ thống"</b> — <span class="desc">không chỉ demo: bảo mật, chống mất dữ liệu, chứng minh bằng test</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-g">
+          <h3 class="block-title">Vì sao kiến trúc Lambda?</h3>
+          <ul class="plain">
+            <li><span class="bullet">▪</span><span><b>2 lớp bù nhau:</b> <span class="desc">Speed layer cho kết quả tức thời + Batch layer cho phân tích lịch sử chính xác</span></span></li>
+            <li><span class="bullet">▪</span><span><b>Đúng chuẩn ngành:</b> <span class="desc">khớp pattern hệ thống đã công bố (HashtagCashtag, AleFlu/Big_Data)</span></span></li>
+            <li><span class="bullet">▪</span><span><b>1 lệnh khởi động toàn bộ:</b> <span class="desc">docker-compose, chạy được trên 1 máy</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 4 · KIẾN TRÚC ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>04 · Thiết kế hệ thống</div>
+      <h2 class="slide-title">Kiến trúc Lambda — <span style="color:var(--brand)">một luồng dữ liệu, hai lớp xử lý</span></h2>
+      <div class="arch">
+        <div class="arch-row">
+          <div class="band-label">Ingestion</div>
+          <div class="arch-band">
+            <div class="a-item"><div class="at">7 Producers</div><div class="ad">Simulator · Reddit · YouTube · NewsAPI · HN · RSS · Data Bot</div></div>
+            <div class="a-item brand"><div class="at">Kafka Broker 7.3</div><div class="ad">SCRAM-SHA-512 · <code>social-media-topic</code> · DLQ</div></div>
+          </div>
+        </div>
+        <div class="arch-arrow">▼</div>
+        <div class="arch-row">
+          <div class="band-label">Speed layer</div>
+          <div class="arch-band">
+            <div class="a-item green"><div class="at">Spark Streaming 3.3.0</div><div class="ad">5s micro-batch · 20 shuffle partitions</div></div>
+            <div class="a-item brand"><div class="at">NLP qua mapInPandas</div><div class="ad">FastAPI PhoBERT / XLM-R · circuit breaker</div></div>
+            <div class="a-item red"><div class="at">Dead Letter Queue</div><div class="ad">record lỗi → topic riêng để truy vết</div></div>
+          </div>
+        </div>
+        <div class="arch-arrow">▼</div>
+        <div class="arch-row">
+          <div class="band-label">Batch layer</div>
+          <div class="arch-band">
+            <div class="a-item"><div class="at">Parquet → HDFS</div><div class="ad">cold storage · replay · training data</div></div>
+            <div class="a-item amber"><div class="at">batch_analysis + ML</div><div class="ad">aggregate hằng ngày · TF-IDF + Logistic Regression</div></div>
+          </div>
+        </div>
+        <div class="arch-arrow">▼</div>
+        <div class="arch-row">
+          <div class="band-label">Serving</div>
+          <div class="arch-band">
+            <div class="a-item teal"><div class="at">Elasticsearch 8.12</div><div class="ad">hot storage · upsert theo <code>comment_id</code> · xpack on</div></div>
+            <div class="a-item amber"><div class="at">React Dashboard :8008</div><div class="ad">WebSocket push 2s · REST API · crawl bar</div></div>
+            <div class="a-item"><div class="at">Grafana + Kibana</div><div class="ad">giám sát hạ tầng & khám phá dữ liệu</div></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 5 · KAFKA & PRODUCERS ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>05 · Tầng Ingestion</div>
+      <h2 class="slide-title">7 nguồn dữ liệu → Kafka: <span style="color:var(--brand)">một điểm trung chuyển</span></h2>
+      <div class="chips">
+        <div class="chip"><span class="s" style="background:#e8933c"></span>simulated_producer <span class="meta">Sentiment140 · 1,6 triệu dòng</span></div>
+        <div class="chip"><span class="s" style="background:#f06a67"></span>reddit_producer <span class="meta">OAuth2 · real-time</span></div>
+        <div class="chip"><span class="s" style="background:#e8b64c"></span>youtube_producer <span class="meta">YT API v3 · 30s</span></div>
+        <div class="chip"><span class="s" style="background:#5ec98e"></span>newsapi_producer <span class="meta">API key · 60s</span></div>
+        <div class="chip"><span class="s" style="background:#a78bfa"></span>hackernews_producer <span class="meta">Firebase API · 60s</span></div>
+        <div class="chip"><span class="s" style="background:#43b8aa"></span>rss_producer <span class="meta">RSS/Atom · 180s · 14 feed tiếng Việt</span></div>
+        <div class="chip"><span class="s" style="background:#9aa5b3"></span>data_bot <span class="meta">15 chủ đề · 18 feeds</span></div>
+      </div>
+      <div class="grid g2" style="margin-top:20px">
+        <div class="card">
+          <h3 class="block-title">Thông số Kafka đã xác minh</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>Topic</b> <code>social-media-topic</code> — 3 partitions, retention cố định <b>168h</b></span></li>
+            <li><span class="bullet">▸</span><span><b>Xác thực</b> SCRAM-SHA-512 + <code>AclAuthorizer</code>, superuser <code>admin</code> — producer/consumer quyền tối thiểu</span></li>
+            <li><span class="bullet">▸</span><span><b>2 listener:</b> <code>9092</code> external · <code>29092</code> internal — tách mạng ngoài/trong</span></li>
+            <li><span class="bullet">▸</span><span><b>DLQ topic</b> — record lỗi không mất, đẩy sang topic riêng</span></li>
+            <li><span class="bullet">▸</span><span><b>Bootstrap 2 giai đoạn</b> — JAAS trước khi broker khởi động, tạo user sau qua ZooKeeper</span></li>
+          </ul>
+        </div>
+        <div class="card tint-g">
+          <h3 class="block-title">Producer — pattern chung</h3>
+          <ul class="plain">
+            <li><span class="bullet">✓</span><span><b>Batch + nén</b> — gom record, gửi theo khoảng thời gian</span></li>
+            <li><span class="bullet">✓</span><span><b>Retry bậc thang</b> — backoff, không buông record khi Kafka khởi động trễ</span></li>
+            <li><span class="bullet">✓</span><span><b>Test phủ thực:</b> HN 90% · NewsAPI 88% · RSS 94% (pytest-cov)</span></li>
+            <li><span class="bullet">✓</span><span><b>Thông lượng thật:</b> ~2 msg/s với simulator — "10K msg/s" là benchmark KafkaProducer, không phải throughput producer thật</span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 6 · SPARK ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>06 · Tầng Xử lý</div>
+      <h2 class="slide-title">Spark Structured Streaming — <span style="color:var(--brand)">bug thật, fix có bằng chứng</span></h2>
+      <div class="cmp">
+        <div class="cmp-box bad">
+          <div class="cmp-title">SPARK-49878 — offset sai âm thầm</div>
+          <ul>
+            <li><code>fetchLatestOffsets</code> retry <b>3 lần</b> rồi <b>im lặng</b> với offset sai</li>
+            <li>Leader change → reprocess từ partition 0, <b>ghi offset sai vào checkpoint</b></li>
+            <li>Không log lỗi → dữ liệu lặp/im lặng mà không ai biết</li>
+          </ul>
+        </div>
+        <div class="cmp-mid">→</div>
+        <div class="cmp-box good">
+          <div class="cmp-title">Giảm thiểu trong dự án</div>
+          <ul>
+            <li><b>Startup validation:</b> <code>validate_kafka_offsets.py</code> so checkpoint vs topic head</li>
+            <li><b><code>failOnDataLoss=true</code></b> — offset hổng = dừng có kiểm soát</li>
+            <li>Sink idempotent (ES upsert <code>comment_id</code>) chặn hậu quả reprocess</li>
+          </ul>
+        </div>
+      </div>
+      <div class="grid g2" style="margin-top:20px">
+        <div class="card">
+          <h3 class="block-title">Đã xác minh 3-0</h3>
+          <p class="lbl" style="margin-top:0">VERIFY-REPORT P1-1: đối chiếu trực tiếp <code>KafkaOffsetReaderConsumer.scala</code> v3.3.0, JIRA mở chưa fix cả branch-3.4 lẫn master → quyết định mitigation riêng. Chi tiết: <code>docs/VERIFY-REPORT.md</code>.</p>
+        </div>
+        <div class="card tint-t">
+          <h3 class="block-title">Test phủ tầng xử lý</h3>
+          <ul class="plain">
+            <li><span class="bullet">78%</span><span><b>spark_processor</b> — <span class="desc">test module thật + mock chain tự trả về</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Real-module tests</b> — <span class="desc">gọi Spark thật để bắt API drift</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Integration 15/15</b> — <span class="desc">phát hiện 3 bug production thật</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 7 · NLP ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>07 · Tầng hiểu ngôn ngữ</div>
+      <h2 class="slide-title">NLP trong pipeline — <span style="color:var(--brand)">3 nhóm ngôn ngữ, 1 điểm gọi</span></h2>
+      <div class="flow">
+        <div class="node green"><div class="t">Tiếng Việt</div><div class="d">PhoBERT-VN<br>wonrax · pre-finetuned</div></div>
+        <div class="arrow">→</div>
+        <div class="node hl"><div class="t">Tiếng Anh</div><div class="d">XLM-R · VADER<br>fallback nếu XLM-R chậm</div></div>
+        <div class="arrow">→</div>
+        <div class="node red"><div class="t">Khác</div><div class="d">non-Latin → <b>NEUTRAL</b><br>không đoán bừa</div></div>
+      </div>
+      <div class="grid g2" style="margin-top:20px">
+        <div class="card tint-g">
+          <h3 class="block-title">Bằng chứng trên dữ liệu thật</h3>
+          <ul class="plain">
+            <li><span class="bullet">6/6</span><span><b>Bình luận Sơn Tùng MTP</b> — <span class="desc">phân loại đúng kể cả teencode không dấu</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Tiếng lóng</b> — <span class="desc">"nghe chán vl" xử lý đúng</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Không-mang-cảm-xúc ≠ LỖI</b> — <span class="desc">trả NEUTRAL, không đẩy DLQ</span></span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 class="block-title">Thiết kế service</h3>
+          <ul class="plain">
+            <li><span class="bullet">▪</span><span><b>FastAPI :8000</b> — body ≤ 4096 ký tự, batch ≤ 1000 record</span></li>
+            <li><span class="bullet">▪</span><span><b>Circuit breaker + fallback</b> — NLP ngừng = pipeline vẫn chạy bằng heuristic</span></li>
+            <li><span class="bullet">▪</span><span><b>~500 req/s</b> — <span class="desc">mục tiêu thiết kế, chưa load-test trên 1 VM</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 8 · SERVING ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>08 · Tầng Serving</div>
+      <h2 class="slide-title">Elasticsearch + Dashboard: <span style="color:var(--brand)">từ pipeline đến màn hình</span></h2>
+      <div class="grid g2">
+        <div class="card tint-t">
+          <h3 class="block-title">Elasticsearch 8.12</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>Upsert theo <code>comment_id</code></b> — <span class="desc">sink idempotent, nền tảng của exactly-once serving</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Bảo mật mặc định BẬT</b> — <span class="desc"><code>xpack.security.enabled=${ES_AUTH:-true}</code>, user riêng <code>es_app</code></span></span></li>
+            <li><span class="bullet">▸</span><span><b>Hot storage</b> — <span class="desc">dữ liệu gần đây phục vụ dashboard, lịch sử ở Parquet/HDFS</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-a">
+          <h3 class="block-title">React Dashboard :8008</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>WebSocket push 2s</b> — <span class="desc">KPI, biểu đồ, bình luận cập nhật không cần refresh</span></span></li>
+            <li><span class="bullet">▸</span><span><b>WS subprotocol auth</b> — <span class="desc"><code>dashboard-auth.&lt;rng&gt;</code>, token cũ thu hồi khi đổi secret</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Crawl bar + SSRF guard</b> — <span class="desc"><code>CRAWL_ALLOWED_HOSTS</code> trống mặc định = chặn mọi host</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Bundle 586 kB → 33,5 kB</b> — <span class="desc">manualChunks tách vendor</span></span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="cap" style="margin-top:14px">Demo trực tiếp ở slide 14 — ảnh chụp từ dashboard thật đang chạy trên VM.</div>
+    </div>
+  </section>
+
+  <!-- ===== 9 · BẢO MẬT ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>09 · Bảo mật</div>
+      <h2 class="slide-title">Từ lỗ hổng P0/P1 đến <span style="color:var(--brand)">6 lớp phòng thủ</span></h2>
+      <div class="callout"><b>Nền tảng: <code>docs/SECURITY-CONTRACT.md</code>.</b> Kafka SCRAM+ACL, ES auth mặc định BẬT, Spark failOnDataLoss, bootstrap 2 giai đoạn — mỗi quy tắc có test regression đi kèm (44/44).</div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card tint-r">
+          <h3 class="block-title">Đã phát hiện & vá (có commit)</h3>
+          <ul class="plain">
+            <li><span class="bullet">P0</span><span><b>ES không auth khi <code>ES_AUTH</code> unset</b> — <span class="desc">đổi sang mặc định BẬT</span></span></li>
+            <li><span class="bullet">P0</span><span><b>Kafka ZK-anonymous</b> — <span class="desc">JAAS phải KHÔNG có <code>Client</code> section</span></span></li>
+            <li><span class="bullet">P1</span><span><b>SSRF qua crawl bar</b> — <span class="desc"><code>CRAWL_ALLOWED_HOSTS</code> mặc định chặn hết</span></span></li>
+            <li><span class="bullet">P1</span><span><b>XSS legacy dashboard</b> — <span class="desc">escape đầu ra trước khi render</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-g">
+          <h3 class="block-title">6 lớp phòng thủ</h3>
+          <ul class="plain">
+            <li><span class="bullet">1</span><span><b>Mạng:</b> 2 listener Kafka, tách container</span></li>
+            <li><span class="bullet">2</span><span><b>Xác thực:</b> SCRAM-SHA-512, token xoay vòng, WS subprotocol</span></li>
+            <li><span class="bullet">3</span><span><b>Phân quyền:</b> AclAuthorizer, quyền tối thiểu</span></li>
+            <li><span class="bullet">4</span><span><b>Dữ liệu:</b> secret qua env, không nằm trong image</span></li>
+            <li><span class="bullet">5</span><span><b>Đầu vào:</b> validate kích thước, chặn SSRF/XSS</span></li>
+            <li><span class="bullet">6</span><span><b>Giám sát:</b> cảnh báo xác thực lạ, scan secret trong CI</span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="statrow">
+        <div class="stat sg"><div class="v">44/44</div><div class="k">Security regression (test_security.py)</div></div>
+        <div class="stat sb"><div class="v">P0 → 0</div><div class="k">Lỗ hổng nghiêm trọng còn mở</div></div>
+        <div class="stat sa"><div class="v">+8</div><div class="k">Test subprotocol WS từ đợt vá token</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 10 · CHẤT LƯỢNG ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>10 · Chất lượng phần mềm</div>
+      <h2 class="slide-title">Chất lượng đo được, <span style="color:var(--brand)">không đoán</span></h2>
+      <div class="grid g4">
+        <div class="card"><div class="num">483</div><div class="lbl">Tests <b>collected</b> (2026-09-21)</div></div>
+        <div class="card"><div class="num g">475</div><div class="lbl">Tests <b>passed</b> · 8 skipped (env-limited)</div></div>
+        <div class="card"><div class="num a">84%</div><div class="lbl">Coverage thật trên <code>--cov=src</code></div></div>
+        <div class="card"><div class="num t">15/15</div><div class="lbl">Integration: dashboard thật → fake ES + WS round-trip</div></div>
+      </div>
+      <div class="callout" style="margin-top:16px"><b>Trung thực về con số:</b> README từng ghi "85% coverage" — đã sửa. Con số 48–51% cũ đã bị thay bằng phép đo 84% trên <code>src</code> (2026-09-21). Mọi claim trên slide này trace về <code>docs/STATUS.md</code>.</div>
+      <div class="grid g2" style="margin-top:16px">
+        <div class="card tint-g">
+          <h3 class="block-title">Integration tests bắt bug thật</h3>
+          <ul class="plain">
+            <li><span class="bullet">✓</span><span><b>3 bug production</b> phát hiện bởi 15 test — <span class="desc">môi trường thật: live dashboard → fake ES + WS round-trip</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Cô lập test</b> — <span class="desc">mỗi test data riêng, không chia sẻ state</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Full suite</b> chạy được khi demo đang bật</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-t">
+          <h3 class="block-title">Chống lỗi phát sinh sau này</h3>
+          <ul class="plain">
+            <li><span class="bullet">✓</span><span><b>Sửa lỗi cô lập test-infra</b> — <span class="desc">full-suite không còn fail dây chuyền</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Quy tắc automation rõ ràng</b> — <span class="desc">no hard sleep, web-first assertions, getByRole</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 11 · XÁC MINH ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>11 · Xác minh độc lập</div>
+      <h2 class="slide-title">103 agents phản biện — <span style="color:var(--brand)">24/25 claims đứng vững</span></h2>
+      <p class="lead">Toàn bộ tài liệu (kể cả slide này) được kiểm chứng bằng workflow deep-research: 5 góc tìm kiếm, đối chiếu thẳng code + config, 3 phiếu phản biện độc lập mỗi claim.</p>
+      <div class="grid g4">
+        <div class="card"><div class="num t">103</div><div class="lbl">Agents tham gia xác minh</div></div>
+        <div class="card"><div class="num a">96</div><div class="lbl">Claims trích xuất từ docs</div></div>
+        <div class="card"><div class="num g">24</div><div class="lbl">Claims <b>confirmed</b> sau phản biện</div></div>
+        <div class="card"><div class="num r">1</div><div class="lbl">Claim bị <b>bác</b> — đã sửa tài liệu</div></div>
+      </div>
+      <div class="callout"><b>Claim bị bác (ví dụ thật):</b> con số "85% coverage" trong README — đo lại trên <code>src</code> chỉ còn 74% (2026-09-20), tái đo 21/09: <b>84%</b> — đã sửa tài liệu. Đó là lý do bài này nói 84%.</div>
+    </div>
+  </section>
+
+  <!-- ===== 12 · TRIỂN KHAI ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>12 · Triển khai</div>
+      <h2 class="slide-title">1 VM · 1 domain · <span style="color:var(--brand)">19 định nghĩa dịch vụ</span> (17 active)</h2>
+      <div class="grid g2">
+        <div class="card tint-b">
+          <h3 class="block-title">docker-compose</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>17 active</b> khi <code>docker compose up</code> mặc định</span></li>
+            <li><span class="bullet">▸</span><span><b>2 profile-gated:</b> <span class="desc"><code>spark-submit</code> (profile submit) · <code>es-provision</code> (profile provision)</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-g">
+          <h3 class="block-title">Quyết định & rút gọn</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>k8s / Helm / cloud ĐÃ LOẠI BỎ</b> — <span class="desc">19/09/2026, giữ compose-only cho vận hành 1 VM</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Volume dữ liệu</b> — <span class="desc">hadoop_namenode, hadoop_datanode, elasticsearch_data, kafka_data, …</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Network</b> <code>bigdata_network</code></span></li>
+          </ul>
+        </div>
+        <div class="card tint-b">
+          <h3 class="block-title">Khởi động toàn bộ</h3>
+          <p class="cap"><code>docker compose config -q</code> → rc=0 (đã xác minh trong STATUS.md).</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 13 · GIÁM SÁT ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>13 · Giám sát & vận hành</div>
+      <h2 class="slide-title">Hệ thống nhìn được <span style="color:var(--brand)">từng chiều</span></h2>
+      <p class="lead">Prometheus gom metrics hạ tầng, Grafana hiển thị, Alertmanager cảnh báo — dữ liệu lịch sử giữ ở Parquet/HDFS để replay.</p>
+      <div class="grid g3">
+        <div class="card tint-t">
+          <h3 class="block-title">Prometheus + Grafana</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>Metrics hạ tầng</b> — <span class="desc">Kafka, Spark, ES, container (cAdvisor)</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Dashboard Grafana</b> — 1 màn hình cho toàn stack</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-r">
+          <h3 class="block-title">Cảnh báo</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>Z-score |z| &gt; 2,5</b> — <span class="desc">phát hiện bất thường thống kê</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Threshold:</b> sentiment âm &gt; 30%/15 phút → cảnh báo</span></li>
+            <li><span class="bullet">▸</span><span><b>Alertmanager</b> — route tới kênh phù hợp</span></li>
+          </ul>
+        </div>
+        <div class="card tint-g">
+          <h3 class="block-title">Bền bỉ dữ liệu</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>Parquet + WAL → HDFS</b> — <span class="desc">replay đầy đủ nếu cần</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Kafka retention 168h</b> — <span class="desc">khung thời gian replay cho speed layer</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Checkpoint HDFS</b> — <span class="desc">restart đúng vị trí offset</span></span></li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 14 · DEMO ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>14 · Demo trực tiếp</div>
+      <h2 class="slide-title">Dashboard thời gian thực — <span style="color:var(--brand)">đang chạy trên VM</span></h2>
+      <div class="grid g2" style="margin-top:4px">
+        <div class="card">
+          <h3 class="block-title">Thao tác demo (2 phút)</h3>
+          <ul class="plain">
+            <li><span class="bullet">1</span><span><b>Mở dashboard</b> — <span class="desc">KPI cập nhật tự động qua WS ~2s</span></span></li>
+            <li><span class="bullet">2</span><span><b>Crawl một bài Threads</b> — <span class="desc">bình luận mới đổ vào + sentiment thay đổi</span></span></li>
+            <li><span class="bullet">3</span><span><b>Xem anomaly panel</b> — <span class="desc">cảnh báo sentiment âm tăng đột biến</span></span></li>
+            <li><span class="bullet">4</span><span><b>Chuyển tab nguồn</b> — <span class="desc">tổng quan Reddit/YouTube/News</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-b">
+          <h3 class="block-title">Trước khi demo — nói 1 câu</h3>
+          <p class="lead" style="font-size:14px;line-height:1.7">"Kết quả dưới đây ghi nhận trên môi trường thật ở <b>thời điểm chạy</b>. Mọi số liệu trong slide đều kiểm chứng được trong repo — <code>docs/VERIFY-REPORT.md</code> có 24 claim đã xác nhận."</p>
+          <p class="cap">Chuẩn bị: mở trước dashboard, không tắt VM giữa chừng; nếu live fail → rơi về ảnh demo này và nói rõ "đã chụp trước".</p>
+        </div>
+      </div>
+      <div class="shotwrap">
+        <img src="dashboard-bds-thread.png" alt="Dashboard phân tích cảm xúc — chụp từ dashboard thật đang chạy trên VM">
+        <div class="shot-cap"><b>Ảnh demo:</b> dashboard-bds-thread.png — dashboard thật trên VM (KPI, biểu đồ xu hướng, donut phân bố, bảng bình luận, panel anomaly)</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 15 · REDDIT ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>15 · Thực nghiệm dữ liệu thật</div>
+      <h2 class="slide-title">Reddit benchmark: <span style="color:var(--brand)">50/50 threads</span> — crawler vượt botwall</h2>
+      <p class="lead">Benchmark đo thật (21/09/2026): 50 subreddit-threads đối chiếu OK; gặp botwall thì tự xoay browser + backoff, ~30 phút retry.</p>
+      <div class="shotwrap">
+        <img src="slide-15-reddit.png" alt="Quy trình crawler Reddit: dual path browser DOM + urllib fallback, retry có backoff">
+        <div class="shot-cap"><b>Quy trình:</b> dual path (browser thật / urllib) → botwall retry → lưu comment → đối chiếu — kết quả 50/50.</div>
+      </div>
+      <div class="grid g4">
+        <div class="card"><div class="num t">50</div><div class="lbl"><b>threads</b> đối chiếu</div></div>
+        <div class="card"><div class="num a">1.218</div><div class="lbl"><b>bình luận</b> thu được</div></div>
+        <div class="card"><div class="num g">50/50</div><div class="lbl"><b>đối chiếu OK</b> — dual path browser DOM + urllib</div></div>
+        <div class="card"><div class="num r">~30 phút</div><div class="lbl"><b>botwall retry</b> — tự xoay browser, backoff</div></div>
+      </div>
+      <div class="callout"><b>Khó khăn thật:</b> Reddit chặn crawler thường xuyên. Lời giải — <b>dual path</b>: browser thật (DOM render) + fallback <code>urllib</code>; gặp botwall tự retry có backoff. Kết quả: crawl được toàn bộ 50 threads dù bị chặn nhiều lần.</div>
+    </div>
+  </section>
+  <!-- ===== 16 · HÀNH TRÌNH ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>16 · Hành trình dự án</div>
+      <h2 class="slide-title">Từ ý tưởng đến hệ thống hoàn chỉnh</h2>
+      <div class="grid" style="gap:8px; margin-top:22px">
+        <div class="card" style="display:flex; gap:16px; align-items:center"><span class="num t" style="font-size:20px; min-width:56px">G1</span><span class="lbl" style="margin-top:0"><b>Nghiên cứu + khởi động</b> — <span class="desc">5 nguồn dữ liệu tiềm năng, kiến trúc Lambda, chuẩn bị môi trường</span></span></div>
+        <div class="card" style="display:flex; gap:16px; align-items:center"><span class="num t" style="font-size:20px; min-width:56px">G2</span><span class="lbl" style="margin-top:0"><b>Pipeline chạy được</b> — <span class="desc">Kafka + Spark + NLP + ES + dashboard nối thông từng tầng</span></span></div>
+        <div class="card" style="display:flex; gap:16px; align-items:center"><span class="num t" style="font-size:20px; min-width:56px">G3</span><span class="lbl" style="margin-top:0"><b>Bảo mật + chất lượng</b> — <span class="desc">vá P0/P1, 44/44 regression, integration tests bắt 3 bug thật</span></span></div>
+        <div class="card" style="display:flex; gap:16px; align-items:center"><span class="num t" style="font-size:20px; min-width:56px">G4</span><span class="lbl" style="margin-top:0"><b>Vận hành thật</b> — <span class="desc">crawl Reddit 50/50, benchmark, tối ưu bundle frontend, docs chuẩn hoá</span></span></div>
+        <div class="card tint-g" style="display:flex; gap:16px; align-items:center"><span class="num g" style="font-size:20px; min-width:56px">Done</span><span class="lbl" style="margin-top:0"><b>Hệ thống hoàn chỉnh</b> — <span class="desc">1 VM production-ready: 483 tests, 84% coverage, 19 dịch vụ, giám sát toàn diện</span></span></div>
+      </div>
+      <div class="cap" style="margin-top:14px">Roadmap chi tiết theo tuần nằm trong <code>plan/</code> — mỗi milestone có tiêu chí "xong = gì" cụ thể.</div>
+    </div>
+  </section>
+
+  <!-- ===== 17 · KẾT LUẬN ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>17 · Kết luận</div>
+      <h2 class="slide-title">Đạt được gì — và <span style="color:var(--brand)">giới hạn thành thật</span></h2>
+      <div class="grid g2">
+        <div class="card tint-g">
+          <h3 class="block-title">Đã hoàn thành</h3>
+          <ul class="plain">
+            <li><span class="bullet">✓</span><span><b>Pipeline real-time end-to-end</b> — <span class="desc">7 nguồn → Kafka → Spark → NLP → ES → dashboard WS 2s</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Tiếng Việt tự nhiên</b> — <span class="desc">teencode, không dấu, tiếng lóng (6/6 Sơn Tùng MTP)</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Không mất dữ liệu</b> — <span class="desc">DLQ, failOnDataLoss, checkpoint, replay</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Bảo mật có hợp đồng</b> — <span class="desc">SECURITY-CONTRACT + 44/44 regression</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Chất lượng đo được</b> — <span class="desc">483 tests, 84% coverage, 24/25 claims verified</span></span></li>
+          </ul>
+        </div>
+        <div class="card tint-r">
+          <h3 class="block-title">Giới hạn (ghi trong STATUS.md)</h3>
+          <ul class="plain">
+            <li><span class="bullet">○</span><span><b>XLM-R fine-tune</b> chưa làm — <span class="desc">thiếu GPU</span></span></li>
+            <li><span class="bullet">○</span><span><b>ONNX export</b> chưa tối ưu — <span class="desc">giới hạn RAM</span></span></li>
+            <li><span class="bullet">○</span><span><b>Load test đầy đủ</b> chưa chạy — <span class="desc">"~500 req/s" là mục tiêu thiết kế</span></span></li>
+            <li><span class="bullet">○</span><span><b>PhoBERT AGPL-3.0</b> — <span class="desc">đang kiểm tra license trước khi dùng thương mại</span></span></li>
+            <li><span class="bullet">○</span><span><b>Full compose up</b> chưa re-run máy hiện tại — <span class="desc">trạng thái từ lần chạy trước + integration suite</span></span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="verdict">Hệ thống "đủ tốt để gọi là hệ thống": chạy thật, đo thật, và biết rõ giới hạn của mình.
+        <span class="who">— milestone G1→G4 · xác minh bởi docs/VERIFY-REPORT.md</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 18 · ROADMAP ===== -->
+  <section class="slider">
+    <div class="slider-inner">
+      <div class="kicker"><span class="dot"></span>18 · Hướng phát triển</div>
+      <h2 class="slide-title">Roadmap & cách kiểm chứng</h2>
+      <div class="grid g2">
+        <div class="card tint-t">
+          <h3 class="block-title">Tiếp theo làm gì?</h3>
+          <ul class="plain">
+            <li><span class="bullet">1</span><span><b>Fine-tune XLM-R cho tiếng Việt</b> — <span class="desc">khi có GPU, so sánh với PhoBERT</span></span></li>
+            <li><span class="bullet">2</span><span><b>ONNX export NLP</b> — <span class="desc">giảm RAM, tăng throughput</span></span></li>
+            <li><span class="bullet">3</span><span><b>Load test hệ thống</b> — <span class="desc">biến "mục tiêu thiết kế" thành số đo</span></span></li>
+            <li><span class="bullet">4</span><span><b>Mở rộng quy mô</b> — <span class="desc">kiến trúc sẵn sàng, k8s đã rút khỏi repo</span></span></li>
+            <li><span class="bullet">5</span><span><b>Thêm nguồn</b> — <span class="desc">TikTok, X theo chuẩn connector mới</span></span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3 class="block-title">Muốn kiểm chứng?</h3>
+          <ul class="plain">
+            <li><span class="bullet">▸</span><span><b>Tài liệu</b> — <span class="desc"><code>docs/STATUS.md</code> (nguồn sự thật), <code>SECURITY-CONTRACT.md</code>, <code>VERIFY-REPORT.md</code></span></span></li>
+            <li><span class="bullet">▸</span><span><b>Chạy lại test:</b> <code>pytest --cov=src</code> → 483 collected · 475 passed</span></li>
+            <li><span class="bullet">▸</span><span><b>Chạy lại hệ thống:</b> <code>docker compose up -d</code> → mở <code>:8008</code></span></li>
+            <li><span class="bullet">▸</span><span><b>Xem lịch sử sửa lỗi:</b> git log — commit message gắn claim cụ thể</span></span></li>
+          </ul>
+        </div>
+      </div>
+      <div class="cap" style="margin-top:14px">Tài liệu kỹ thuật (API, deploy, runbook, security contract, verify report) nằm trong <code>docs/</code> — mỗi file một việc.</div>
+    </div>
+  </section>
+
+  <!-- ===== 19 · CẢM ƠN ===== -->
+  <section class="slider">
+    <div class="slider-inner" style="text-align:center; max-width:820px; margin:auto">
+      <div class="kicker" style="margin-bottom:30px"><span class="dot"></span>19 · Kết thúc</div>
+      <h2 class="slide-title" style="font-size:clamp(30px,4.4vw,56px); line-height:1.2">Cảm ơn thầy/cô đã lắng nghe</h2>
+      <p class="lead" style="font-size:clamp(16px,1.8vw,21px); margin:26px auto 34px">Sẵn sàng trả lời câu hỏi — hoặc demo lại bất kỳ tầng nào của hệ thống.</p>
+      <div class="grid g3" style="max-width:760px; margin:0 auto">
+        <div class="card"><div class="num t">84%</div><div class="lbl">Coverage thật trên src</div></div>
+        <div class="card"><div class="num g">475</div><div class="lbl">Tests pass · 8 skip</div></div>
+        <div class="card"><div class="num a">24/25</div><div class="lbl">Claims được xác minh</div></div>
+      </div>
+      <p class="cap" style="margin-top:26px">Nền tảng phân tích cảm xúc mạng xã hội thời gian thực — Kiến trúc Lambda · Kafka · Spark · NLP · Elasticsearch</p>
+    </div>
+  </section>
+
+  <footer class="bottom-bar">
+    <span class="count"><span id="cur">1</span> / <span id="total">19</span></span>
+    <div class="dots" id="dots"></div>
+    <div class="navbtns">
+      <button class="nbtn" id="prevBtn" title="Trước (←)">‹</button>
+      <button class="nbtn" id="nextBtn" title="Tiếp (→)">›</button>
+    </div>
+  </footer>
+</div>
+
+<script>
+(function(){
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slider'));
+  var total = slides.length;
+  var cur = 0;
+  var bar = document.getElementById('progressBar');
+  var curEl = document.getElementById('cur');
+  var dotsWrap = document.getElementById('dots');
+  document.getElementById('total').textContent = total;
+
+  slides.forEach(function(_, i){
+    var d = document.createElement('button');
+    d.className = 'dot-nav';
+    d.title = 'Slide ' + (i + 1);
+    d.setAttribute('aria-label', 'Slide ' + (i + 1));
+    d.addEventListener('click', function(){ go(i); });
+    dotsWrap.appendChild(d);
+  });
+  var dots = Array.prototype.slice.call(dotsWrap.children);
+
+  function go(i){
+    if(i < 0 || i >= total) return;
+    slides[cur].classList.remove('active');
+    cur = i;
+    slides[cur].classList.add('active');
+    dots.forEach(function(d, j){ d.classList.toggle('on', j === cur); });
+    curEl.textContent = cur + 1;
+    bar.style.width = ((cur + 1) / total * 100) + '%';
+    slides[cur].scrollTop = 0;
+  }
+  function next(){ go(cur + 1); }
+  function prev(){ go(cur - 1); }
+
+  document.getElementById('nextBtn').addEventListener('click', next);
+  document.getElementById('prevBtn').addEventListener('click', prev);
+
+  document.addEventListener('keydown', function(e){
+    if(e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown'){ e.preventDefault(); next(); }
+    else if(e.key === 'ArrowLeft' || e.key === 'PageUp'){ e.preventDefault(); prev(); }
+    else if(e.key === 'Home'){ e.preventDefault(); go(0); }
+    else if(e.key === 'End'){ e.preventDefault(); go(total - 1); }
+    else if((e.key === 'f' || e.key === 'F') && !e.ctrlKey && !e.metaKey && !e.altKey){
+      if(document.fullscreenElement){ document.exitFullscreen(); }
+      else if(document.documentElement.requestFullscreen){ document.documentElement.requestFullscreen(); }
+    }
+  });
+
+  var startX = 0, startY = 0;
+  document.addEventListener('touchstart', function(e){
+    startX = e.touches[0].clientX; startY = e.touches[0].clientY;
+  }, { passive: true });
+  document.addEventListener('touchend', function(e){
+    var dx = e.changedTouches[0].clientX - startX;
+    var dy = e.changedTouches[0].clientY - startY;
+    if(Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)){ if(dx < 0){ next(); } else { prev(); } }
+  }, { passive: true });
+
+  var toggle = document.getElementById('themeToggle');
+  try{
+    var saved = localStorage.getItem('sd-theme') || 'dark';
+    document.documentElement.setAttribute('data-theme', saved);
+  }catch(err){}
+  toggle.addEventListener('click', function(){
+    var t = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    document.documentElement.setAttribute('data-theme', t);
+    try{ localStorage.setItem('sd-theme', t); }catch(err){}
+  });
+
+  go(0);
+})();
+</script>

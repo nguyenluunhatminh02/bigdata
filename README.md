@@ -1,19 +1,19 @@
 # Big Data Sentiment Analysis Platform
 
 [![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)](https://www.python.org/)
-[![Spark 3.4.1](https://img.shields.io/badge/Spark-3.4.1-orange)](https://spark.apache.org/)
+[![Spark 3.3.0](https://img.shields.io/badge/Spark-3.3.0-orange)](https://spark.apache.org/)
 [![Kafka 7.3](https://img.shields.io/badge/Kafka-7.3-black)](https://kafka.apache.org/)
 [![Elasticsearch 8.12](https://img.shields.io/badge/ES-8.12-success)](https://www.elastic.co/)
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED)](https://www.docker.com/)
 [![Multi-lang](https://img.shields.io/badge/NLP-Vietnamese%20%2B%20English-blueviolet)]()
-[![Cloud](https://img.shields.io/badge/Cloud-%3C%24100%2Fmo-green)]()
+[![Deploy](https://img.shields.io/badge/Deploy-Compose%20%2B%20Domain-blue)]()
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 [![CI](https://img.shields.io/badge/CI-passing-brightgreen)]()
-[![codecov](https://img.shields.io/badge/coverage-48%25-yellowgreen)]()
+[![codecov](https://img.shields.io/badge/coverage-83%25-brightgreen)]()
 
 Real-time **multi-language** sentiment analysis platform using Lambda Architecture with large-scale data stream processing, low latency, and high reliability.
 
-**Key capabilities**: Stream 1.6M+ tweets per dataset, process 10K msg/sec with Spark, visualize in real-time via WebSocket-pushed dashboard, detect sentiment anomalies automatically, and alert on negative spikes. **Vietnamese + English** sentiment via XLM-R (ONNX) with VADER/underthesea fallback; deployable on **cloud under $100/month** (Confluent Cloud Basic + single VM + S3).
+**Key capabilities**: Stream 1.6M+ tweets per dataset, process 10K msg/sec with Spark, visualize in real-time via WebSocket-pushed dashboard, detect sentiment anomalies automatically, and alert on negative spikes. **Vietnamese + English** sentiment via PhoBERT-VN + XLM-R (ONNX optional) with VADER/underthesea fallback; deploys on a **single VM with docker-compose + domain** (k8s/Helm/cloud layers retired).
 
 ---
 
@@ -44,8 +44,7 @@ graph TD
     subgraph Microservices
     NLP[FastAPI NLP Service]
     ALT[Alerting Service]
-    CRAWL[Web Crawler]
-    CHAT[Chatbot Engine]
+    CRAWL[Web Crawler — crawl bar action]
     end
 
     subgraph Monitoring
@@ -65,8 +64,8 @@ graph TD
 3. **Real-time Dashboard** -- WebSocket-pushed updates at 2s intervals, zero polling in browser
 4. **Anomaly Detection** -- Z-score based rolling window detects sentiment spikes automatically
 5. **NLP Microservice** -- Standalone FastAPI with emoji normalization, stopword removal, VADER scoring
-6. **Conversational Chatbot** -- Intent-based natural language queries; no external AI dependencies
-7. **Web Crawler** -- On-demand crawling (Google News, RSS, single URL) triggered from chatbot
+6. **Chart-First Live Dashboard** -- KPI hero + trend/distribution/score/source charts, anomaly ticker, live comment wall
+7. **Web Crawler (crawl bar)** -- On-demand crawling (Google News, RSS, single URL) triggered from the dashboard crawl bar
 8. **Automated Alerting** -- Webhook notifications (Slack/Discord/Telegram) on threshold breaches
 9. **Dead Letter Queue** -- Invalid records routed to separate Kafka topic for inspection
 10. **Avro Support** -- Optional Schema Registry integration for structured message serialization
@@ -86,6 +85,9 @@ graph TD
 #    Verified end-to-end 2026-08-29: kafka/zookeeper healthy + SCRAM login on
 #    both listeners (see docs/STATUS.md "Kafka SCRAM security").
 ./scripts/bootstrap_kafka_security.sh   # first run only: writes kafka-ssl/ + .env.kafka
+#   Dev hosts use the documented dev-only creds by default. For prod-like envs
+#   (CI/cloud) export ADMIN_PASS + CLIENT_PASS first — the script fails hard
+#   otherwise. BACKUP_DIR env-var configures the ES snapshot dir in es_backup.sh.
 docker compose up -d
 # then create the SCRAM users once the broker is up:
 ./scripts/bootstrap_kafka_security.sh --users
@@ -94,7 +96,8 @@ docker compose up -d
 .\run_pipeline.ps1
 
 # 3. Open dashboard
-# http://localhost:8008
+# http://localhost:8090   (Caddy reverse proxy: /api/analyze -> analyzer,
+#                          mọi thứ khác -> dashboard :8008; spark-master owns 8080)
 ```
 
 **Full guide**: [QUICKSTART.md](QUICKSTART.md)
@@ -108,7 +111,7 @@ docker compose up -d
 | [QUICKSTART.md](QUICKSTART.md) | 10-minute setup guide with step-by-step instructions |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Lambda architecture, data flow, component design |
 | [docs/API.md](docs/API.md) | REST API, WebSocket protocol, NLP service endpoints |
-| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker Compose, K8s, production considerations |
+| [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) | Docker Compose (local + domain), production considerations |
 | [docs/RUNBOOK.md](docs/RUNBOOK.md) | Operations, troubleshooting, recovery procedures |
 | [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) | Development setup, coding standards, PR workflow |
 
@@ -121,27 +124,33 @@ Security and data-truth decisions are pinned in two authoritative documents:
 - **[docs/SECURITY-CONTRACT.md](docs/SECURITY-CONTRACT.md)** — binding contract for the security/data-truth layer: Kafka **SASL/SCRAM** auth + ACLs (no unauthenticated PLAINTEXT listeners), Elasticsearch auth **default-on** (opt out only via explicit `ES_AUTH=false`), Spark `failOnDataLoss=true` + startup offset validation, Kafka retention pinned at 168h.
 - **[docs/VERIFY-REPORT.md](docs/VERIFY-REPORT.md)** — deep-research verification report behind the contract (103 agents, 24/25 claims confirmed against code/config).
 
-Stack: **Spark 3.4.1**, **Elasticsearch 8.12**, Kafka (Confluent 7.3) authenticated via SASL/SCRAM.
+Stack: **Spark 3.3.0**, **Elasticsearch 8.12**, Kafka (Confluent 7.3) authenticated via SASL/SCRAM.
 
 ---
 
 ## Service Ports
 
-| Service | Port | URL |
-|---|---|---|
-| **Dashboard (HTTP + WebSocket)** | **8008** | **http://localhost:8008** |
-| FastAPI NLP Service | 8000 | http://localhost:8000/docs |
-| Elasticsearch | 9200 | http://localhost:9200 |
-| Kafka | 9092 | -- |
-| Spark Master UI | 8080 | http://localhost:8080 |
-| Spark Worker | 8081 | http://localhost:8081 |
-| HDFS NameNode | 9870 | http://localhost:9870 |
-| HDFS DataNode | 9864 | http://localhost:9864 |
-| Schema Registry | 8082 | http://localhost:8082 |
-| Zookeeper | 2181 | -- |
-| Prometheus | 9090 | http://localhost:9090 |
-| Grafana | 3000 | http://localhost:3000 (admin/admin) |
-| Kibana | 5601 | http://localhost:5601 |
+| Service | Dev port (docker-compose.yml) | Boot port (docker-compose.boot.yml) | URL |
+|---|---|---|---|
+| **Dashboard (HTTP + WebSocket)** | 8008 | 8008 (+ 8009 TLS) | **http://localhost:8090** (qua Caddy) |
+| **Public (Cloudflare Tunnel)** | — | — | **https://sentiment.caphesuachua.blog** |
+| FastAPI NLP Service | 8000 | **8002** | http://localhost:8002/docs |
+| Elasticsearch | 9200 | **9201** | http://localhost:9201 |
+| Kafka | 9092 | 9092 (same) | -- |
+| Spark Master UI | 8080 | 8080 (same) | http://localhost:8080 |
+| Spark Worker | 8081 | **8082** | http://localhost:8082 |
+| HDFS NameNode | 9870 | 9870 (same) | http://localhost:9870 |
+| HDFS DataNode | 9864 | 9864 (same) | http://localhost:9864 |
+| Schema Registry | 8082 | **8084** | http://localhost:8084 |
+| Zookeeper | 2181 | 2181 (same) | -- |
+| Prometheus | 9090 | 9090 (same) | http://localhost:9090 |
+| Grafana | 3000 | **3030** | http://localhost:3030 (admin/admin) |
+
+> **Chú ý:** `docker-compose.boot.yml` (stack production chạy thực tế) remap
+> một số host port để tránh xung đột với dev stack: ES → 9201, NLP → 8002,
+> Spark Worker → 8082, Schema Registry → 8084, Grafana → 3030. Access bên
+> trong container (ES_URL, SENTIMENT_URL...) vẫn dùng service name + container
+> port (9200/8000/8081/8082/3000), không đổi.
 
 ---
 
@@ -193,7 +202,6 @@ bigdata/
 │   │   └── ml_train_pipeline.py # Logistic Regression training
 │   ├── dashboard/              # Real-time dashboard server
 │   │   ├── realtime_server.py  # WebSocket + REST API (port 8008)
-│   │   ├── chatbot_engine.py   # Intent-based conversational queries
 │   │   ├── streamlit_app.py    # Alternative Streamlit dashboard
 │   │   └── frontend/           # React TypeScript + Vite + Recharts
 │   ├── crawler/                # Web crawling subsystem
@@ -216,7 +224,7 @@ bigdata/
 │       ├── Dockerfile
 │       └── requirements.txt
 ├── docker-compose.yml          # Full stack (13+ services)
-├── k8s/                        # Kubernetes manifests
+├── docker-compose.prod.yml     # Prod overrides (TLD domain, auth, resource caps)
 ├── monitoring/
 │   ├── prometheus.yml
 │   ├── grafana-datasource.yml
@@ -228,7 +236,6 @@ bigdata/
 │   ├── test_base_producer.py   # 27 unit tests
 │   ├── test_producers.py       # 10 integration tests
 │   └── test_crawler.py         # Crawler tests
-├── kibana-setup/               # Kibana automation
 ├── docs/                       # Documentation
 ├── .env.example
 ├── requirements.txt
@@ -240,18 +247,22 @@ bigdata/
 
 ## Test Coverage
 
-**2026-09-12 measured: 338 passed / 8 skipped, coverage 48%** (not the 85% a
-badge once claimed — corrected; later runs measured 51% with `--cov=src
---cov=nlp --cov=scripts`, so 48% is a conservative floor). Notable suites:
+**2026-09-22 measured: 483 collected · 475 passed / 8 skipped; `--cov=src`
+83%** (supersedes the 2026-09-20 "469 collected · 453 passed · 74%" figure,
+which was itself a correction of the 85% a badge once claimed; earlier runs
+measured 48–51% with a narrower `--cov` set, superseded).
+Notable suites:
 
 ```text
-tests/test_security.py            34 tests -- SSRF allowlist, WS upgrade auth,
+tests/test_security.py            44 tests -- SSRF allowlist, WS upgrade auth,
                                              path traversal, rate limits, input caps
-tests/test_integration_app.py     13 tests -- live dashboard WS/REST -> demo fake-ES
+tests/test_integration_app.py     15 tests -- live dashboard WS/REST -> demo fake-ES
 tests/test_base_producer.py       27 tests -- StatsTracker, make_producer, send_to_kafka,
                                              shutdown hooks, record builder, config validation
 tests/test_producers.py           14 tests -- simulated CSV parsing, Reddit auth, YouTube,
                                              NewsAPI, HackerNews, RSS data collection
+tests/test_nlp_*                  64 tests -- NLP service, multi-lang, concurrency
+                                             (singleton thread-safety, detect-language-once)
 tests/test_crawler.py              5 tests -- URL scraping, HTML parsing, crawl orchestration
 tests/test_streamlit_app.py        8 tests -- dashboard module (fake streamlit/ES/plotly)
 tests/test_batch_analysis.py      12 tests -- Spark batch pipeline (stubbed pyspark)
@@ -287,7 +298,7 @@ See `.env.example` for the full reference. Key variables:
 
 ## Project Status
 
-**Current**: Active development -- core pipeline is stable, multi-language NLP shipped, cloud migration documented under a $100/mo budget, and security hardening applied (Kafka SASL/SCRAM + ES auth per [SECURITY-CONTRACT](docs/SECURITY-CONTRACT.md), dashboard auth, gitleaks CI). Kafka SCRAM stack verified live end-to-end 2026-08-29 (broker+ZK healthy, both listeners authed, produce/consume proven).
+**Current**: Active development -- core pipeline is stable, multi-language NLP shipped, compose-based local+domain deployment (k8s/Helm/cloud retired), and security hardening applied (Kafka SASL/SCRAM + ES auth per [SECURITY-CONTRACT](docs/SECURITY-CONTRACT.md), dashboard auth, gitleaks CI). Kafka SCRAM stack verified live end-to-end 2026-08-29 (broker+ZK healthy, both listeners authed, produce/consume proven).
 
 **Roadmap**:
 
@@ -295,16 +306,15 @@ See `.env.example` for the full reference. Key variables:
 - [x] 7 data source producers
 - [x] Real-time WebSocket dashboard
 - [x] Anomaly detection with z-score
-- [x] Chatbot with web crawling
+- [x] Dashboard crawl bar with web crawling (SSRF-guarded)
 - [x] Kibana dashboards with automation
 - [x] Prometheus + Grafana monitoring
-- [x] Kubernetes manifests
+- [x] Kubernetes/Helm manifests (built then retired 2026-09-19 — deploy is compose-only)
 - [x] Transformer-based sentiment (XLM-R via ONNX) replacing VADER as primary
 - [x] Multi-language sentiment support (Vietnamese + English, language routing)
 - [x] CI/CD pipeline with GitHub Actions (ruff + mypy + pytest + gitleaks)
-- [x] Managed cloud integrations (Confluent Cloud Basic + S3 + single VM, <$100/mo)
 - [x] Security hardening (ES auth, dashboard bearer token, Grafana creds, gitleaks)
-- [ ] Helm charts for Kubernetes
+- [x] Local-first deploy (docker-compose + domain, no k8s/helm/cloud dependency)
 - [ ] Integration tests with Testcontainers
 - [ ] Fine-tune XLM-R on own VN/EN corpus (script ready: `nlp/finetune/`)
 

@@ -1,0 +1,88 @@
+# =============================================================================
+# Caddy reverse proxy — local + production unified entry point
+# =============================================================================
+# Routes:
+#   /api/analyze  -> analyzer:8010   (POST /api/analyze — the dashboard's
+#                                     websockets server cannot read a request
+#                                     body, so the analyzer service owns it)
+#   /api/clear    -> analyzer:8010   (POST /api/clear — same reason)
+#   everything    -> dashboard:8008  (React SPA, REST /api/*, WebSocket /
+#                                     upgrade — headers + subprotocol pass
+#                                     through untouched)
+#
+# Security (analyzer endpoints):
+#   1. forward_auth -> dashboard:8008/api/auth-check validates the SPA's
+#      bootstrap bearer (same _auth_ok gate as every REST route). 401 stops
+#      the request before it reaches the analyzer.
+#   2. On success Caddy injects X-Analyzer-Token from {env.ANALYZE_TOKEN}
+#      (set in compose = ${DASHBOARD_TOKEN}) on the INTERNAL hop only.
+#      /api/auth-check itself never returns the secret (it is reachable via
+#      the catch-all route), so the browser can never read it.
+#   3. The analyzer independently requires X-Analyzer-Token and fails closed
+#      when ANALYZE_TOKEN is unset (defense-in-depth for lateral movement
+#      on bigdata_network).
+#
+# Same-origin via this proxy: the SPA's analyze/clear POSTs, its bearer/token
+# handshake and the WS subprotocol auth all work without CORS or CSP changes.
+#
+# Local:  http://localhost:8090  (host port 8090 -> caddy :8080; spark-master
+#         already owns host port 8080)
+# Prod:   Cloudflare Tunnel -> caddy:443 (TLS) -> same routing below.
+# =============================================================================
+
+:8080 {
+	# ── Access logging (JSON, docker collects via stdout) ──────────────────
+	log {
+		output stdout
+		format json
+	}
+
+	# ── Security headers on every response ────────────────────────────────
+	header {
+		# HSTS only meaningful over TLS; harmless on plain HTTP (ignored).
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "no-referrer"
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		# SPA served by the dashboard itself; the only inline context used is
+		# the WS upgrade, which CSP does not govern.
+		Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self' data:"
+	}
+
+	# ── Common limits for proxied endpoints ───────────────────────────────
+	request_body {
+		max_size 1MB
+	}
+
+	# Analyzer-owned POST endpoints. `handle` (not `handle_path`) — handle_path
+	# strips the matched prefix, which would hit the analyzer's root (404).
+	# forward_auth runs first: non-2xx from the dashboard returns immediately.
+	handle /api/analyze* {
+		forward_auth dashboard:8008 {
+			uri /api/auth-check
+		}
+		reverse_proxy analyzer:8010 {
+			header_up -Authorization
+			header_up X-Analyzer-Token {env.ANALYZE_TOKEN}
+		}
+	}
+
+	handle /api/clear* {
+		forward_auth dashboard:8008 {
+			uri /api/auth-check
+		}
+		reverse_proxy analyzer:8010 {
+			header_up -Authorization
+			header_up X-Analyzer-Token {env.ANALYZE_TOKEN}
+		}
+	}
+
+	# Everything else — SPA static files, /api/token, REST /api/*, and the
+	# WebSocket upgrade (/api/ws + /) — goes to the dashboard unchanged.
+	# The WS stream is long-lived by nature and must NOT be subject to the
+	# read/write timeouts above — the dashboard handles its own keepalives.
+	handle {
+		reverse_proxy dashboard:8008
+	}
+}

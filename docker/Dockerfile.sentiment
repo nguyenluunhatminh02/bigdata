@@ -6,10 +6,13 @@ WORKDIR /app
 # transformers: serves the pre-finetuned VN sentiment model (PhoBERT).
 # onnxruntime: serves the exported ONNX XLM-R for English.
 # underthesea: Vietnamese lexicon fallback. fasttext: language routing (optional).
+# vaderSentiment: pure-python VADER package (the EN fallback imports THIS,
+#   not nltk's bundled lexicon — see nlp/fallback.py).
 RUN pip install --no-cache-dir \
     fastapi uvicorn nltk pydantic requests prometheus_client \
     onnxruntime transformers tokenizers \
     underthesea \
+    vaderSentiment \
     python-dotenv
 
 # Copy the whole nlp/ package (preprocess, language_router, fallback,

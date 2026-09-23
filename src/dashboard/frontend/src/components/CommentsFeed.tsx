@@ -46,9 +46,19 @@ export default function CommentsFeed({ comments, total }: CommentsFeedProps) {
               : c.sentiment_label === 'NEGATIVE'
                 ? 'neg'
                 : 'neu';
+          const depth = c.depth ?? 0;
           return (
-            <div key={i} className="comment-item">
+            <div
+              key={i}
+              className={`comment-item${depth > 0 ? ' comment-item--child' : ''}`}
+              style={{ ['--depth' as string]: Math.min(depth, 8) }}
+            >
               <span className={`tag ${tag}`}>{c.sentiment_label}</span>
+              {typeof c.score === 'number' && (
+                <span className="comment-score mono" title="Điểm Reddit">
+                  {c.score > 0 ? `+${c.score}` : c.score}
+                </span>
+              )}
               <span className="author">{c.author || '?'}</span>
               <span className="text">{body}</span>
             </div>

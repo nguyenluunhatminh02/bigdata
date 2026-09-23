@@ -128,7 +128,7 @@ docker exec -d `
     -e ES_PASSWORD=$env:ES_PASSWORD `
     spark-master /spark/bin/spark-submit `
     --master spark://spark-master:7077 `
-    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 `
+    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 `
     --conf spark.es.nodes=elasticsearch --conf spark.es.port=9200 `
     --conf spark.es.nodes.wan.only=true --conf spark.es.mapping.id=comment_id `
     --conf "spark.es.net.http.auth.user=$env:ES_USERNAME" `

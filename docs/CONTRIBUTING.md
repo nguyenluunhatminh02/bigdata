@@ -12,7 +12,7 @@ Thank you for considering contributing to the Big Data Sentiment Analysis Platfo
 4. [Testing Guidelines](#testing-guidelines)
 5. [Pull Request Workflow](#pull-request-workflow)
 6. [Adding a New Data Source Producer](#adding-a-new-data-source-producer)
-7. [Adding a New Intent to the Chatbot](#adding-a-new-intent-to-the-chatbot)
+7. [Adding a New Crawl Command](#adding-a-new-crawl-command)
 
 ---
 
@@ -342,7 +342,7 @@ if __name__ == "__main__":
 
 Add required environment variables to:
 - `.env.example` (defaults + documentation)
-- Relevant Docker Compose or k8s manifests
+- Relevant Docker Compose service (base or `docker-compose.prod.yml` overlay)
 
 ### Step 3: Register in Documentation
 
@@ -382,21 +382,19 @@ All producers must emit records with this schema:
 
 ---
 
-## Adding a New Intent to the Chatbot
+## Adding a New Crawl Command
 
-The chatbot engine is in `src/dashboard/chatbot_engine.py`. Add a new intent by:
+Crawl commands are parsed in `src/crawler/crawler_service.py` (`process_command`). Add a new command by:
 
-1. Add a new keyword list and handler function in `_get_handlers()`
-2. The handler receives a `params` dict with access to all query functions
-3. Return a string response
+1. Add a new regex branch and handler method in `CrawlerService`
+2. The handler returns a dict with `text` (message to the dashboard) and `type` (`crawl_response` for sync results, `crawl_update` for background completion)
+3. Trigger it from the dashboard crawl bar: `{"type":"crawl","command":"<your command>"}`
 
 ```python
-def _get_handlers() -> list[tuple[str, list[str], IntentHandler]]:
-    # ...
-    new_handlers = [
-        ("comparison", ["compare", "comparison", "vs"], _handle_comparison),
-    ]
-    # ...
+# in CrawlerService.process_command
+m = re.match(r"crawl\s+special\s+(.+?)$", msg, re.I)
+if m:
+    return cls._handle_special(m.group(1).strip())
 ```
 
 ---

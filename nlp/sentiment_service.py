@@ -10,7 +10,7 @@ Endpoints:
   GET  /health
   GET  /metrics            (Prometheus)
   POST /predict            single text
-  POST /batch_predict      list of texts (dynamic batching)
+  POST /batch_predict      list of texts (sequential, in request order)
 
 Exposes Prometheus metrics for pipeline observability.
 """
@@ -119,8 +119,18 @@ class SentimentResponse(BaseModel):
 # ---------------------------------------------------------------------------
 def _analyze(text: str) -> tuple[float, str]:
     """Return (score, label) using model first, fallback on any failure."""
+    score, label, _ = _analyze_with_lang(text)
+    return score, label
+
+
+def _analyze_with_lang(text: str) -> tuple[float, str, str]:
+    """Return (score, label, lang) — single detect_language per request.
+
+    Internal variant so callers (predict, batch_predict) can thread the
+    detected language into ``_preprocess_response`` instead of re-detecting.
+    """
     if not text or not text.strip():
-        return 0.0, "NEUTRAL"
+        return 0.0, "NEUTRAL", language_router.OTHER
 
     lang = language_router.detect_language(text)
     NLP_LANGUAGE_TOTAL.labels(lang=language_router.language_code(lang)).inc()
@@ -130,40 +140,48 @@ def _analyze(text: str) -> tuple[float, str]:
     # feeding CJK text to a VN/EN model that would guess wrong.
     if lang == language_router.OTHER:
         NLP_FALLBACK_TOTAL.labels(reason="other_language").inc()
-        return 0.0, "NEUTRAL"
+        return 0.0, "NEUTRAL", lang
 
     # Vietnamese → specialized PhoBERT sentiment model (best-in-class VN).
     if lang == language_router.VN:
         try:
             result = model_loader.predict_vn(text)
-            return result["score"], result["label"]
+            return result["score"], result["label"], lang
         except model_loader.VnModelUnavailableError:
             NLP_FALLBACK_TOTAL.labels(reason="vn_model_unavailable").inc()
             logger.warning("VN model unavailable — using VN fallback")
             fb = fallback.fallback_sentiment(text, lang)
-            return fb["score"], fb["label"]
+            return fb["score"], fb["label"], lang
         except Exception as exc:
             NLP_FALLBACK_TOTAL.labels(reason="vn_model_error").inc()
             logger.warning("VN model error (%s) — using VN fallback", exc)
             fb = fallback.fallback_sentiment(text, lang)
-            return fb["score"], fb["label"]
+            return fb["score"], fb["label"], lang
 
     # English / other → XLM-R ONNX, then VADER fallback.
     try:
         result = model_loader.predict_one(text)
-        return result["score"], result["label"]
+        return result["score"], result["label"], lang
     except (model_loader.ModelUnavailableError, Exception) as exc:
         reason = "model_unavailable" if isinstance(exc, model_loader.ModelUnavailableError) else "model_error"
         NLP_FALLBACK_TOTAL.labels(reason=reason).inc()
         logger.warning("Model path failed (%s) — using %s fallback", reason, lang)
         fb = fallback.fallback_sentiment(text, lang)
-        return fb["score"], fb["label"]
+        return fb["score"], fb["label"], lang
 
 
-def _preprocess_response(req: TextRequest, score: float, label: str) -> SentimentResponse:
-    """Build a SentimentResponse from a request + score/label."""
+def _preprocess_response(
+    req: TextRequest, score: float, label: str, lang: Optional[str] = None,
+) -> SentimentResponse:
+    """Build a SentimentResponse from a request + score/label.
+
+    ``lang`` is the language already detected by the analyzer for this request
+    (from ``_analyze_with_lang``) so detect_language runs ONCE per request.
+    When omitted (e.g. direct callers) it is detected here as a fallback.
+    """
     cleaned, tokens = preprocess.preprocess_full(req.body)
-    lang = language_router.detect_language(req.body)
+    if not lang:
+        lang = language_router.detect_language(req.body)
     word_cloud_str = f"[{', '.join(tokens[:15])}]"
     return SentimentResponse(
         comment_id=req.comment_id or "unknown",
@@ -205,8 +223,8 @@ def metrics():
 def predict_sentiment(req: TextRequest):
     start_time = time.time()
     try:
-        score, label = _analyze(req.body)
-        resp = _preprocess_response(req, score, label)
+        score, label, lang = _analyze_with_lang(req.body)
+        resp = _preprocess_response(req, score, label, lang)
         subreddit = req.subreddit or "general"
         SENTIMENT_SCORE.labels(subreddit=subreddit).set(score)
         SENTIMENT_LABEL_COUNT.labels(label=label).inc()
@@ -224,17 +242,19 @@ def predict_sentiment(req: TextRequest):
 # tokenizer (in-memory DoS via batch size).
 @app.post("/batch_predict", response_model=List[SentimentResponse])
 def batch_predict(requests: List[TextRequest] = Body(..., max_length=1000)):
-    """Batch endpoint with dynamic batching via asyncio (thread-safe).
+    """Process texts sequentially through the same pipeline, in request order.
 
-    Each request is analyzed via the same pipeline; results keep request order.
+    NOTE: processing is a plain Python for-loop — one text at a time, no
+    asyncio concurrency. Use the /predict endpoint per item (or fan out from
+    the client) for parallelism.
     """
     start_time = time.time()
     NLP_BATCH_SIZE.observe(len(requests))
     try:
         results = []
         for item in requests:
-            score, label = _analyze(item.body)
-            results.append(_preprocess_response(item, score, label))
+            score, label, lang = _analyze_with_lang(item.body)
+            results.append(_preprocess_response(item, score, label, lang))
             subreddit = item.subreddit or "general"
             SENTIMENT_SCORE.labels(subreddit=subreddit).set(score)
             SENTIMENT_LABEL_COUNT.labels(label=label).inc()

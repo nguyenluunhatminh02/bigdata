@@ -2,13 +2,13 @@
 Security regression tests — Phase 5 fixes.
 
 Covers the Phase-5 security review findings that were actually fixed:
-  P0-1  SSRF via chat scrape/crawl → CRAWL_ALLOWED_HOSTS allowlist + redirect
+  P0-1  SSRF via dashboard scrape/crawl → CRAWL_ALLOWED_HOSTS allowlist + redirect
         re-validation + literal-IP/private-net rejection (web_scraper)
   P0-2  constant-time token compare + WS upgrade rejected at HTTP layer when
         auth is on (realtime_server)
   P0-3  static-file path traversal -> dist root check (realtime_server)
   P1-5  fail-closed auth (DASHBOARD_AUTH=on + empty token -> deny everything)
-  P1-6  /api/comments limit sanitization + WS chat rate limiter
+  P1-6  /api/comments limit sanitization + WS crawl rate limiter
 
 Run:
     pytest tests/test_security.py -v
@@ -523,7 +523,7 @@ def _run_handler(rs, path, headers):
     return asyncio.run(run())
 
 
-class TestChatRateLimit:
+class TestCrawlRateLimit:
     def test_budget_exhausted_gets_429_text(self, rs):
         import time
 
@@ -537,10 +537,10 @@ class TestChatRateLimit:
 
         ws = FakeWs()
         now = time.time()
-        stamps = [now - 1.0] * 5  # five messages inside the window
-        ws._chat_stamps = __import__("collections").deque(stamps)
-        assert rs._chat_limited(ws) is True
-        # The heartbeat is separate; _chat_limited speaks for chat only.
+        stamps = [now - 1.0] * 5  # five commands inside the window
+        ws._crawl_stamps = __import__("collections").deque(stamps)
+        assert rs._crawl_limited(ws) is True
+        # The heartbeat is separate; _crawl_limited speaks for crawl only.
         assert len(ws.sent) == 0
 
     def test_budget_refills_after_window(self, rs):
@@ -549,8 +549,8 @@ class TestChatRateLimit:
 
         ws = MockWs()
         old = time.time() - 20.0  # outside the 10s window
-        ws._chat_stamps = collections.deque([old - i for i in range(5)])
-        assert rs._chat_limited(ws) is False  # window slid away
+        ws._crawl_stamps = collections.deque([old - i for i in range(5)])
+        assert rs._crawl_limited(ws) is False  # window slid away
 
     def test_crawl_slot_caps_concurrency(self, rs):
         rs._crawl_slots[0] = 0.0

@@ -1,0 +1,694 @@
+<title>Sentiment Pipeline Atlas</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;600&display=swap');
+
+  :root{
+    /* Tokens — full light palette here; dark redefines only these. */
+    --ground:#f7f5f0;            /* warm paper */
+    --ground-2:#efece3;
+    --paper:#fffdf8;
+    --ink:#191d24;               /* near-black graphite, slight blue */
+    --ink-2:#454c59;
+    --ink-3:#767d8b;
+    --line:#ddd8cb;
+    --line-2:#e9e5d9;
+    --accent:#d97706;            /* stream amber */
+    --accent-soft:#fdeed8;
+    --sea:#0e7490;               /* serving layer */
+    --sea-soft:#e0f1f5;
+    --pos:#15803d;               /* sentiment stoplight */
+    --pos-soft:#e2f3e7;
+    --neg:#b91c1c;
+    --neg-soft:#fbe3e3;
+    --neu:#64748b;
+    --neu-soft:#e8edf3;
+    --code-bg:#161a20;
+    --code-ink:#e8e4da;
+    --mono:'JetBrains Mono',ui-monospace,SFMono-Regular,Menlo,monospace;
+    --serif:'Source Sans 3',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+    --display:'Space Grotesk','Source Sans 3',system-ui,sans-serif;
+    --shadow:0 1px 2px rgba(25,29,36,.06),0 10px 30px -18px rgba(25,29,36,.25);
+  }
+  @media (prefers-color-scheme: dark){
+    :root:not([data-theme="light"]){
+      --ground:#10131a;
+      --ground-2:#171a22;
+      --paper:#1b1f28;
+      --ink:#ece9e0;
+      --ink-2:#b9bdc7;
+      --ink-3:#8b919e;
+      --line:#333946;
+      --line-2:#262b36;
+      --accent:#f59e0b;
+      --accent-soft:#3a2f16;
+      --sea:#22b8d4;
+      --sea-soft:#12313a;
+      --pos:#4ade80;
+      --pos-soft:#16301f;
+      --neg:#f87171;
+      --neg-soft:#3a1616;
+      --neu:#9aa6b8;
+      --neu-soft:#232936;
+      --code-bg:#0c0e14;
+      --code-ink:#d6d2c8;
+      --shadow:0 1px 2px rgba(0,0,0,.4),0 14px 34px -20px rgba(0,0,0,.6);
+    }
+  }
+  :root[data-theme="dark"]{
+    --ground:#10131a; --ground-2:#171a22; --paper:#1b1f28; --ink:#ece9e0;
+    --ink-2:#b9bdc7; --ink-3:#8b919e; --line:#333946; --line-2:#262b36;
+    --accent:#f59e0b; --accent-soft:#3a2f16; --sea:#22b8d4; --sea-soft:#12313a;
+    --pos:#4ade80; --pos-soft:#16301f; --neg:#f87171; --neg-soft:#3a1616;
+    --neu:#9aa6b8; --neu-soft:#232936; --code-bg:#0c0e14; --code-ink:#d6d2c8;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 14px 34px -20px rgba(0,0,0,.6);
+  }
+
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0; background:var(--ground); color:var(--ink);
+    font-family:var(--serif); font-size:17px; line-height:1.62;
+    text-rendering:optimizeLegibility;
+  }
+  body, .wrap{padding-inline:max(16px, env(safe-area-inset-left,0px)); padding-inline:max(16px, env(safe-area-inset-right,0px))}
+  .wrap{padding-block:0}
+  h1,h2,h3,h4{font-family:var(--display); text-wrap:balance; line-height:1.15}
+  h2{font-size:clamp(1.7rem,3.2vw,2.3rem); letter-spacing:-.02em; margin:0 0 .4em}
+  h3{font-size:1.18rem; margin:0 0 .5em}
+  p{margin:0 0 1em; max-width:66ch}
+  code,pre,.mono{font-family:var(--mono); font-variant-numeric:tabular-nums}
+  code{font-size:.86em; background:var(--ground-2); padding:.12em .38em; border-radius:5px; color:var(--ink)}
+  pre{background:var(--code-bg); color:var(--code-ink); border-radius:14px; padding:18px 20px; overflow-x:auto; font-size:12.5px; line-height:1.7; max-width:100%}
+  pre code{background:none; padding:0; color:inherit; font-size:inherit}
+  a{color:var(--sea); text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1080px; margin:0 auto}
+
+  /* ── Hero ─────────────────────────────────────────────── */
+  .hero{padding-block:72px 40px}
+  .kicker{
+    display:inline-flex; align-items:center; gap:10px;
+    font-family:var(--mono); font-size:12.5px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--ink-3); margin-bottom:20px;
+  }
+  .kicker .dot{width:9px;height:9px;border-radius:50%;background:var(--pos); box-shadow:0 0 0 0 rgba(21,128,61,.5); animation:pulse 2.4s infinite}
+  @keyframes pulse{0%{box-shadow:0 0 0 0 rgba(21,128,61,.45)}70%{box-shadow:0 0 0 9px rgba(21,128,61,0)}100%{box-shadow:0 0 0 0 rgba(21,128,61,0)}}
+  .hero h1{font-size:clamp(2.1rem,5.6vw,3.6rem); letter-spacing:-.03em; margin:0 0 .3em; max-width:18ch}
+  .hero h1 .thin{color:var(--ink-3); font-weight:500}
+  .hero .lede{font-size:1.13rem; color:var(--ink-2); max-width:62ch}
+  .hero .lede b{color:var(--ink); font-weight:600}
+  .metrics{display:grid; grid-template-columns:repeat(auto-fit,minmax(170px,1fr)); gap:14px; margin-top:38px}
+  .metric{background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:16px 18px; box-shadow:var(--shadow)}
+  .metric .num{font-family:var(--mono); font-size:1.55rem; font-weight:600; letter-spacing:-.02em; color:var(--ink)}
+  .metric .lbl{font-size:.8rem; text-transform:uppercase; letter-spacing:.09em; color:var(--ink-3); margin-top:4px; font-family:var(--mono)}
+  .metric .sub{font-size:.83rem; color:var(--ink-3); margin-top:2px}
+
+  /* ── Pipeline band ────────────────────────────────────── */
+  .band{background:var(--ground-2); border:1px solid var(--line); border-radius:18px; padding:22px; margin-block:26px}
+  .band h3{margin:0 0 6px; font-size:1rem; letter-spacing:.03em; text-transform:uppercase; color:var(--ink-2)}
+  .band .layers{display:grid; grid-template-columns:repeat(auto-fit,minmax(200px,1fr)); gap:12px; margin-top:12px}
+  .layer{background:var(--paper); border:1px solid var(--line); border-left:4px solid var(--accent); border-radius:10px; padding:12px 14px}
+  .layer[data-tone="sea"]{border-left-color:var(--sea)}
+  .layer[data-tone="pos"]{border-left-color:var(--pos)}
+  .layer[data-tone="neg"]{border-left-color:var(--neg)}
+  .layer .lname{font-family:var(--mono); font-size:.72rem; letter-spacing:.12em; text-transform:uppercase; color:var(--ink-3)}
+  .layer .ltitle{font-family:var(--display); font-weight:600; font-size:1.02rem; margin:3px 0 2px}
+  .layer .lbody{font-size:.88rem; color:var(--ink-2)}
+  .flow{display:flex; flex-wrap:wrap; align-items:center; gap:8px 10px; margin-top:16px; font-family:var(--mono); font-size:.78rem; color:var(--ink-2)}
+  .flow .chip{background:var(--paper); border:1px solid var(--line); border-radius:999px; padding:5px 12px; white-space:nowrap}
+  .flow .chip b{color:var(--ink)}
+  .flow .arr{color:var(--accent); font-weight:600}
+
+  /* ── Doc rail + sections ──────────────────────────────── */
+  .doc{display:grid; grid-template-columns:230px 1fr; gap:44px; margin-top:30px}
+  @media (max-width:900px){.doc{grid-template-columns:1fr; gap:20px}}
+  .rail{position:sticky; top:calc(env(safe-area-inset-top,0px) + 16px); align-self:start; max-height:calc(100vh - 40px); overflow-y:auto; padding:4px 0}
+  @media (max-width:900px){.rail{position:static; max-height:none; overflow:visible}}
+  .rail .rl{font-family:var(--mono); font-size:.7rem; letter-spacing:.16em; text-transform:uppercase; color:var(--ink-3); margin:0 0 10px 4px}
+  .rail a{display:flex; gap:10px; align-items:baseline; padding:7px 12px; border-radius:9px; color:var(--ink-2); font-size:.92rem; line-height:1.3}
+  .rail a:hover{background:var(--ground-2); text-decoration:none}
+  .rail .rn{font-family:var(--mono); font-size:.72rem; color:var(--accent); font-weight:600}
+  .rail a.cur{background:var(--accent-soft); color:var(--ink); font-weight:600}
+  section{padding-block:6px 8px; scroll-margin-top:18px}
+  .snum{font-family:var(--mono); font-size:.78rem; letter-spacing:.18em; color:var(--accent); text-transform:uppercase; margin-bottom:6px}
+  .sec-lead{color:var(--ink-2); font-size:1.05rem; max-width:72ch; margin-bottom:26px}
+
+  /* ── Cards ────────────────────────────────────────────── */
+  .cards{display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); gap:16px; margin-block:20px}
+  .card{background:var(--paper); border:1px solid var(--line); border-radius:16px; padding:20px 22px; box-shadow:var(--shadow); display:flex; flex-direction:column}
+  .card .ctag{font-family:var(--mono); font-size:.68rem; letter-spacing:.14em; text-transform:uppercase; color:var(--ink-3); margin-bottom:8px}
+  .card h3{margin-bottom:8px}
+  .card .role{font-size:.92rem; color:var(--ink-2); flex:1}
+  .card .benefit{margin-top:14px; padding-top:14px; border-top:1px dashed var(--line-2); font-size:.9rem; display:flex; gap:10px; align-items:flex-start}
+  .card .benefit .bic{flex:none; width:26px; height:26px; border-radius:8px; background:var(--pos-soft); color:var(--pos); display:grid; place-items:center; font-family:var(--mono); font-weight:600; font-size:.8rem}
+  .card .fcts{margin-top:14px; display:flex; flex-wrap:wrap; gap:6px}
+  .card .fct{font-family:var(--mono); font-size:.72rem; background:var(--ground-2); border:1px solid var(--line-2); border-radius:6px; padding:3px 9px; color:var(--ink-2)}
+  .card[data-tone="sea"]{border-left:4px solid var(--sea)}
+  .card[data-tone="accent"]{border-left:4px solid var(--accent)}
+
+  /* ── Tables ───────────────────────────────────────────── */
+  .tbl-wrap{overflow-x:auto; margin-block:18px; border:1px solid var(--line); border-radius:14px; background:var(--paper); box-shadow:var(--shadow)}
+  table{border-collapse:collapse; width:100%; font-size:.92rem; min-width:640px}
+  th{font-family:var(--mono); font-size:.72rem; letter-spacing:.1em; text-transform:uppercase; color:var(--ink-3); text-align:left; padding:12px 16px; border-bottom:1px solid var(--line); background:var(--ground-2)}
+  td{padding:11px 16px; border-bottom:1px solid var(--line-2); vertical-align:top; color:var(--ink-2)}
+  tr:last-child td{border-bottom:none}
+  td:first-child{color:var(--ink); font-family:var(--mono); font-size:.86rem; white-space:nowrap}
+  td b{color:var(--ink)}
+
+  /* ── Pill / badges ────────────────────────────────────── */
+  .pill{display:inline-block; font-family:var(--mono); font-size:.72rem; padding:3px 10px; border-radius:999px; border:1px solid; white-space:nowrap}
+  .pill.pos{color:var(--pos); border-color:var(--pos); background:var(--pos-soft)}
+  .pill.neg{color:var(--neg); border-color:var(--neg); background:var(--neg-soft)}
+  .pill.neu{color:var(--neu); border-color:var(--neu); background:var(--neu-soft)}
+  .pill.sea{color:var(--sea); border-color:var(--sea); background:var(--sea-soft)}
+  .pill.acc{color:var(--accent); border-color:var(--accent); background:var(--accent-soft)}
+
+  /* ── Callouts ─────────────────────────────────────────── */
+  .callout{border-radius:14px; padding:16px 20px; margin-block:20px; border:1px solid var(--line); font-size:.95rem; display:flex; gap:14px; align-items:flex-start}
+  .callout .ci{font-family:var(--mono); font-weight:600; font-size:.9rem; flex:none}
+  .callout.warn{background:var(--neg-soft); border-color:color-mix(in srgb, var(--neg) 35%, transparent); color:var(--ink)}
+  .callout.warn .ci{color:var(--neg)}
+  .callout.info{background:var(--sea-soft); border-color:color-mix(in srgb, var(--sea) 35%, transparent); color:var(--ink)}
+  .callout.info .ci{color:var(--sea)}
+  .callout.note{background:var(--accent-soft); border-color:color-mix(in srgb, var(--accent) 40%, transparent); color:var(--ink)}
+  .callout.note .ci{color:var(--accent)}
+  .callout p{margin:0}
+
+  /* ── Two-col split (REST endpoints) ───────────────────── */
+  .split{display:grid; grid-template-columns:1fr 1fr; gap:16px; margin-block:18px}
+  @media (max-width:860px){.split{grid-template-columns:1fr}}
+  .rout{background:var(--paper); border:1px solid var(--line); border-radius:14px; padding:16px 18px; box-shadow:var(--shadow)}
+  .rout .m{font-family:var(--mono); font-size:.82rem; display:flex; align-items:center; gap:10px; flex-wrap:wrap}
+  .rout .verb{font-weight:600; color:var(--sea)}
+  .rout .path{color:var(--ink); font-weight:600}
+  .rout .desc{font-size:.9rem; color:var(--ink-2); margin-top:8px}
+  .rout .params{margin-top:10px; font-size:.8rem; color:var(--ink-3); font-family:var(--mono)}
+  .rout .params b{color:var(--ink-2); font-weight:600}
+
+  footer{margin-block:70px 30px; padding-top:26px; border-top:1px solid var(--line); display:flex; flex-wrap:wrap; gap:14px; justify-content:space-between; align-items:center; font-size:.85rem; color:var(--ink-3)}
+  footer .fpath{font-family:var(--mono); font-size:.78rem}
+
+  ul.tight{margin:.4em 0 1em; padding-left:1.2em}
+  ul.tight li{margin-bottom:.45em; color:var(--ink-2)}
+  ul.tight li b{color:var(--ink)}
+  .twocol{columns:2; column-gap:34px}
+  @media (max-width:700px){.twocol{columns:1}}
+  .endpoints-note{font-size:.85rem; color:var(--ink-3); font-family:var(--mono); margin-top:10px}
+  ::selection{background:var(--accent-soft); color:var(--ink)}
+  .skip-link{position:absolute; left:-9999px}
+  @media (prefers-reduced-motion: reduce){html{scroll-behavior:auto} .kicker .dot{animation:none}}
+</style>
+
+<a class="skip-link" href="#main">Skip to content</a>
+
+<div class="wrap">
+
+  <header class="hero">
+    <div class="kicker"><span class="dot" aria-hidden="true"></span> Lambda Architecture · Speed + Batch · Live WebSocket</div>
+    <h1>Sentiment Pipeline <span class="thin">Atlas</span></h1>
+    <p class="lede">
+      Bản đồ kiến trúc toàn bộ nền tảng <b>Big Data Sentiment Analysis</b>: một pipeline
+      thu thập hơn <b>1.6M</b> dòng dữ liệu mạng xã hội mỗi dataset, xử lý <b>10K msg/s</b>
+      bằng Apache Spark, phân tích cảm xúc <b>tiếng Việt + tiếng Anh</b> qua PhoBERT / XLM-R,
+      và đẩy kết quả thời gian thực tới dashboard qua WebSocket — trên một VM duy nhất với docker-compose.
+      Tài liệu này giải thích <b>từng công nghệ</b>: nó làm gì, hoạt động ra sao, và lợi ích cụ thể của nó trong hệ thống.
+    </p>
+    <div class="metrics">
+      <div class="metric"><div class="num">18</div><div class="lbl">Dịch vụ compose</div><div class="sub">1 VM · docker-compose</div></div>
+      <div class="metric"><div class="num">7</div><div class="lbl">Data producers</div><div class="sub">Reddit, YouTube, HN, RSS…</div></div>
+      <div class="metric"><div class="num">2s</div><div class="lbl">WS push interval</div><div class="sub">zero polling trong browser</div></div>
+      <div class="metric"><div class="num">48%</div><div class="lbl">Test coverage</div><div class="sub">325 passed / 8 skipped</div></div>
+    </div>
+  </header>
+
+  <!-- ── Pipeline band ─────────────────────────────────── -->
+  <div class="band" aria-label="Pipeline overview">
+    <h3>Pipeline đọc từ trái qua phải</h3>
+    <div class="layers">
+      <div class="layer"><div class="lname">Ingest</div><div class="ltitle">7 Producers</div><div class="lbody">Simulator Sentiment140, Reddit, YouTube, NewsAPI, HackerNews, RSS, Data Bot</div></div>
+      <div class="layer"><div class="lname">Broker</div><div class="ltitle">Kafka 7.3</div><div class="lbody">Topic <code>social-media-topic</code> · SCRAM-SHA-512 · retention 168h</div></div>
+      <div class="layer" data-tone="sea"><div class="lname">Speed Layer</div><div class="ltitle">Spark Streaming</div><div class="lbody">Micro-batch 5s · NLP client + circuit breaker · DLQ</div></div>
+      <div class="layer" data-tone="sea"><div class="lname">Batch Layer</div><div class="ltitle">Spark Batch + ML</div><div class="lbody"><code>batch_analysis</code> hàng ngày · <code>ml_train_pipeline</code> Logistic Regression</div></div>
+      <div class="layer"><div class="lname">Storage</div><div class="ltitle">ES 8.12 + HDFS</div><div class="lbody">Hot: upsert theo <code>comment_id</code> · Cold: Parquet trên HDFS</div></div>
+      <div class="layer" data-tone="pos"><div class="lname">Serving</div><div class="ltitle">Dashboard :8008</div><div class="lbody">WS push 2s · REST API · anomaly z-score · crawl bar</div></div>
+      <div class="layer" data-tone="neg"><div class="lname">Observe</div><div class="ltitle">Prometheus + Grafana</div><div class="lbody">Alert rules · Alertmanager · Kibana ad-hoc</div></div>
+    </div>
+    <div class="flow">
+      <span class="chip">Sources</span><span class="arr">→</span><span class="chip"><b>Producers</b> JSON</span><span class="arr">→</span>
+      <span class="chip"><b>Kafka</b> social-media-topic</span><span class="arr">→</span>
+      <span class="chip"><b>Spark</b> clean → NLP → label</span><span class="arr">→</span>
+      <span class="chip">Parquet → <b>HDFS</b></span><span class="arr">↗</span>
+      <span class="chip">Upsert → <b>ES</b></span><span class="arr">→</span>
+      <span class="chip"><b>WS :8008</b> → React</span><span class="arr">→</span>
+      <span class="chip">/api/* REST → Kibana → Alerts</span>
+    </div>
+  </div>
+
+  <div class="doc" id="main">
+    <nav class="rail" aria-label="Mục lục">
+      <p class="rl">Mục lục</p>
+      <a href="#s1"><span class="rn">01</span> Tổng quan &amp; Lambda</a>
+      <a href="#s2"><span class="rn">02</span> Ingest — Producers</a>
+      <a href="#s3"><span class="rn">03</span> Broker — Kafka</a>
+      <a href="#s4"><span class="rn">04</span> Xử lý — Spark</a>
+      <a href="#s5"><span class="rn">05</span> Lưu trữ — ES &amp; HDFS</a>
+      <a href="#s6"><span class="rn">06</span> NLP — Đa ngôn ngữ</a>
+      <a href="#s7"><span class="rn">07</span> Serving — Dashboard</a>
+      <a href="#s7b"><span class="rn">07b</span> WebSocket protocol</a>
+      <a href="#s7c"><span class="rn">07c</span> REST API &amp; Auth</a>
+      <a href="#s8"><span class="rn">08</span> Crawler</a>
+      <a href="#s9"><span class="rn">09</span> Alerting</a>
+      <a href="#s10"><span class="rn">10</span> Giám sát</a>
+      <a href="#s11"><span class="rn">11</span> Bảo mật</a>
+      <a href="#s12"><span class="rn">12</span> Triển khai &amp; CI</a>
+    </nav>
+
+    <main>
+
+      <!-- 01 Overview -->
+      <section id="s1">
+        <div class="snum">01 · Tổng quan</div>
+        <h2>Kiến trúc Lambda: hai con đường, một nguồn sự thật</h2>
+        <p class="sec-lead">
+          Hệ thống áp dụng <b>Lambda Architecture</b> — tách dữ liệu thành <b>Speed Layer</b>
+          (xử lý streaming gần thời gian thực để đáp ứng ngay) và <b>Batch Layer</b>
+          (reprocess toàn bộ lịch sử để đảm bảo chính xác). Cả hai đọc cùng một nguồn Kafka,
+          ghi xuống cùng bộ lưu trữ, và Serving Layer phục vụ kết quả cho dashboard, Kibana và alerting.
+        </p>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Thành phần</th><th>Vai trò</th><th>Trạng thái trong repo</th></tr></thead>
+          <tbody>
+            <tr><td>Speed Layer</td><td>Spark Structured Streaming, micro-batch <b>5s</b>, chấm điểm sentiment từng dòng</td><td><span class="pill pos">Active</span> <code>src/processing/spark_processor.py</code></td></tr>
+            <tr><td>Batch Layer</td><td><code>batch_analysis.py</code> — tổng hợp hàng ngày; <code>ml_train_pipeline.py</code> — huấn luyện Logistic Regression + TF-IDF</td><td><span class="pill pos">Active</span> chạy thủ công / theo lịch</td></tr>
+            <tr><td>Serving Layer</td><td>Elasticsearch (hot) + HDFS Parquet (cold), phục vụ WebSocket + REST + Kibana + Grafana</td><td><span class="pill pos">Active</span></td></tr>
+            <tr><td>NLP Microservice</td><td>FastAPI :8000 — XLM-R/PhoBERT + fallback VADER/underthesea</td><td><span class="pill pos">Active</span> <code>nlp/</code></td></tr>
+            <tr><td>Alerting</td><td>Daemon poll ES mỗi 60s, webhook Slack/Discord khi ngưỡng âm bị vượt</td><td><span class="pill pos">Active</span> <code>src/alerting/sentiment_alert.py</code></td></tr>
+            <tr><td>Crawler</td><td>Trigger từ crawl bar trên dashboard — Google News, RSS, single URL</td><td><span class="pill pos">Active</span> SSRF-guarded</td></tr>
+            <tr><td>Kubernetes / Helm / Cloud</td><td>Biến thể triển khai đa node</td><td><span class="pill neg">Retired 2026-09-19</span> deploy = compose-only</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout note"><span class="ci">LƯU Ý</span><p>
+          Kiến trúc deploy hiện tại là <b>docker-compose + domain trên một VM</b> — k8s/Helm và tầng cloud
+          đã được gỡ bỏ theo quyết định 2026-09-19 (<code>docker-compose.cloud.yml</code>, <code>helm/</code>, <code>deploy/cloud/</code> đã xóa).
+        </p></div>
+      </section>
+
+      <!-- 02 Producers -->
+      <section id="s2">
+        <div class="snum">02 · Ingest</div>
+        <h2>Producers — 7 nguồn dữ liệu, cùng một schema</h2>
+        <p class="sec-lead">
+          Mọi producer ghi JSON vào chung topic <code>social-media-topic</code> qua
+          <code>src/producers/base_producer.py</code> — module dùng chung (~70% code dùng lại)
+          cung cấp: factory Kafka producer (acks=all, gzip), logger, shutdown handler, StatsTracker và helper <code>build_record</code>.
+        </p>
+        <div class="cards">
+          <div class="card"><div class="ctag">simulated_producer.py</div><h3>Simulator (Sentiment140)</h3><div class="role">Đọc CSV 1.6M tweets từ Kaggle, đẩy ngẫu nhiên vào Kafka theo tốc độ cấu hình — nguồn demo/test chính khi API ngoài không có.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> demo reproducible, không cần OAuth, dễ kiểm soát throughput trong CI.</span></div><div class="fcts"><span class="fct">SEND_INTERVAL=0.5s</span><span class="fct">acks=all</span><span class="fct">gzip</span><span class="fct">USE_AVRO=false</span></div></div>
+          <div class="card"><div class="ctag">reddit_producer.py</div><h3>Reddit (PRAW)</h3><div class="role">Stream comment theo subreddit + keyword, OAuth2 script app — nguồn chính đặt tên cho index <code>reddit_sentiment_index</code>.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> dữ liệu thật có ngữ cảnh cộng đồng, lọc theo chủ đề.</span></div><div class="fcts"><span class="fct">REDDIT_CLIENT_ID</span><span class="fct">SUBREDDIT_NAME=all</span><span class="fct">OAuth2</span></div></div>
+          <div class="card"><div class="ctag">youtube_producer.py</div><h3>YouTube (Data API v3)</h3><div class="role">Quét comment threads của video theo keyword, cần API key.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> phủ nguồn video — bổ sung góc nhìn khác với text forum.</span></div><div class="fcts"><span class="fct">Poll 30s</span><span class="fct">MAX_RESULTS=5</span></div></div>
+          <div class="card"><div class="ctag">newsapi_producer.py</div><h3>NewsAPI</h3><div class="role">Poll tin tức mỗi 60s, page size 20.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> đưa "sentiment" từ báo chí vào cùng luồng xã hội.</span></div><div class="fcts"><span class="fct">Poll 60s</span><span class="fct">PAGE_SIZE=20</span></div></div>
+          <div class="card"><div class="ctag">hackernews_producer.py</div><h3>HackerNews (Firebase API)</h3><div class="role">Stories + comments, không cần auth.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> nguồn công nghệ chất lượng cao, zero credential.</span></div><div class="fcts"><span class="fct">Poll 60s</span><span class="fct">MAX_STORIES=10</span></div></div>
+          <div class="card"><div class="ctag">rss_producer.py</div><h3>RSS / Atom</h3><div class="role">12+ nguồn tin, poll mỗi 180s, hỗ trợ trigger từ crawl bar.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> mở rộng nguồn chỉ bằng cách thêm URL feed.</span></div><div class="fcts"><span class="fct">Poll 180s</span><span class="fct">MAX_PER_FEED=10</span></div></div>
+          <div class="card"><div class="ctag">data_bot.py</div><h3>Data Bot (multi-source)</h3><div class="role">Tổng hợp: 15 trending keywords, 18 feeds, chạy liên tục.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> một tiến trình duy trì dòng dữ liệu đều quanh năm.</span></div><div class="fcts"><span class="fct">Continuous</span></div></div>
+        </div>
+        <div class="callout info"><span class="ci">i</span><p>
+          Record JSON trước khi vào Kafka: <code>{comment_id, author, body, created_utc, subreddit, collected_at}</code> —
+          schema này khớp chính xác với <code>StructType</code> mà Spark khai báo (<code>spark_processor.py:123-130</code>).
+        </p></div>
+      </section>
+
+      <!-- 03 Kafka -->
+      <section id="s3">
+        <div class="snum">03 · Broker</div>
+        <h2>Kafka (Confluent 7.3) — xương sống message bus</h2>
+        <p class="sec-lead">
+          Kafka là lớp trung gian bắt buộc giữa producers và Spark: nó hấp thụ burst dữ liệu,
+          lưu lại có thời hạn để replay, và tách rời nhịp ingest khỏi nhịp xử lý.
+        </p>
+        <div class="cards">
+          <div class="card" data-tone="accent"><div class="ctag">Broker</div><h3>confluentinc/cp-kafka:7.3.0</h3><div class="role">Single broker trên mạng <code>bigdata_net</code>, 2 listener: <code>SASL_PLAINTEXT://localhost:9092</code> (loopback dev) và <code>SASL_PLAINTEXT_INTERNAL://kafka:29092</code> (docker net).</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> throughput ~15K msg/s, lưu trữ 7 ngày để replay khi Spark restart, consumer group rebalance tự động.</span></div><div class="fcts"><span class="fct">3 partitions</span><span class="fct">retention 168h</span><span class="fct">retention 1GB/partition</span><span class="fct">SCRAM-SHA-512</span><span class="fct">AclAuthorizer</span><span class="fct">super.users=User:admin</span></div></div>
+          <div class="card"><div class="ctag">Topics</div><h3>social-media-topic + dead-letter-queue</h3><div class="role">Topic chính auto-create; DLQ nhận record không hợp lệ (null comment_id, body rỗng, null timestamp) để điều tra sau mà không chặn pipeline.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> DLQ = cách "fail loudly mà không chết" — dữ liệu xấu không bao giờ làm chậm luồng tốt.</span></div><div class="fcts"><span class="fct">KAFKA_NUM_PARTITIONS=3</span><span class="fct">AUTO_CREATE_TOPICS=true</span></div></div>
+          <div class="card"><div class="ctag">Schema Registry</div><h3>cp-schema-registry:7.3.0</h3><div class="role">Avro option (USE_AVRO=false mặc định), cổng host 8082→8081, kafka store auth SCRAM.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> khi bật — schema evolution có kiểm soát, message nhỏ hơn.</span></div><div class="fcts"><span class="fct">schemas/social_media_message.avsc</span></div></div>
+          <div class="card"><div class="ctag">Zookeeper</div><h3>cp-zookeeper:7.3.0</h3><div class="role">Điều phối broker cũ (Kafka 4.0 sẽ KRaft-only), template 4-letter command whitelist để healthcheck.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> healthcheck <code>ruok→imok</code> chính xác, không crash-loop khi preflight JAAS.</span></div><div class="fcts"><span class="fct">port 2181</span><span class="fct">ZOOKEEPER_SASL_ENABLED=false</span><span class="fct">512M limit</span></div></div>
+        </div>
+        <div class="callout warn"><span class="ci">!</span><p>
+          <b>Bảo mật contract (§1):</b> mọi listener đều SCRAM-SHA-512 — không còn listener PLAINTEXT không xác thực.
+          User <code>admin</code> là super.user; user <code>client</code> dành cho ứng dụng. Script
+          <code>scripts/bootstrap_kafka_security.sh</code> phải chạy <b>trước</b> lần đầu <code>docker compose up</code>
+          (broker từ chối boot nếu thiếu JAAS — fix P0-1, verified 2026-08-29).
+        </p></div>
+      </section>
+
+      <!-- 04 Spark -->
+      <section id="s4">
+        <div class="snum">04 · Xử lý</div>
+        <h2>Apache Spark 3.3.0 — tốc độ của speed layer</h2>
+        <p class="sec-lead">
+          <code>spark_processor.py</code> là trái tim streaming: đọc Kafka theo micro-batch <b>5s</b>,
+          validate → clean → tokenize → chấm sentiment → ghi HDFS Parquet (append) + ES (upsert).
+          Bản nâng cấp đáng chú ý: scoring không còn VADER UDF cục bộ mà gọi <b>NLP microservice qua mapInPandas</b>
+          với pooled HTTP + LRU cache + circuit breaker + fallback.
+        </p>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Cấu hình</th><th>Giá trị</th><th>Ý nghĩa</th></tr></thead>
+          <tbody>
+            <tr><td>Trigger interval</td><td>5 seconds</td><td>Cân bằng latency vs throughput</td></tr>
+            <tr><td>shuffle partitions</td><td>20</td><td>Độ song song cho aggregation</td></tr>
+            <tr><td>Checkpoint</td><td><code>hdfs://namenode:9000/.../checkpoints</code></td><td>Fault tolerance, exactly-once</td></tr>
+            <tr><td>ES batch</td><td>1000 entries / 5MB</td><td>Bulk write tối ưu, <code>es.write.operation=upsert</code> theo <code>comment_id</code></td></tr>
+            <tr><td>failOnDataLoss</td><td>true (mặc định)</td><td>Không bỏ qua mất dữ liệu âm thầm (SPARK-49878)</td></tr>
+            <tr><td>startingOffsets</td><td>latest</td><td>Chỉ đọc dữ liệu mới khi không có checkpoint</td></tr>
+            <tr><td>NLP endpoint</td><td><code>http://sentiment-service:8000</code></td><td>Batch <code>NLP_BATCH_SIZE=100</code>, timeout 2000ms</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout info"><span class="ci">i</span><p>
+          <b>Circuit breaker:</b> sau <b>3</b> lỗi liên tiếp → mở breaker <b>30s</b> (half-open probe).
+          Khi NLP service chết, <code>NlpBatchClient</code> tự fallback về VADER (EN) / underthesea (VN)
+          — một batch không bao giờ bị nghẽn vì endpoint nằm.
+        </p></div>
+        <div class="cards">
+          <div class="card"><div class="ctag">batch_analysis.py</div><h3>Batch Layer — tổng hợp ngày</h3><div class="role">Đọc toàn bộ Parquet từ HDFS, groupBy date: total_comments, avg_sentiment, positive/negative/neutral ratio, top keywords; ghi <code>sentiment_insights_daily</code> (upsert theo date).</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> dashboard lịch sử chính xác trên toàn bộ dữ liệu, không chỉ cửa sổ 2s.</span></div><div class="fcts"><span class="fct">ES_RESOURCE=sentiment_insights_daily</span><span class="fct">es.mapping.id=date</span></div></div>
+          <div class="card"><div class="ctag">ml_train_pipeline.py</div><h3>Batch Layer — huấn luyện ML</h3><div class="role">So sánh ma trận: HashingTF vs CountVectorizer (+IDF), n-gram 1-3, ChiSqSelector option, 3 models (Logistic Regression, LinearSVC, Naive Bayes); chọn combo tốt nhất theo validation accuracy, lưu model HDFS.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> mô hình tự chọn feature/model — không hardcode một pipeline duy nhất.</span></div><div class="fcts"><span class="fct">MIN_SAMPLES=5000</span><span class="fct">MODEL_PATH=hdfs:///.../sentiment_model</span></div></div>
+        </div>
+      </section>
+
+      <!-- 05 Storage -->
+      <section id="s5">
+        <div class="snum">05 · Lưu trữ</div>
+        <h2>Elasticsearch (hot) + HDFS (cold) — đúng nơi cho đúng công việc</h2>
+        <p class="sec-lead">
+          Quyết định lưu trữ hai tầng là cốt lõi của Lambda: ES tối ưu cho query sub-second,
+          HDFS Parquet tối ưu cho chi phí và reprocessing.
+        </p>
+        <div class="cards">
+          <div class="card" data-tone="sea"><div class="ctag">Hot storage</div><h3>Elasticsearch 8.12</h3><div class="role">Index <code>reddit_sentiment_index</code> single-node; ES query aggregation cho stats/trend/scores/distribution; upsert idempotent theo comment_id.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> aggregation <100ms cho time-range; full-text search; Kibana tích hợp sẵn.</span></div><div class="fcts"><span class="fct">port 9200</span><span class="fct">xpack default on</span><span class="fct">2G heap</span><span class="fct">-Xms1g -Xmx1g</span><span class="fct">max_shards 2000</span></div></div>
+          <div class="card"><div class="ctag">Cold storage</div><h3>HDFS 3.2 (bde2020 images)</h3><div class="role">NameNode :9870 / DataNode :9864, đường dẫn <code>hdfs://namenode:9000/user/hadoop/reddit_data</code> — Parquet append mỗi micro-batch.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> lưu trữ giá rẻ trên dữ liệu lịch sử vô hạn; Spark đọc/ghi native; nguồn cho batch + ML.</span></div><div class="fcts"><span class="fct">Parquet</span><span class="fct">namenode 1G limit</span><span class="fct">datanode 1G limit</span><span class="fct">volume hadoop_namenode/datanode</span></div></div>
+          <div class="card"><div class="ctag">Access</div><h3>Kibana 8.12</h3><div class="role">Ad-hoc khám phá: donut, timeline, word cloud, metric cards; auth theo ES_USERNAME/ES_PASSWORD.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> analyst tự xem dữ liệu mà không cần viết query.</span></div><div class="fcts"><span class="fct">port 5601</span><span class="fct">1G limit</span></div></div>
+        </div>
+        <div class="callout warn"><span class="ci">!</span><p>
+          <b>ES auth default-on (contract §2):</b> <code>xpack.security.enabled=true</code> mặc định — dev tắt bằng
+          <code>ES_AUTH=false</code> tường minh. Mọi client (spark/dashboard/alerting/kibana) chạy với user app
+          <code>es_app</code> (role <code>es_app_role</code> read/write/create_index trên index) — không bao giờ dùng superuser <code>elastic</code>.
+          Provision: <code>docker compose --profile provision up es-provision</code>.
+        </p></div>
+      </section>
+
+      <!-- 06 NLP -->
+      <section id="s6">
+        <div class="snum">06 · Trí tuệ</div>
+        <h2>NLP đa ngôn ngữ — PhoBERT, XLM-R, VADER và một fallback không bao giờ lặng lẽ sai</h2>
+        <p class="sec-lead">
+          Microservice FastAPI <code>nlp/sentiment_service.py</code> (:8000) phục vụ <code>/predict</code>, <code>/batch_predict</code>, <code>/health</code>, <code>/metrics</code>.
+          Pipeline: normal Unicode-safe → detect language → model, fallback nếu cần. Nguyên tắc sắt:
+          <b>không bao giờ route tiếng Việt sang VADER một cách lặng lẽ</b> (VADER chấm ~0 cho tiếng Việt).
+        </p>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Module</th><th>Công nghệ</th><th>Vai trò &amp; fallback chain</th></tr></thead>
+          <tbody>
+            <tr><td>model_loader.py</td><td>ONNX XLM-R / PhoBERT</td><td>Primary model <code>nlp/models/xlmr-int8.onnx</code> — load nếu tồn tại; singleton + LRU cache; nếu thiếu artifact → fallback, service vẫn boot (không commit model 270MB).</td></tr>
+            <tr><td>language_router.py</td><td>fastText lid.176</td><td>Detect VN/EN/OTHER (~1MB .bin); fallback heuristic dấu tiếng Việt + stopwords teencode khi không có fasttext.</td></tr>
+            <tr><td>preprocess.py</td><td>Unicode cleaner chung</td><td>Cleaner canonical dùng chung cho Spark lẫn FastAPI → score path-stable, giữ dấu tiếng Việt.</td></tr>
+            <tr><td>fallback.py</td><td>VADER + VN lexicon</td><td>EN → VADER; VN → vn_lexicon (không underthesea re-consult khi neutral — "Hay quá trời" từng bị mis-scored); OTHER → VADER best-effort.</td></tr>
+            <tr><td>VN model</td><td>wonrax/phobert-base-vietnamese-sentiment</td><td>PhoBERT pre-finetuned, verified 6/6 trên comment Son Tung MTP kể cả teencode.</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout info"><span class="ci">i</span><p>
+          <b>Spark ↔ NLP:</b> <code>src/processing/nlp_client.py</code> gọi <code>/batch_predict</code> từ <code>mapInPandas</code>
+          (batch 100, timeout 2s, LRU 4096, breaker 3 lỗi/30s) → fallback cục bộ khi service chết.
+          Prometheus metrics: <code>sentiment_requests_total</code>, duration histogram, label counts, language counts, fallback reasons.
+        </p></div>
+        <div class="cards">
+          <div class="card"><div class="ctag">API</div><h3>POST /predict · /batch_predict</h3><div class="role">Body giới hạn <code>max_length=4096</code> — chặn body 50MB làm OOM container 512MB. Response: cleaned_body, filtered_words, word_cloud_text, score (-1..1), label, language.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> input cap là phòng thủ cần thiết trước tokenizer đồng bộ; batch khớp nhu cầu streaming.</span></div><div class="fcts"><span class="fct">~500 req/sec</span><span class="fct">~10ms/req</span><span class="fct">NLP_MAX_SEQ=256</span></div></div>
+          <div class="card"><div class="ctag">Lịch sử</div><h3>VADER là gốc, XLM-R là đích</h3><div class="role">Spark từng dùng VADER UDF; roadmap: fine-tune XLM-R trên corpus VN (script <code>nlp/finetune/</code> + <code>scripts/export_vn_onnx.py</code> sẵn sàng).</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> transformer primary cho cả VN+EN, rule-based chỉ còn làm lưới an toàn.</span></div><div class="fcts"><span class="fct">NLP_VN_ONNX=v n-phobert-int8.onnx</span><span class="fct">VN_LABEL_MAP override</span></div></div>
+        </div>
+      </section>
+
+      <!-- 07 Dashboard -->
+      <section id="s7">
+        <div class="snum">07 · Serving</div>
+        <h2>Dashboard :8008 — một server Python phục vụ HTTP + WebSocket + frontend tĩnh</h2>
+        <p class="sec-lead">
+          <code>src/dashboard/realtime_server.py</code> (979 dòng) dùng <code>websockets</code> serve cả hai giao thức
+          trên cùng cổng: <code>process_request</code> định tuyến HTTP (REST + static), <code>ws_handler</code> phục vụ push.
+          Poll ES mỗi <b>2s</b> (±20% jitter) rồi broadcast JSON cho mọi client — browser <b>zero polling</b>.
+          Frontend React (TypeScript + Vite + Recharts) được build tĩnh và serve kèm security headers.
+        </p>
+        <div class="cards">
+          <div class="card" data-tone="sea"><div class="ctag">Nguồn dữ liệu DB</div><h3>ES connection pool</h3><div class="role">urllib3 <code>PoolManager(maxsize=10, retries=2, backoff 0.5s, connect 5s/read 10s)</code>; fallback <code>urllib.request</code> nếu thiếu urllib3; basic auth khi ES_USERNAME được set.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> tái dùng HTTP connection giữa các request — poll 2s không mở kết nối mới mỗi lần.</span></div><div class="fcts"><span class="fct">ES_URL default http://elasticsearch:9200</span><span class="fct">ES_INDEX=reddit_sentiment_index</span><span class="fct">_ES_POOL_BACKEND=urllib3</span></div></div>
+          <div class="card" data-tone="sea"><div class="ctag">Static</div><h3>Frontend React</h3><div class="role">React 18.3 + Recharts 2.15.4, build Vite; multi-stage Dockerfile build node rồi copy dist vào runtime python. Entry chunk 33.5 kB (recharts tách manualChunks).</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> dashboard PWA nặng nhẹ, auto-connect WS với exponential backoff 2s→30s.</span></div><div class="fcts"><span class="fct">dist/ index.html</span><span class="fct">dev :5173 proxy /api + /ws</span><span class="fct">max_size 64KB WS frames</span></div></div>
+          <div class="card"><div class="ctag">Phát hiện dị thường</div><h3>Anomaly — z-score rolling window</h3><div class="role">Hai deque <code>maxlen=30</code> giữ tỉ lệ negative/positive mỗi poll. Sau ≥10 mẫu: tính mu/std của negative ratio, <code>z=(neg_ratio−mu)/std</code>; nếu <code>|z|&gt;2.5</code> → fire <code>negative_spike</code> hoặc <code>positive_surge</code>.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> tự học baseline — spike được đo so với chính cửa sổ gần nhất, không cần ngưỡng tĩnh.</span></div><div class="fcts"><span class="fct">ANOMALY_WINDOW=30</span><span class="fct">ANOMALY_ZSCORE=2.5</span><span class="fct">min samples 10</span><span class="fct">std floor 0.001</span></div></div>
+        </div>
+      </section>
+
+      <!-- 07b WebSocket -->
+      <section id="s7b">
+        <div class="snum">07b · Giao thức</div>
+        <h2>WebSocket protocol — tin nhắn push và lệnh crawl</h2>
+        <p class="sec-lead">
+          Server push toàn bộ snapshot mỗi ~2s qua <code>poll_loop</code>; inbound từ browser chỉ có một loại lệnh duy nhất: crawl.
+        </p>
+        <pre><code>{                                        <span style="opacity:.55">// push từ server, mỗi POLL_INTERVAL (2.0s ±20% jitter)</span>
+  "stats":    { total, positive, negative, neutral, avg_score, subreddits, timestamp },
+  "comments": [ 50 comment mới nhất, mỗi cái gồm author, body, sentiment_label,
+                 sentiment_score, timestamp, subreddit ],               <span style="opacity:.55">// limit=50</span>
+  "total":    12482,                        <span style="opacity:.55">// tổng toàn corpus (get_total_comment_count)</span>
+  "anomaly":  null | { type: "negative_spike"|"positive_surge", zscore, neg_ratio,
+                       message: "Negative spike!" | "Positive surge!", timestamp }
+}</code></pre>
+        <div class="callout note"><span class="ci">WS</span><p>
+          <b>Inbound (browser → server):</b> duy nhất <code>{"type":"crawl","command":"crawl AI 3 bài"}</code>.
+          Reply riêng cho client gửi lệnh: <code>{"type":"crawl_response","text":"…"}</code>; crawl nền khi xong
+          push <code>{"type":"crawl_update","text":"…"}</code> tới <b>tất cả</b> clients (<code>connected</code> set, <code>asyncio.gather</code>).
+        </p></div>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Lệnh crawl</th><th>Hành động</th></tr></thead>
+          <tbody>
+            <tr><td>crawl &lt;keyword&gt; &lt;N&gt; bài</td><td>Google News search + scrape + gửi Kafka; max_results cap <b>20</b></td></tr>
+            <tr><td>scrape &lt;url&gt;</td><td>Scrape 1 URL + Kafka — SSRF-guarded bởi <code>CRAWL_ALLOWED_HOSTS</code></td></tr>
+            <tr><td>crawl status</td><td>Báo trạng thái task đang chạy</td></tr>
+            <tr><td>crawl stop &lt;task_id&gt;</td><td>Hủy task crawl đang chạy</td></tr>
+            <tr><td>crawl RSS &lt;source&gt;</td><td>Trigger RSS producer (signal) cho nguồn feed</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout warn"><span class="ci">RL</span><p>
+          <b>Rate limiting (WS):</b> ngân sách <b>3 lệnh crawl / 10s</b> mỗi connection (quá → reply 429 text
+          "Bạn đang gửi quá nhiều lệnh crawl…"); và <b>1 keyword crawl toàn cục / 60s</b> token bucket
+          (<code>_crawl_slots</code>, check-and-set atomic trên event loop, đóng boundary exact-second).
+          Malformed frame (non-JSON, rỗng) bị bỏ qua — không tear-down connection.
+        </p></div>
+      </section>
+
+      <!-- 07c REST & Auth -->
+      <section id="s7c">
+        <div class="snum">07c · REST &amp; Auth</div>
+        <h2>REST API — 6 endpoint lịch sử + bootstrap token</h2>
+        <div class="split">
+          <div class="rout"><div class="m"><span class="verb">GET</span><span class="path">/api/stats?range=&amp;q=</span></div><div class="desc">Aggregated stats cho cửa sổ: total, positive/negative/neutral count, avg_score, subreddits breakdown.</div><div class="params"><b>range</b> 1m|5m|15m|1h|24h|all (default 1m) · <b>q</b> keyword body</div></div>
+          <div class="rout"><div class="m"><span class="verb">GET</span><span class="path">/api/comments?limit=&amp;sentiment=&amp;q=</span></div><div class="desc">Comments gần nhất sort timestamp desc; limit bắt buộc 1..500, từ chối non-integer (400).</div><div class="params"><b>limit</b> default 10, cap 500 · <b>sentiment</b> all|POSITIVE|NEGATIVE|NEUTRAL</div></div>
+          <div class="rout"><div class="m"><span class="verb">GET</span><span class="path">/api/search?q=&amp;range=</span></div><div class="desc">Full-text: trả về cả stats lẫn 50 comments; thiếu q → 400 "missing q param".</div><div class="params"><b>q</b> required · <b>range</b> default all</div></div>
+          <div class="rout"><div class="m"><span class="verb">GET</span><span class="path">/api/scores?range=&amp;q=</span></div><div class="desc">Phân phối điểm 7 bucket: very_neg(−1..−.6) → very_pos(.6..1); cap 100 bucket.</div><div class="params"><b>range</b> default 1h · <b>q</b> keyword</div></div>
+          <div class="rout"><div class="m"><span class="verb">GET</span><span class="path">/api/trend?range=</span></div><div class="desc">Date-histogram 30s: avg_score + count theo label mỗi bucket.</div><div class="params"><b>range</b> default 1h (fallback now-24h)</div></div>
+          <div class="rout"><div class="m"><span class="verb">GET</span><span class="path">/api/health</span></div><div class="desc">ES cluster status: ok + cluster_name + version, hoặc error + message (HTTP vẫn 200).</div><div class="params">—</div></div>
+        </div>
+        <div class="callout warn"><span class="ci">AUTH</span><p>
+          <b>DASHBOARD_AUTH=on + DASHBOARD_TOKEN:</b> mọi REST yêu cầu <code>Authorization: Bearer &lt;token&gt;</code>
+          (so sánh <code>secrets.compare_digest</code> — không side-channel timing). Auth on nhưng token rỗng
+          → <b>fail closed</b>: mọi request bị từ chối, server log warning lúc boot.
+          WS handshake dùng <b>subprotocol</b> <code>dashboard-auth.&lt;rng&gt;</code> (browser không set được headers)
+          — echo kèm kiểm tra phía client; header-only connection bị từ chối ở tầng HTTP (<code>_ws_subprotocol_ok</code>), close 4401.
+        </p></div>
+        <div class="callout note"><span class="ci">BOOTSTRAP</span><p>
+          SPA không bao giờ biết DASHBOARD_TOKEN → server sinh <b>một random 16-byte token mỗi process</b>
+          (<code>secrets.token_urlsafe(16)</code>) lộ qua <code>GET /api/token</code> (đứng trước auth gate — chỉ client
+          đã đọc được index.html mới lấy được). SPA gửi nó trên mọi REST+WS. <code>?token=&lt;real&gt;</code> xoay vòng
+          bootstrap sau restart (bootstrap cũ chết ngay). Cons: security bằng same-origin gate — reverse proxy là rào thật.
+        </p></div>
+        <div class="callout info"><span class="ci">WEB</span><p>
+          Static serving có bảo vệ path traversal: resolve <code>FRONTEND_DIST / path</code> rồi bắt buộc
+          <code>is_relative_to(dist_root)</code>. Security headers: CSP <code>default-src 'self'; connect-src 'self' ws: wss:</code>
+          (+ ANALYZE_URL origin nếu set), <code>nosniff</code>, <code>no-referrer</code>.
+          Dashboard publish loopback-only trong compose (<code>127.0.0.1:8008:8008</code>) — crawl endpoint là bề mặt SSRF.
+        </p></div>
+      </section>
+
+      <!-- 08 Crawler -->
+      <section id="s8">
+        <div class="snum">08 · Ingest tùy biến</div>
+        <h2>Crawler — crawl bar trên dashboard thay cho chat bot</h2>
+        <p class="sec-lead">
+          <code>src/crawler/web_scraper.py</code> lấy bài theo 3 lớp: trafilatura (primary) → BeautifulSoup (fallback) → raw body (chót).
+          <code>crawler_service.py</code> singleton phân tích lệnh, chạy I/O trong ThreadPoolExecutor(4), kết quả gửi Kafka + push WS.
+        </p>
+        <div class="cards">
+          <div class="card" data-tone="accent"><div class="ctag">web_scraper.py</div><h3>3 lớp trích xuất + user-agent rotation</h3><div class="role">trafilatura best-extraction; fallback BeautifulSoup; cuối cùng <code>&lt;body&gt;</code> thô. Xoay 3 user-agent tránh bị block.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> tỉ lệ trích thành công cao trên site khác nhau; tự phục hồi khi 1 extractor fail.</span></div><div class="fcts"><span class="fct">httpx</span><span class="fct">trafilatura &gt;=1.8</span><span class="fct">bs4 + lxml</span></div></div>
+          <div class="card" data-tone="neg"><div class="ctag">SSRF guard</div><h3>CRAWL_ALLOWED_HOSTS — deny all mặc định</h3><div class="role">Allowlist (exact hoặc *.suffix); IP literal bị loại; private/loopback/link-local/169.254.169.254 luôn chặn; resolve tại fetch time và re-check mọi địa chỉ → chống DNS-rebinding; follow_redirects=False, redirect được re-check.</div><div class="benefit"><span class="bic">✓</span><span><b>Lợi ích:</b> biến crawl endpoint từ SSRF oracle thành tùy chọn an toàn — việc crawling tắt khi allowlist rỗng.</span></div><div class="fcts"><span class="fct">default empty → DISABLED</span><span class="fct">reject IP hosts</span><span class="fct">no redirects</span></div></div>
+        </div>
+      </section>
+
+      <!-- 09 Alerting -->
+      <section id="s9">
+        <div class="snum">09 · Cảnh báo</div>
+        <h2>Alerting daemon — ngưỡng âm qua webhook</h2>
+        <p class="sec-lead">
+          <code>src/alerting/sentiment_alert.py</code>: poll ES mỗi <b>60s</b> (compose) nhìn lại 15 phút
+          (<code>ALERT_WINDOW=900</code> trong compose; module default 120), nếu negative ratio ≥ 30%
+          (<code>NEG_THRESHOLD_PCT=30</code>) → log nổi bật + webhook Slack/Discord embed + metric Prometheus :9101.
+        </p>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Biến</th><th>Default (compose)</th><th>Ý nghĩa</th></tr></thead>
+          <tbody>
+            <tr><td>ALERT_WINDOW</td><td>900s</td><td>Cửa sổ nhìn lại</td></tr>
+            <tr><td>CHECK_INTERVAL</td><td>60s</td><td>Chu kỳ poll</td></tr>
+            <tr><td>NEG_THRESHOLD_PCT</td><td>30</td><td>Ngưỡng tỉ lệ âm kích hoạt webhook</td></tr>
+            <tr><td>ALERT_METRICS_PORT</td><td>9101</td><td>Prometheus /metrics</td></tr>
+            <tr><td>WEBHOOK_URL</td><td>—</td><td>Slack/Discord/custom receiver</td></tr>
+          </tbody>
+        </table></div>
+        <p>
+          Aggregation có <code>by_language</code> breakdown (field <code>language.keyword</code>) — alerting biết negative
+          spike là tiếng Việt hay tiếng Anh. Có <code>--once</code> mode cho test / single-pass.
+          Metric: <code>sentiment_alerts_fired_total{type}</code>, <code>sentiment_neg_ratio{language}</code>, <code>sentiment_alert_checks_total</code>.
+        </p>
+        <div class="callout info"><span class="ci">i</span><p>
+          Hai cơ chế cảnh báo bổ sung nhau: <b>alerting daemon</b> (tỉ lệ âm theo cửa sổ, webhook) và
+          <b>dashboard anomaly z-score</b> (spike tức thời trên WS). Ngoài ra Prometheus rules đánh dấu
+          HighNegativeSentiment (avg &lt; −0.5 kéo dài 5 phút) → Alertmanager.
+        </p></div>
+      </section>
+
+      <!-- 10 Monitoring -->
+      <section id="s10">
+        <div class="snum">10 · Quan sát</div>
+        <h2>Prometheus + Grafana — nhìn xuyên cả stack</h2>
+        <p class="sec-lead">
+          Prometheus scrape 15s từ 9 job: kafka (JMX :7071), ES exporter (9114), node exporter (9100),
+          cAdvisor (8083→8080), Spark master, ZK exporter, sentiment service /metrics, alertmanager, prometheus self.
+        </p>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Alert rule</th><th>Expr (rút gọn)</th><th>Severity</th></tr></thead>
+          <tbody>
+            <tr><td>HighNegativeSentiment</td><td>avg(sentiment_score) by subreddit &lt; −0.5 for 5m</td><td><span class="pill neg">critical</span></td></tr>
+            <tr><td>LowThroughput</td><td>rate(spark_records_processed[5m]) &lt; 100 for 10m</td><td><span class="pill neu">warning</span></td></tr>
+            <tr><td>ESHeapUsageHigh</td><td>heap used / max × 100 &gt; 85 for 5m</td><td><span class="pill neg">critical</span></td></tr>
+            <tr><td>KafkaOffline</td><td>kafka_up == 0 for 1m</td><td><span class="pill neg">critical</span></td></tr>
+          </tbody>
+        </table></div>
+        <p>
+          Grafana 10.4 pre-provisioned dashboard (<code>monitoring/grafana-dashboard.json</code>), admin/admin mặc định
+          (override bằng GRAFANA_USER/GRAFANA_PASSWORD). Alertmanager v0.27 route + inhibit; retention TSDB 7 ngày.
+        </p>
+      </section>
+
+      <!-- 11 Security -->
+      <section id="s11">
+        <div class="snum">11 · Bảo mật</div>
+        <h2>Security contract — quyết định bắt buộc, không drift</h2>
+        <p class="sec-lead">
+          <code>docs/SECURITY-CONTRACT.md</code> là luật ràng buộc cho toàn bộ triển khai; <code>docs/VERIFY-REPORT.md</code> là bằng chứng
+          (deep-research 103 agent, 24/25 claims confirmed). Lệch contract = bug, không phải ngoại lệ.
+        </p>
+        <div class="twocol">
+          <ul class="tight">
+            <li><b>Kafka</b> — SCRAM-SHA-512 mọi listener; AclAuthorizer; super.user admin; retention 168h cố định (không hạ khi chữa disk).</li>
+            <li><b>ES</b> — xpack default-on; ES_AUTH=false phải tường minh; app user es_app, không bao giờ elastic.</li>
+            <li><b>Spark</b> — failOnDataLoss=true + validation job offsets trước start; không đổi schema/grouping giữa restart cùng checkpoint.</li>
+            <li><b>Dashboard</b> — bearer token + bootstrap RNG + WS subprotocol auth, so sánh constant-time.</li>
+            <li><b>Crawler</b> — SSRF allowlist deny-all, chống DNS-rebinding, chặn IP/private ranges.</li>
+            <li><b>CI</b> — gitleaks SHA-pinned actions; secret placeholder check; grafana creds ép đặt.</li>
+          </ul>
+        </div>
+        <p class="sec-lead" style="margin-top:6px">
+          Các bug an ninh từng được phát hiện và sửa (integration tests Phase 4): WS auth header case-sensitive,
+          crawl-command contract, demo .env pollution, int() crash trên limit, path traversal, SSRF oracle qua crawl endpoint.
+        </p>
+      </section>
+
+      <!-- 12 Deploy & CI -->
+      <section id="s12">
+        <div class="snum">12 · Triển khai</div>
+        <h2>Docker Compose, CI và con đường từ 0 tới dashboard</h2>
+        <p class="sec-lead">
+          18 services trên một VM; production = <code>docker-compose.prod.yml</code> overlay (TLS qua reverse proxy,
+          auth fail-closed <code>:?</code>, spark-worker replicas: 3, JSON-file logging rotation, restart always).
+        </p>
+        <pre><code><span style="opacity:.55"># Quick start (đầy đủ thứ tự — bootstrap JAAS TRƯỚC lần up đầu tiên)</span>
+./scripts/bootstrap_kafka_security.sh          <span style="opacity:.55"># stage 1: viết JAAS + client configs (bắt buộc trước up)</span>
+docker compose up -d
+./scripts/bootstrap_kafka_security.sh --users  <span style="opacity:.55"># stage 2: tạo SCRAM users admin/client qua ZooKeeper</span>
+export ELASTIC_PASSWORD=&lt;pw&gt; ES_PASSWORD=&lt;pw&gt;   <span style="opacity:.55"># chỉ khi ES_AUTH=true (mặc định)</span>
+docker compose --profile provision up es-provision   <span style="opacity:.55"># tạo es_app user</span>
+docker compose --profile submit run spark-submit     <span style="opacity:.55"># job Spark streaming 1 lần</span>
+python src/producers/simulated_producer.py           <span style="opacity:.55"># bơm dữ liệu</span>
+python src/dashboard/realtime_server.py              <span style="opacity:.55"># → http://localhost:8008</span></code></pre>
+        <div class="tbl-wrap"><table>
+          <thead><tr><th>Cổng</th><th>Dịch vụ</th><th>Ghi chú</th></tr></thead>
+          <tbody>
+            <tr><td>8008</td><td>Dashboard HTTP + WebSocket</td><td>127.0.0.1 published trong compose</td></tr>
+            <tr><td>8000</td><td>FastAPI NLP /docs</td><td>/predict, /batch_predict, /health, /metrics</td></tr>
+            <tr><td>9200</td><td>Elasticsearch</td><td>xpack auth</td></tr>
+            <tr><td>9092</td><td>Kafka</td><td>SASL_PLAINTEXT loopback</td></tr>
+            <tr><td>8080 / 8081</td><td>Spark Master / Worker UI</td><td>—</td></tr>
+            <tr><td>9870 / 9864</td><td>HDFS NameNode / DataNode</td><td>—</td></tr>
+            <tr><td>8082</td><td>Schema Registry</td><td>container port 8081</td></tr>
+            <tr><td>9090 / 3000</td><td>Prometheus / Grafana</td><td>admin/admin mặc định</td></tr>
+            <tr><td>5601 / 9093 / 9101</td><td>Kibana / Alertmanager / Alerting metrics</td><td>—</td></tr>
+          </tbody>
+        </table></div>
+        <div class="callout note"><span class="ci">CI</span><p>
+          GitHub Actions (SHA-pinned): <b>lint</b> — ruff subset bắt lỗi chết (F401/F541/F841/I001) toàn cây + mypy chỉ fail trên
+          <b>lỗi mới</b> so baseline; <b>test</b> — pytest + coverage với ES 8.12 thật + Kafka 7.3 service containers.
+          Kết quả 2026-09-19: <b>325 passed / 8 skipped (333 collected), coverage 48%</b> — con số thật được sửa từ badge 85% cũ.
+        </p></div>
+      </section>
+
+    </main>
+  </div>
+
+  <footer>
+    <div>
+      <b>Sentiment Pipeline Atlas</b> — tổng hợp từ code thực tế tại
+      <span class="fpath">/home/kronosss2002/bigdata</span>
+    </div>
+    <div class="fpath">docker-compose · 18 services · port 8008 · 2026-09-20</div>
+  </footer>
+</div>
+
+<script>
+  // Per-viewer convenience: remember last section in localStorage (wrapped in
+  // try/catch — the viewer sandbox or a private window can make it throw).
+  (function () {
+    var links = Array.prototype.slice.call(document.querySelectorAll('.rail a'));
+    function setCur(id) {
+      links.forEach(function (a) {
+        a.classList.toggle('cur', a.getAttribute('href') === '#' + id);
+      });
+    }
+    function onScroll() {
+      var id = null;
+      var sections = Array.prototype.slice.call(document.querySelectorAll('section'));
+      for (var i = 0; i < sections.length; i++) {
+        if (sections[i].getBoundingClientRect().top <= 120) { id = sections[i].id; }
+      }
+      if (id) setCur(id);
+    }
+    var saved = null;
+    try { saved = localStorage.getItem('sentiment-atlas-section'); } catch (e) { saved = null; }
+    if (saved && document.getElementById(saved)) {
+      // only restore if the user is at the top — do not fight manual scroll
+      if (window.scrollY < 10) {
+        setCur(saved);
+        setTimeout(function () { window.scrollTo(0, 0); }, 0);
+      }
+    } else if (saved) {
+      setCur(saved);
+    }
+    window.addEventListener('scroll', onScroll, { passive: true });
+    onScroll();
+    links.forEach(function (a) {
+      a.addEventListener('click', function () {
+        try { localStorage.setItem('sentiment-atlas-section', a.getAttribute('href').slice(1)); }
+        catch (e) { /* storage unavailable — fine */ }
+      });
+    });
+  })();
+</script>

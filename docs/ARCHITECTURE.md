@@ -167,18 +167,17 @@ Single Python server that serves both HTTP (REST + static files) and WebSocket o
 - **WebSocket push**: Polls Elasticsearch every 2 seconds and broadcasts stats + comments + anomaly alerts to all connected clients
 - **REST API**: 6 endpoints for historical queries and search
 - **Anomaly detection**: Z-score based on rolling 30-sample window of negative ratio; alerts on `|z| > 2.5`
-- **Chatbot engine**: Intent-based conversational interface for querying stats, trends, and triggering web crawls
+- **Crawl action (WS inbound)**: The dashboard crawl bar sends `{"type":"crawl","command":"crawl AI 3 bài"}`; the server dispatches to the crawler and relays the result. Rate-limited per connection and globally capped.
 
-### 6. Chatbot & Crawler
+### 6. Crawler (Dashboard-Triggered Ingest)
 
-- **Chatbot** (`src/dashboard/chatbot_engine.py`): Pattern-matching intent classifier that parses natural language queries (e.g., "show me negative comments", "trend last hour") and returns data from ES aggregations. No external AI dependencies.
-- **Crawler** (`src/crawler/`): Three modes -- keyword crawl (Google News search + scrape), single URL scrape, and RSS feed trigger. Results are sent to Kafka and pushed to dashboard via WebSocket.
+- **Crawler** (`src/crawler/`): Three modes -- keyword crawl (Google News search + scrape), single URL scrape, and RSS feed trigger. Results are sent to Kafka and pushed to dashboard via WebSocket (`crawl_update`). The crawl bar replaces the old chat interface; there is no chatbot engine.
 
 ### 7. Multi-Language NLP Service
 
 **Files**: `nlp/preprocess.py`, `nlp/language_router.py`, `nlp/fallback.py`, `nlp/model_loader.py`, `nlp/sentiment_service.py`
 
-- **Primary model**: ONNX-exported XLM-RoBERTa fine-tune (`nlp/models/xlmr-int8.onnx`), served via FastAPI `/predict` + `/batch_predict`.
+- **Primary model**: ONNX-exported XLM-RoBERTa fine-tune (`nlp/models/xlmr-int8.onnx`) — **loaded only if the file exists** (it does not ship in the repo; `scripts/export_vn_onnx.py` exports it). Without it, the service runs the transformers pipeline (PhoBERT-VN for Vietnamese, XLM-R/VADER for English) + underthesea/VADER fallbacks — VN fallback is underthesea (never VN→VADER silently).
 - **Language routing**: fastText `lid.176` with a Vietnamese-diacritic heuristic fallback → sets `language` (vn/en/other) on every doc.
 - **Fallback chain**: if the model is unavailable, English → VADER, Vietnamese → underthesea (never VN→VADER silently).
 - **Shared cleaner**: `nlp/preprocess.py` is the canonical Unicode-safe cleaner used by BOTH Spark streaming and the FastAPI service, so scores are path-stable (keeps VN diacritics).
@@ -201,21 +200,19 @@ Daemon that polls Elasticsearch. When the negative sentiment ratio exceeds a thr
 - **Grafana**: Pre-provisioned dashboard (`monitoring/grafana-dashboard.json`) for visualizing infrastructure health
 - **Alert rules**: NLP model-unavailable, high-fallback-rate, negative-spike, ES heap, Kafka offline, low throughput (`monitoring/prometheus_alerts.yml`)
 
-### 10. Cloud Deployment (Phase 5)
+### 10. Cloud Deployment (Phase 5) — RETIRED
 
-**Files**: `docker-compose.cloud.yml`, `deploy/cloud/`
+`docker-compose.cloud.yml` + `deploy/cloud/` were **retired 2026-09-19** (user
+approved: the project deploys local docker-compose + domain, no cloud layer).
+Confluent Cloud, S3, and single-VM-cloud runbooks are covered by history docs
+only. Live deploy path is **docker-compose + domain** — see
+[docs/DEPLOYMENT.md](DEPLOYMENT.md).
 
-- Managed Kafka = **Confluent Cloud Basic** (SASL_SSL, producers unchanged — `base_producer.make_producer` reads `KAFKA_SASL_*`).
-- Cold storage = **S3** (Parquet, lifecycle → Glacier Instant). Spark runs **local mode** on one VM.
-- Hot storage = self-hosted ES 8.12 on the same VM (auth via `ES_AUTH`).
-- TLS + auth via Caddy (`deploy/cloud/Caddyfile`, `TLS.md`). Budget ~$55-120/mo.
-- Migration: `deploy/cloud/dual_write.md` (zero-downtime cutover), `es_migration.md`.
+### 11. Kibana Setup
 
-### 9. Kibana Setup
-
-**Directory**: `kibana-setup/`
-
-Automation scripts that create data views, visualizations (donut chart, timeline, word cloud), and pre-built dashboards in Kibana at startup.
+Kibana is served by the compose stack. Dashboard/visualization automation
+formerly lived in `kibana-setup/` — retired 2026-09-19 with the k8s/cloud
+cleanup (nothing invoked it at runtime; the stack never depended on it).
 
 ---
 
@@ -276,7 +273,7 @@ Spark Structured Streaming
 | **Dashboard** | Python (asyncio) + WebSocket | Single dependency; no Node.js required for basic mode; React frontend optional |
 | **NLP Service** | FastAPI | High performance async; automatic OpenAPI docs; easy containerization |
 | **Infra Monitoring** | Prometheus + Grafana | De facto standard; extensive exporter ecosystem |
-| **Orchestration** | Docker Compose | Low barrier for dev/staging; Kubernetes manifests available in `k8s/` |
+| **Orchestration** | Docker Compose | Low barrier for dev/staging; production = compose + domain (k8s/Helm retired) |
 
 ---
 
@@ -322,7 +319,9 @@ Spark Structured Streaming
 - **Networking**: All services communicate over `bigdata_net` bridge network
 - **Security**: ES security disabled by default; enable `xpack.security` in production
 - **Backpressure**: Spark uses `maxOffsetsPerTrigger` and Kafka consumer group rebalancing to handle backpressure
-- **High Availability**: Deploy on Kubernetes using manifests in `k8s/` for self-healing and rolling updates
+- **High Availability**: Retired k8s/Helm path; single-VM compose is the
+  deploy model — HA via VM-level process supervision (compose restart
+  policies) + ES/HDFS/Kafka redundancy where configured
 
 ---
 

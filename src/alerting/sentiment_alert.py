@@ -61,15 +61,25 @@ def es_query(window: int) -> dict:
 
     Includes a ``by_language`` breakdown using the ``language`` keyword field
     (added in Phase 3). Uses .keyword subfield when the field is text-mapped.
+
+    NOTE (2026-09-22): the range filter uses NUMERIC epoch-millis bounds, not
+    ES date-math ("now-{window}s"). elasticsearch-spark writes ``created_utc``
+    (cast via ``TimestampType``) into ES as a **long epoch-millis** field, so
+    date-math — which only resolves against date-mapped fields — returns a 400
+    Bad Request; ``sentiment_alert.py`` then sees ``aggregations`` absent and
+    silently treats the window as EMPTY. That exact bug previously zeroed the
+    dashboard KPI/trend windows (fixed there too). Numeric bounds keep the
+    range query type-agnostic and the alerting daemon live.
     """
+    import time as _time
+    now_ms = int(_time.time() * 1000)
     body = {
         "size": 0,
         "query": {
             "range": {
                 "timestamp": {
-                    "gte": f"now-{window}s",
-                    "lte": "now",
-                    "format": "yyyy-MM-dd HH:mm:ss||epoch_millis"
+                    "gte": now_ms - window * 1000,
+                    "lte": now_ms,
                 }
             }
         },

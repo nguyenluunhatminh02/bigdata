@@ -20,6 +20,8 @@ volumes:
   prometheus_data:
   grafana_data:
   alertmanager_data:
+  caddy_data:
+  caddy_config:
 
 services:
   # =========================================================================
@@ -164,7 +166,7 @@ services:
       # SCRAM auth for the registry's Kafka store (SECURITY-CONTRACT.md)
       SCHEMA_REGISTRY_KAFKASTORE_SECURITY_PROTOCOL: SASL_PLAINTEXT
       SCHEMA_REGISTRY_KAFKASTORE_SASL_MECHANISM: SCRAM-SHA-512
-      SCHEMA_REGISTRY_KAFKASTORE_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="client" password="${KAFKA_SASL_PASSWORD:-client-secret}";'
+      SCHEMA_REGISTRY_KAFKASTORE_SASL_JAAS_CONFIG: 'org.apache.kafka.common.security.scram.ScramLoginModule required username="admin" password="${KAFKA_SASL_PASSWORD:-admin-secret}";'
       SCHEMA_REGISTRY_LISTENERS: 'http://0.0.0.0:8081'
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8081"]
@@ -238,7 +240,7 @@ services:
   # APACHE SPARK - Distributed stream processing engine
   # =========================================================================
   spark-master:
-    image: bde2020/spark-master:3.4.1-hadoop3.3
+    image: bde2020/spark-master:3.3.0-hadoop3.3
     container_name: spark-master
     restart: unless-stopped
     ports:
@@ -262,7 +264,7 @@ services:
           cpus: '1.0'
 
   spark-worker:
-    image: bde2020/spark-worker:3.4.1-hadoop3.3
+    image: bde2020/spark-worker:3.3.0-hadoop3.3
     container_name: spark-worker
     restart: unless-stopped
     depends_on:
@@ -291,7 +293,7 @@ services:
   # SPARK SUBMIT - One-shot job submission (profile: submit)
   # =========================================================================
   spark-submit:
-    image: bde2020/spark-submit:3.4.1-hadoop3.3
+    image: bde2020/spark-submit:3.3.0-hadoop3.3
     container_name: spark-submit
     profiles: ["submit"]
     networks:
@@ -376,36 +378,38 @@ services:
           cpus: '2.0'
 
   # =========================================================================
-  # KIBANA - Real-time visualization dashboard
+  # ELASTICSEARCH APP-USER PROVISION - One-shot (profile: provision)
   # =========================================================================
-  kibana:
-    image: docker.elastic.co/kibana/kibana:8.12.0
-    container_name: kibana
-    restart: unless-stopped
-    ports:
-      - "5601:5601"
+  # SECURITY-CONTRACT.md §2: clients (spark/dashboard/alerting/kibana) auth as
+  # the app user `es_app`, never as superuser `elastic`. This one-shot was the
+  # k8s Job `k8s/elasticsearch/provision-job.yaml` (retired 2026-09-19) — it
+  # is the ONLY provisioner of that user. Without it the stack 401s/fails
+  # closed under ES auth (prod compose default). Run once after ES is healthy:
+  #   docker compose --profile provision up es-provision
+  es-provision:
+    image: confluentinc/cp-kafka:7.3.0
+    container_name: es-provision
+    profiles: ["provision"]
+    networks:
+      - bigdata_network
+    entrypoint: ["/bin/bash", "/provision-es.sh"]
+    volumes:
+      - ./scripts/es_provision_app_user.sh:/provision-es.sh:ro
+    environment:
+      - ES_URL=http://elasticsearch:9200
+      # No :? guard here (base compose must stay dev-runnable with
+      # ES_AUTH=false); the prod overlay fails closed instead.
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD:-}
+      - ES_APP_USER=${ES_USERNAME:-es_app}
+      - ES_APP_PASSWORD=${ES_PASSWORD:-}
+      - ES_INDEX=${ES_INDEX:-reddit_sentiment_index}
     depends_on:
       elasticsearch:
         condition: service_healthy
-    networks:
-      - bigdata_network
-    environment:
-      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
-      - ELASTICSEARCH_USERNAME=${ES_USERNAME:-elastic}
-      - ELASTICSEARCH_PASSWORD=${ES_PASSWORD:-}
-      - XPACK_SECURITY_ENABLED=${ES_AUTH:-true}
-    healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:5601/api/status || exit 1"]
-      interval: 30s
-      timeout: 10s
-      retries: 5
-      start_period: 60s
-    deploy:
-      resources:
-        limits:
-          memory: 1G
-          cpus: '0.5'
 
+  # =========================================================================
+  # KIBANA - Real-time visualization dashboard
+  # =========================================================================
   # =========================================================================
   # PROMETHEUS - Metrics collection & alerting
   # =========================================================================
@@ -623,7 +627,7 @@ services:
       dockerfile: docker/Dockerfile.dashboard
     container_name: dashboard
     restart: unless-stopped
-    # Published loopback-only: the chat endpoint is an SSRF surface (see
+    # Published loopback-only: the crawl/scrape endpoint is an SSRF surface (see
     # web_scraper.py CRAWL_ALLOWED_HOSTS), and the WS bind below is inside
     # the container net. Widen to "0.0.0.0:8008:8008" only deliberately.
     ports:
@@ -642,12 +646,13 @@ services:
       - KAFKA_SERVERS=kafka:29092
       - ES_USERNAME=${ES_USERNAME:-}
       - ES_PASSWORD=${ES_PASSWORD:-}
-      # Auth defaults ON in compose: the chat endpoint is an unauthenticated
-      # SSRF/amplification surface when off (see docs/SECURITY-CONTRACT.md).
+      # Auth defaults ON in compose: the crawl/scrape endpoint is an
+      # unauthenticated SSRF/amplification surface when off (see
+      # docs/SECURITY-CONTRACT.md).
       # Local dev: DASHBOARD_AUTH=off DASHBOARD_TOKEN= docker compose up.
       - DASHBOARD_AUTH=${DASHBOARD_AUTH:-on}
       - DASHBOARD_TOKEN=${DASHBOARD_TOKEN:-}
-      # Empty by default → chat "scrape"/"crawl" refuse all URLs. Set e.g.
+      # Empty by default → "scrape"/"crawl" commands refuse all URLs. Set e.g.
       # CRAWL_ALLOWED_HOSTS=example.com,*.wikipedia.org to enable crawling.
       - CRAWL_ALLOWED_HOSTS=${CRAWL_ALLOWED_HOSTS:-}
     depends_on:
@@ -665,3 +670,78 @@ services:
       resources:
         limits:
           memory: 512M
+
+  # =========================================================================
+  # ANALYZER - POST /api/analyze (YouTube/Reddit/text) — fetch + NLP + ES
+  # =========================================================================
+  # The dashboard's websockets server cannot read a request body, so this
+  # FastAPI service owns /api/analyze. Caddy routes the path here; it fetches
+  # comments (YouTube via YOUTUBE_API_KEY, Reddit keyless), scores via
+  # sentiment-service HTTP, and bulk-indexes into real ES so the dashboard
+  # poll shows the results.
+  analyzer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.analyzer
+    container_name: analyzer
+    restart: unless-stopped
+    environment:
+      - ES_URL=http://elasticsearch:9200
+      - ES_INDEX=reddit_sentiment_index
+      - ES_USERNAME=${ES_USERNAME:-}
+      - ES_PASSWORD=${ES_PASSWORD:-}
+      - SENTIMENT_URL=http://sentiment-service:8000
+      - YOUTUBE_API_KEY=${YOUTUBE_API_KEY:-}
+      # Shared secret checked by the analyzer on every POST (injected by Caddy
+      # forward_auth; analyzer fails closed when unset).
+      - ANALYZE_TOKEN=${DASHBOARD_TOKEN:-}
+      # Loopback origins of the local dashboard (the SPA is same-origin via
+      # Caddy in both local and prod, so no CORS is needed there — this only
+      # covers direct-to-:8010 testing).
+      - ANALYZE_CORS_ORIGINS=http://localhost:8090,http://127.0.0.1:8090,http://localhost:8008,http://127.0.0.1:8008,https://sentiment.caphesuachua.blog
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+      sentiment-service:
+        condition: service_started
+    networks:
+      - bigdata_network
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.5'
+
+  # =========================================================================
+  # CADDY - unified reverse proxy (local + production entry point)
+  # =========================================================================
+  # Routes /api/analyze -> analyzer, everything else -> dashboard. Local:
+  # http://localhost:8090 (spark-master owns host 8080).
+  # Production: Cloudflare Tunnel -> caddy:443.
+  # The dashboard's own :8008 binding stays (direct access / healthchecks).
+  caddy:
+    image: caddy:2.7-alpine
+    container_name: caddy
+    restart: unless-stopped
+    environment:
+      # Injected on the INTERNAL hop only (forward_auth already validated the
+      # SPA bearer). The browser never sees this — see deploy/caddy/Caddyfile.
+      - ANALYZE_TOKEN=${DASHBOARD_TOKEN:-}
+    ports:
+      - "8090:8080"
+    volumes:
+      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      dashboard:
+        condition: service_started
+      analyzer:
+        condition: service_started
+    networks:
+      - bigdata_network
+    deploy:
+      resources:
+        limits:
+          memory: 128M
+          cpus: '0.25'

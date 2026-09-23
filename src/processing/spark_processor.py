@@ -13,7 +13,7 @@ Usage (Docker):
 
 Usage (host):
     spark-submit \
-        --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,\
+        --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0,\
                    org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
         src/processing/spark_processor.py
 """
@@ -24,7 +24,7 @@ import os
 import sys
 
 from pyspark.ml.feature import StopWordsRemover, Tokenizer
-from pyspark.sql import SparkSession
+from pyspark.sql import Row, SparkSession
 from pyspark.sql.functions import col, concat_ws, from_json, udf
 from pyspark.sql.types import (
     DoubleType,
@@ -62,6 +62,8 @@ ES_HOST         = os.getenv("ES_HOST", "elasticsearch")
 ES_PORT         = os.getenv("ES_PORT", "9200")
 ES_INDEX        = os.getenv("ES_INDEX", "reddit_sentiment_index")
 DLQ_TOPIC       = os.getenv("DLQ_TOPIC", "dead-letter-queue")
+KAFKA_GROUP_ID  = os.getenv("KAFKA_GROUP_ID", "spark-sentiment-consumer")
+DLQ_GROUP_ID    = os.getenv("DLQ_GROUP_ID", "spark-dlq-consumer")
 
 # ES auth (Phase 6) — set ES_USERNAME/ES_PASSWORD when xpack is enabled.
 ES_USERNAME = os.getenv("ES_USERNAME", "")
@@ -131,7 +133,7 @@ schema = StructType([
 
 
 # ---------------------------------------------------------------------------
-# Sentiment scoring via NLP microservice (batched mapInPandas + local fallback)
+# Sentiment scoring via NLP microservice (batched mapPartitions + local fallback)
 # ---------------------------------------------------------------------------
 
 # UDF wrapper so Spark executors can call the shared cleaner (DRY with FastAPI).
@@ -139,31 +141,37 @@ _clean_udf = udf(lambda t: _clean_text(t or ""), StringType())
 
 
 def _score_partition(iterator):
-    """mapInPandas iterator: batch-call the NLP service per partition.
+    """mapPartitions iterator: batch-call the NLP service per partition.
 
-    Falls back to VADER/underthesea inside ``NlpBatchClient`` when the
-    service is unreachable, so a dead NLP endpoint can never stall a batch.
+    Called from inside ``foreachBatch``, where the batch DataFrame is a plain
+    (non-streaming) DataFrame, so an RDD conversion is legal. Emits ``Row``
+    objects with the input columns plus ``sentiment_score``,
+    ``sentiment_label`` and ``language``. Falls back to VADER/underthesea
+    inside ``NlpBatchClient`` when the service is unreachable, so a dead NLP
+    endpoint can never stall a batch.
+
+    Pure-Python (no pandas) so it runs on minimal executor images.
     """
     client = get_client()
-    for pdf in iterator:
-        texts = (pdf["cleaned_body"].astype(str)).tolist()
-        try:
-            scored = client.predict(texts)
-        except Exception as exc:
-            logger.error("NLP batch scoring failed: %s", exc)
-            scored = []
-            for t in texts:
-                lang = "vn" if detect_language(t) == VN else "en"
-                if lang == "vn":
-                    scored.append({"score": underthesea_sentiment(t)["score"], "label": underthesea_sentiment(t)["label"], "language": "vn"})
-                else:
-                    scored.append({"score": vader_sentiment(t)["score"], "label": vader_sentiment(t)["label"], "language": "en"})
+    rows = list(iterator)
+    if not rows:
+        return
 
-        out = pdf.copy()
-        out["sentiment_score"] = [r["score"] for r in scored]
-        out["sentiment_label"] = [r["label"] for r in scored]
-        out["language"] = [r["language"] for r in scored]
-        yield out
+    texts = [r["cleaned_body"] if isinstance(r["cleaned_body"], str) else "" for r in rows]
+    try:
+        scored = client.predict(texts)
+    except Exception as exc:
+        logger.error("NLP batch scoring failed: %s", exc)
+        scored = []
+        for t in texts:
+            lang = "vn" if detect_language(t) == VN else "en"
+            if lang == "vn":
+                scored.append({"score": underthesea_sentiment(t)["score"], "label": underthesea_sentiment(t)["label"], "language": "vn"})
+            else:
+                scored.append({"score": vader_sentiment(t)["score"], "label": vader_sentiment(t)["label"], "language": "en"})
+
+    for r, s in zip(rows, scored):
+        yield Row(**r.asDict(), sentiment_score=s["score"], sentiment_label=s["label"], language=s["language"])
 
 
 # ---------------------------------------------------------------------------
@@ -336,7 +344,7 @@ def main():
     global _spark, _active_query, _dlq_query
 
     os.environ["PYSPARK_SUBMIT_ARGS"] = (
-        "--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,"
+        "--packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0,"
         "org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 "
         "pyspark-shell"
     )
@@ -360,30 +368,36 @@ def main():
     # ---------------------------------------------------------------------------
     # Kafka source with graceful consumer rebalance configuration
     # ---------------------------------------------------------------------------
-    kafka_df = (
-        _spark.readStream
-        .format("kafka")
-        .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
-        .option("subscribe", KAFKA_TOPIC)
-        .option("startingOffsets", STARTING_OFFSETS)
-        .option("failOnDataLoss", str(FAIL_ON_DATA_LOSS).lower())
-        .option("kafka.group.id", "spark-sentiment-consumer")
-        # SASL auth when KAFKA_SASL_USERNAME/PASSWORD are set
-        .options(**kafka_sasl_options())
-        # Graceful rebalance: allow 45s for a consumer to join before rebalancing
-        .option("kafka.session.timeout.ms", "45000")
-        # Heartbeat every 15s to keep session alive
-        .option("kafka.heartbeat.interval.ms", "15000")
-        # Max 2 min between polls before consumer is considered dead
-        .option("kafka.max.poll.interval.ms", "120000")
-        # Refresh metadata every 60s to detect new partitions/brokers
-        .option("kafka.metadata.max.age.ms", "60000")
-        .load()
-    )
+    def _kafka_source(group_id: str):
+        """ReadStream for a Kafka topic with its own consumer group."""
+        return (
+            _spark.readStream
+            .format("kafka")
+            .option("kafka.bootstrap.servers", KAFKA_BOOTSTRAP)
+            .option("subscribe", KAFKA_TOPIC)
+            .option("startingOffsets", STARTING_OFFSETS)
+            .option("failOnDataLoss", str(FAIL_ON_DATA_LOSS).lower())
+            .option("kafka.group.id", group_id)
+            # SASL auth when KAFKA_SASL_USERNAME/PASSWORD are set
+            .options(**kafka_sasl_options())
+            # Graceful rebalance: allow 45s for a consumer to join before rebalancing
+            .option("kafka.session.timeout.ms", "45000")
+            # Heartbeat every 15s to keep session alive
+            .option("kafka.heartbeat.interval.ms", "15000")
+            # Max 2 min between polls before consumer is considered dead
+            .option("kafka.max.poll.interval.ms", "120000")
+            # Refresh metadata every 60s to detect new partitions/brokers
+            .option("kafka.metadata.max.age.ms", "60000")
+            .load()
+        )
+
+    kafka_df = _kafka_source(KAFKA_GROUP_ID)
+    dlq_source_df = _kafka_source(DLQ_GROUP_ID)
     logger.info(
         "Kafka stream source registered (startingOffsets=%s failOnDataLoss=%s "
-        "sasl=%s rebalance timeout=45s)",
+        "sasl=%s rebalance timeout=45s, groups=%s/%s)",
         STARTING_OFFSETS, FAIL_ON_DATA_LOSS, KAFKA_SASL_ENABLED,
+        KAFKA_GROUP_ID, DLQ_GROUP_ID,
     )
 
     # ---------------------------------------------------------------------------
@@ -406,7 +420,10 @@ def main():
     logger.info("Input records validated")
 
     invalid_df = (
-        parsed_df
+        dlq_source_df
+        .selectExpr("CAST(value AS STRING) AS json_data")
+        .select(from_json(col("json_data"), schema).alias("data"))
+        .select("data.*")
         .filter(
             col("comment_id").isNull() |
             col("body").isNull() |
@@ -414,7 +431,7 @@ def main():
             col("created_utc").isNull()
         )
     )
-    logger.info("DLQ filter configured for invalid records")
+    logger.info("DLQ filter configured for invalid records (group=%s)", DLQ_GROUP_ID)
 
     # ---------------------------------------------------------------------------
     # Text cleaning pipeline (uses shared nlp.preprocess cleaner — DRY with FastAPI)
@@ -429,26 +446,49 @@ def main():
 
     tokenized_df = Tokenizer(inputCol="cleaned_body", outputCol="raw_words").transform(cleaned_df)
     filtered_df  = StopWordsRemover(inputCol="raw_words", outputCol="filtered_words").transform(tokenized_df)
-
     final_df = filtered_df.withColumn("word_cloud_text", concat_ws(" ", col("filtered_words")))
     logger.info("Tokenization complete")
-
-    # Batched NLP scoring via mapInPandas (one pooled client per executor)
-    output_schema = final_df.schema \
-        .add("sentiment_score", DoubleType()) \
-        .add("sentiment_label", StringType()) \
-        .add("language", StringType())
-    scored_df = final_df.mapInPandas(_score_partition, schema=output_schema)
-    logger.info("Sentiment scoring pipeline ready (NLP microservice, batched)")
 
     # ---------------------------------------------------------------------------
     # Main streaming query (sentiment analysis)
     # ---------------------------------------------------------------------------
     logger.info("Starting Structured Streaming query (trigger=%s)", BATCH_INTERVAL)
 
+    def _score_and_write(batch_df, batch_id):
+        """foreachBatch: score via mapPartitions, then HDFS + ES (shared sink)."""
+        batch_df.cache()
+        try:
+            if not batch_df.head(1):
+                logger.debug("Batch %d: empty, skipping", batch_id)
+                return
+
+            record_count = batch_df.count()
+
+            # Update metrics
+            global _records_per_batch, _total_records, _batch_count
+            _records_per_batch = record_count
+            _total_records += max(record_count, 0)
+            _batch_count += 1
+            mem_mb = _get_memory_mb()
+            batch_avg = _total_records // max(_batch_count, 1)
+
+            logger.info(
+                "Batch %d: %d records | total=%d avg=%d rss=%.0fMB",
+                batch_id,
+                record_count,
+                _total_records,
+                batch_avg,
+                mem_mb,
+            )
+
+            scored = batch_df.rdd.mapPartitions(_score_partition).toDF()
+            write_batch(scored, batch_id)
+        finally:
+            batch_df.unpersist()
+
     _active_query = (
-        scored_df.writeStream
-        .foreachBatch(write_batch)
+        final_df.writeStream
+        .foreachBatch(_score_and_write)
         .option("checkpointLocation", CHECKPOINT_PATH)
         .trigger(processingTime=BATCH_INTERVAL)
         .queryName("sentiment_analysis")

@@ -45,6 +45,15 @@ try:
     _env_before = set(os.environ)
     load_dotenv(_root / ".env")
     for _k in set(os.environ) - _env_before:
+        # YOUTUBE_API_KEY is the whole point of loading .env here — the
+        # /api/analyze handler needs it to fetch real comments. Restoring it
+        # breaks /api/analyze with "HTTP Error 403: Forbidden" when this
+        # module is booted directly (demo_fake_es.py, not via demo_server.py,
+        # which loads .env before import). Everything else load_dotenv
+        # injected (POLL_INTERVAL=2.0 etc.) is still reverted below so
+        # importing this module never mutates unrelated env vars.
+        if _k == "YOUTUBE_API_KEY":
+            continue
         del os.environ[_k]
 except Exception:
     pass
@@ -72,15 +81,43 @@ def _now() -> str:
     return datetime.datetime.now(datetime.timezone.utc).isoformat()
 
 
-def _matches(doc: dict, range_key: str | None, keyword: str | None) -> bool:
+def _range_bound_ms(val, now_ms: int) -> int | None:
+    """Normalize an ES range bound to epoch-millis (or None if unparseable).
+
+    The dashboard sends numeric millis (``timestamp`` is a long field — see
+    realtime_server._time_range_query); legacy callers may still send
+    date-math strings like ``now-60m``. Both must land on the same scale so
+    doc timestamps (ISO-8601) can be compared uniformly.
+    """
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return int(val)
+    if val == "now":
+        return now_ms
+    m = re.match(r"now-(\d+)([smhd])$", val)
+    if m:
+        n, unit = int(m.group(1)), m.group(2)
+        mult = {"s": 1_000, "m": 60_000, "h": 3_600_000, "d": 86_400_000}[unit]
+        return now_ms - n * mult
+    try:
+        dt = datetime.datetime.fromisoformat(val.replace("Z", "+00:00"))
+        return int(dt.timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def _matches(doc: dict, gte_ms: int | None, lte_ms: int | None, keyword: str | None) -> bool:
     """Apply the same bool/must filter semantics as realtime_server."""
-    if range_key and range_key != "all":
-        mins = {"1m": 1, "5m": 5, "15m": 15, "1h": 60, "24h": 1440}.get(range_key, 60)
+    if gte_ms is not None or lte_ms is not None:
         ts = doc.get("timestamp", "")
         if ts:
             try:
                 dt = datetime.datetime.fromisoformat(ts.replace("Z", "+00:00"))
-                if dt < datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=mins):
+                ts_ms = int(dt.timestamp() * 1000)
+                if gte_ms is not None and ts_ms < gte_ms:
+                    return False
+                if lte_ms is not None and ts_ms > lte_ms:
                     return False
             except ValueError:
                 pass
@@ -94,19 +131,26 @@ def _matches(doc: dict, range_key: str | None, keyword: str | None) -> bool:
 @app.post("/{index}/_search")
 async def search(index: str, body: dict):
     size = int(body.get("size", 10))
-    query = (body.get("query") or {}).get("bool", {})
-    must = query.get("must") or []
-    range_key = "all"
+    raw_query = body.get("query") or {}
+    if "bool" in raw_query:
+        must = raw_query["bool"].get("must") or []
+    elif "range" in raw_query:
+        # get_trend sends the range query at top level, not under bool.must
+        must = [raw_query]
+    else:
+        must = []
+    now_ms = int(datetime.datetime.now(datetime.timezone.utc).timestamp() * 1000)
+    gte_ms = lte_ms = None
     keyword = None
     for m in must:
         if isinstance(m, dict) and "range" in m:
-            gte = m["range"].get("timestamp", {}).get("gte", "")
-            if gte.startswith("now-"):
-                range_key = gte[4:].rstrip("m") + "m"
+            rng = m["range"].get("timestamp", {})
+            gte_ms = _range_bound_ms(rng.get("gte"), now_ms)
+            lte_ms = _range_bound_ms(rng.get("lte"), now_ms)
         elif isinstance(m, dict) and "match" in m:
             keyword = m["match"].get("body", "")
 
-    docs = [d for d in DOCS if _matches(d, range_key, keyword)]
+    docs = [d for d in DOCS if _matches(d, gte_ms, lte_ms, keyword)]
     docs.sort(key=lambda d: d.get("timestamp", ""), reverse=True)
 
     aggs = body.get("aggs") or {}
@@ -205,8 +249,51 @@ async def analyze(payload: Request):
         return {"text": t, "lang": "vi" if lang == "VIETNAMESE" else "en",
                 "label": label, "score": round(score, 3)}
 
+    # ===== Reddit branch - auto-detect, khong can API key =====
+    if url:
+        import scripts.analyze_reddit as ar
+        if ar.is_reddit_url(url):
+            try:
+                r = ar.fetch_thread(url)
+            except ar.RedditFetchError as exc:
+                return JSONResponse({"error": str(exc)}, status_code=502)
+            comments = [analyze_text(c["body"]) for c in r["comments"]]
+            comment_rows = []
+            for c, a in zip(r["comments"], comments):
+                label = (a.get("label") or "NEUTRAL").upper()
+                comment_rows.append({
+                    "author": c["author"],
+                    "subreddit": "reddit",
+                    "body": c["body"],
+                    "sentiment_label": label if label in SENTIMENTS else "NEUTRAL",
+                    "sentiment_score": float(a.get("score") or 0.0),
+                    "timestamp": _now(),
+                    "depth": c["depth"],
+                    "score": c["score"],
+                })
+            DOCS.extend(comment_rows)
+            notes = {"subreddit": r["meta"]["subreddit"], "title": r["meta"]["title"],
+                     "fetched": len(r["comments"])}
+            summary = {
+                "positive": sum(1 for d in comment_rows if d["sentiment_label"] == "POSITIVE"),
+                "negative": sum(1 for d in comment_rows if d["sentiment_label"] == "NEGATIVE"),
+                "neutral": sum(1 for d in comment_rows if d["sentiment_label"] == "NEUTRAL"),
+            }
+            return {"video": notes, "analyzed": len(comment_rows),
+                    "total": len(DOCS), "summary": summary}
+    # ===== END Reddit branch =====
+
+    def analyze_text(t: str) -> dict:
+        from nlp.sentiment_service import _analyze as _a
+        from nlp.language_router import detect_language
+        lang = detect_language(t)
+        score, label = _a(t)
+        return {"text": t, "lang": "vi" if lang == "VIETNAMESE" else "en",
+                "label": label, "score": round(score, 3)}
+
     try:
         if url:
+            import scripts.analyze_youtube as ay
             import scripts.analyze_youtube as ay
             vid = ay.video_id_from_url(url)
             if not vid:
@@ -246,6 +333,95 @@ async def analyze(payload: Request):
         "neutral": sum(1 for d in docs if d["sentiment_label"] == "NEUTRAL"),
     }
     return {"video": result["video"], "analyzed": len(docs), "total": len(DOCS), "summary": summary}
+
+
+@app.post("/api/analyze_reddit_file")
+async def analyze_reddit_file(payload: Request):
+    """Analyze a LOCAL reddit thread JSON file (the shape analyze_reddit.py's
+    fetch_thread() produces: {"meta": {...}, "comments": [{author, body,
+    score, depth, ...}]}) — NO live Reddit/YouTube fetch, NO API key needed.
+
+    Accepts either:
+      - a full thread:  {"meta": {...}, "comments": [...]}
+      - a bare list:    {"comments": [...]}
+    Scores each comment offline with the NLP pipeline, ingests into DOCS
+    (same doc shape as /api/analyze's reddit branch), and returns the same
+    summary shape.
+    """
+    try:
+        raw = await payload.body()
+    except Exception as exc:
+        return JSONResponse({"error": f"Cannot read request body: {exc}"},
+                            status_code=400)
+    if len(raw) > 10 * 1024 * 1024:
+        return JSONResponse({"error": "Request body too large (max 10 MB)"},
+                            status_code=413)
+    try:
+        body = json.loads(raw) if raw else {}
+    except Exception as exc:
+        return JSONResponse({"error": f"Invalid JSON body: {exc}"}, status_code=400)
+
+    thread = body.get("thread") or body.get("meta") or {}
+    comments = body.get("comments")
+    if not isinstance(comments, list):
+        return JSONResponse(
+            {"error": "Provide {\"comments\": [...]} or the full fetch_thread() "
+                      "shape {meta, comments}"},
+            status_code=400,
+        )
+    # Same cap as /api/analyze: default 300, hard ceiling 1000 — a stray
+    # thousands-of-comments file must not slam the NLP pipeline.
+    max_comments = min(int(body.get("max_comments") or 300), 1000)
+    comments = comments[:max_comments]
+
+    def analyze_text(t: str) -> dict:
+        from nlp.sentiment_service import _analyze as _a
+        from nlp.language_router import detect_language
+        lang = detect_language(t)
+        score, label = _a(t)
+        return {"text": t, "lang": "vi" if lang == "VIETNAMESE" else "en",
+                "label": label, "score": round(score, 3)}
+
+    comment_rows = []
+    for c in comments:
+        if not isinstance(c, dict) or not c.get("body"):
+            continue  # skip malformed rows instead of failing the whole file
+        body_text = str(c["body"]).strip()
+        if not body_text:
+            continue  # whitespace-only bodies are not analysable either
+        a = analyze_text(body_text)
+        label = (a.get("label") or "NEUTRAL").upper()
+        # Blank/deleted authors break the dashboard keyword search — normalize
+        # to a placeholder like analyze_reddit.fetch_thread does for deleted.
+        author = str(c.get("author") or "").strip()
+        if not author:
+            author = "u/[deleted]"
+        comment_rows.append({
+            "author": author,
+            "subreddit": "reddit",
+            "body": body_text,
+            "sentiment_label": label if label in SENTIMENTS else "NEUTRAL",
+            "sentiment_score": float(a.get("score") or 0.0),
+            "timestamp": _now(),
+            "depth": int(c.get("depth") or 0),
+            "score": int(c.get("score") or 0),
+        })
+
+    if not comment_rows:
+        return JSONResponse({"error": "No valid comment rows found in file"},
+                            status_code=400)
+
+    DOCS.extend(comment_rows)
+    notes = {"subreddit": thread.get("subreddit") or "reddit",
+             "title": thread.get("title") or "Local reddit file",
+             "fetched": len(comment_rows)}
+    summary = {
+        "positive": sum(1 for d in comment_rows if d["sentiment_label"] == "POSITIVE"),
+        "negative": sum(1 for d in comment_rows if d["sentiment_label"] == "NEGATIVE"),
+        "neutral": sum(1 for d in comment_rows if d["sentiment_label"] == "NEUTRAL"),
+    }
+    return {"video": notes, "analyzed": len(comment_rows),
+            "total": len(DOCS), "summary": summary}
 
 
 @app.post("/ingest_youtube")

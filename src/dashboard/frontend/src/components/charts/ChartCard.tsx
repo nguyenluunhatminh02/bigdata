@@ -9,43 +9,15 @@ interface ChartCardProps {
 }
 
 /**
- * Shared card shell for every chart panel. Consistent surface, radius and
- * header so the dashboard reads as one system.
+ * Flat panel shell for every chart. Visual chrome (surface, border, radius,
+ * header) comes from the `.chart-card` CSS class — one system, no inline
+ * overrides. `style` only adjusts layout extras (height, min-height…).
  */
 export default function ChartCard({ title, subtitle, children, style }: ChartCardProps) {
-  const t = tokens.colors;
   return (
-    <div
-      className="chart-card"
-      style={{
-        background: t.surface.panel,
-        border: `1px solid ${t.surface.cardBorder}`,
-        borderRadius: tokens.layout.cardRadius,
-        padding: tokens.layout.cardPadding,
-        display: 'flex',
-        flexDirection: 'column',
-        ...style,
-      }}
-    >
-      <div style={{ marginBottom: 12 }}>
-        <h3
-          style={{
-            fontSize: tokens.font.size.title,
-            fontWeight: tokens.font.weight.title,
-            color: t.text.ink,
-            textTransform: 'uppercase',
-            letterSpacing: 1,
-            margin: 0,
-          }}
-        >
-          {title}
-        </h3>
-        {subtitle && (
-          <div style={{ fontSize: tokens.font.size.caption, color: t.text.muted, marginTop: 2 }}>
-            {subtitle}
-          </div>
-        )}
-      </div>
+    <div className="chart-card" style={style}>
+      <h3>{title}</h3>
+      {subtitle && <div className="chart-subtitle">{subtitle}</div>}
       {children}
     </div>
   );

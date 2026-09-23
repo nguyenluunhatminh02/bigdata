@@ -26,25 +26,27 @@ OTHER = "OTHER"
 # fastText lid.176 model location (downloaded at build time).
 _LID_PATH = os.getenv("FASTTEXT_LID_PATH", "nlp/models/lid.176.bin")
 
-_ft = None  # fasttext model singleton (lazy)
 
-
+@lru_cache(maxsize=1)
 def _load_fasttext():
-    """Load the fastText language-identification model once (lazy)."""
-    global _ft
-    if _ft is not None:
-        return _ft
+    """Load the fastText language-identification model once (lazy).
+
+    ``lru_cache(maxsize=1)`` gives the same once-per-process semantics as the
+    previous module-global but is thread-safe: concurrent callers that miss the
+    cache may each run the loader body, but all end with the same cached
+    result and later calls hit the cache.
+    """
     if not os.path.exists(_LID_PATH):
         logger.warning("fastText lid.176 not found at %s — using heuristic", _LID_PATH)
         return None
     try:
         import fasttext
-        _ft = fasttext.load_model(_LID_PATH)
+        model = fasttext.load_model(_LID_PATH)
         logger.info("fastText lid.176 loaded (%d bytes)", os.path.getsize(_LID_PATH))
+        return model
     except Exception as exc:  # ImportError or corrupt model
         logger.warning("fastText load failed (%s) — using heuristic", exc)
-        _ft = None
-    return _ft
+        return None
 
 
 # Very common Vietnamese words — used to catch teencode/no-diacritic VN text

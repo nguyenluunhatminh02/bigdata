@@ -62,4 +62,9 @@ youtube_report.html
 *.png
 
 # Kafka security (P0) — JAAS + generated certs (dev)
+# NEVER force-add kafka-ssl/ — contains dev credentials
 kafka-ssl/
+
+# Scratch / transient
+thread.json
+.env.bak*

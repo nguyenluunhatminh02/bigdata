@@ -14,6 +14,12 @@ export interface Comment {
   sentiment_score: number;
   timestamp: string;
   subreddit?: string;
+  /** Reddit nesting depth (0 = top-level). Optional — YouTube ingest has none. */
+  depth?: number;
+  /** Author-provided score (Reddit upvotes). Optional. */
+  score?: number;
+  /** Source thread/URL when the comment came from an analyzer run. */
+  source?: string;
 }
 
 export type SentimentLabel = 'POSITIVE' | 'NEGATIVE' | 'NEUTRAL';

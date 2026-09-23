@@ -2,14 +2,20 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { WSMessage } from '../types';
 import { initAuth } from '../auth';
 
-const RECONNECT_DELAY = 2000;
+// Exponential reconnect backoff: 2s → 4s → 8s → … capped at 30s. Reset to the
+// start on a successful open so a single blip recovers fast but a prolonged
+// outage stops hammering the server.
+const BASE_RECONNECT_MS = 2000;
+const MAX_RECONNECT_MS = 30_000;
 
 interface UseWebSocketReturn {
   data: WSMessage | null;
   isConnected: boolean;
   error: string | null;
   sendMessage: (msg: string) => void;
-  onMessage: (cb: (raw: string) => void) => void;
+  /** Register a raw-frame listener. Multiple listeners compose — earlier
+   *  versions allowed only one; crawl + data consumers both need the feed. */
+  onMessage: (cb: (raw: string) => void) => () => void;
 }
 
 /**
@@ -18,14 +24,21 @@ interface UseWebSocketReturn {
  * (/api/token) and the token is re-requested whenever the server can't
  * authorize the connection (restart), then the socket reconnects.
  */
-export function useWebSocket(url: string): UseWebSocketReturn {
+export function useWebSocket(): UseWebSocketReturn {
   const [data, setData] = useState<WSMessage | null>(null);
   const [isConnected, setIsConnected] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimer = useRef<ReturnType<typeof setTimeout>>();
-  const onMessageCb = useRef<((raw: string) => void) | null>(null);
+  const onMessageCbs = useRef<Set<(raw: string) => void>>(new Set());
   const closed = useRef(false);
+  const backoffRef = useRef<number>(BASE_RECONNECT_MS);
+
+  const scheduleReconnect = useCallback(() => {
+    const delay = backoffRef.current;
+    backoffRef.current = Math.min(backoffRef.current * 2, MAX_RECONNECT_MS);
+    reconnectTimer.current = setTimeout(connect, delay);
+  }, []);
 
   const connect = useCallback(async () => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
@@ -35,9 +48,16 @@ export function useWebSocket(url: string): UseWebSocketReturn {
     if (auth === null) {
       // Auth not ready (e.g. fail-closed deployment): retry later.
       setError('Authentication not available');
-      reconnectTimer.current = setTimeout(connect, RECONNECT_DELAY);
+      scheduleReconnect();
       return;
     }
+
+    // Protocol-aware URL: wss:// when the page itself is https, else ws://.
+    // Port defaults to 8008 (dev) or 443 under wss unless VITE_WS_PORT is set.
+    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
+    const defaultPort = proto === 'wss' ? 443 : 8008;
+    const port = import.meta.env.VITE_WS_PORT || defaultPort;
+    const wsUrl = `${proto}://${window.location.hostname}:${port}`;
 
     // The browser can't set ws:// headers, so the token rides the
     // Sec-WebSocket-Protocol handshake ("dashboard-auth.<rng>"). It never
@@ -46,7 +66,7 @@ export function useWebSocket(url: string): UseWebSocketReturn {
     // connection without the negotiated subprotocol is refused at the
     // handshake (fail-closed when auth is on).
     const token = auth.replace('Bearer ', '');
-    const ws = new WebSocket(url, [`dashboard-auth.${token}`]);
+    const ws = new WebSocket(wsUrl, [`dashboard-auth.${token}`]);
     wsRef.current = ws;
 
     ws.onopen = () => {
@@ -59,16 +79,24 @@ export function useWebSocket(url: string): UseWebSocketReturn {
       }
       setIsConnected(true);
       setError(null);
+      // Connected — reset the backoff so the next blip recovers fast.
+      backoffRef.current = BASE_RECONNECT_MS;
     };
 
     ws.onmessage = (event) => {
       const raw = event.data as string;
-      if (onMessageCb.current) onMessageCb.current(raw);
+      onMessageCbs.current.forEach((cb) => {
+        try {
+          cb(raw);
+        } catch (e) {
+          console.error('WebSocket listener error:', e);
+        }
+      });
       try {
         const parsed = JSON.parse(raw);
         // Only dashboard broadcast messages (no type field, or a stats field)
-        // update the dashboard data; chat/control messages are handled by
-        // the chat callback.
+        // update the dashboard data; crawl/control messages are handled by
+        // their own listeners.
         if (!parsed.type || parsed.stats) {
           setData(parsed as WSMessage);
         }
@@ -81,7 +109,7 @@ export function useWebSocket(url: string): UseWebSocketReturn {
       setIsConnected(false);
       wsRef.current = null;
       if (!closed.current) {
-        reconnectTimer.current = setTimeout(connect, RECONNECT_DELAY);
+        scheduleReconnect();
       }
     };
 
@@ -89,7 +117,7 @@ export function useWebSocket(url: string): UseWebSocketReturn {
       setError('WebSocket connection error');
       ws.close();
     };
-  }, [url]);
+  }, [scheduleReconnect]);
 
   useEffect(() => {
     closed.current = false;
@@ -102,7 +130,10 @@ export function useWebSocket(url: string): UseWebSocketReturn {
   }, [connect]);
 
   const onMessage = useCallback((cb: (raw: string) => void) => {
-    onMessageCb.current = cb;
+    onMessageCbs.current.add(cb);
+    return () => {
+      onMessageCbs.current.delete(cb);
+    };
   }, []);
 
   const sendMessage = useCallback((msg: string) => {

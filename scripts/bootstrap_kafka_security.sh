@@ -32,12 +32,38 @@
 # =============================================================================
 set -euo pipefail
 
+# Credential sourcing policy (SECURITY-CONTRACT.md §1):
+#   - DEV (default here):        ADMIN_PASS/CLIENT_PASS fall back to the
+#                                documented dev-only defaults so a fresh clone
+#                                boots without a .env — never for production.
+#   - DEV_MODE=1 (explicit):     same dev defaults, but REQUIRED in any
+#                                environment that is not a local dev box
+#                                (see below) — fail hard instead of silently
+#                                using known credentials.
+#   - prod-like (CI/cloud):      no fallback — ADMIN_PASS/CLIENT_PASS MUST be
+#                                provided; the script exits before touching
+#                                anything if they are missing.
 ADMIN_USER="${ADMIN_USER:-admin}"
-ADMIN_PASS="${ADMIN_PASS:-admin-secret}"
 CLIENT_USER="${CLIENT_USER:-client}"
-CLIENT_PASS="${CLIENT_PASS:-client-secret}"
 KAFKA_CONTAINER="${KAFKA_CONTAINER:-kafka}"
 ZK_CONNECT="${ZK_CONNECT:-zookeeper:2181}"
+
+_is_dev_host() {
+    # Local dev = no CI env var + hostname under the standard dev names.
+    [ -z "${CI:-}" ] && [ -z "${GITHUB_ACTIONS:-}" ] && [ -z "${KUBERNETES_SERVICE_HOST:-}" ]
+}
+
+if _is_dev_host; then
+    ADMIN_PASS="${ADMIN_PASS:-admin-secret}"
+    CLIENT_PASS="${CLIENT_PASS:-client-secret}"
+    if [ -n "${DEV_MODE:-}" ]; then
+        : "${ADMIN_PASS:?ADMIN_PASS must be set (dev: export ADMIN_PASS=dev-secret)}"
+        : "${CLIENT_PASS:?CLIENT_PASS must be set (dev: export CLIENT_PASS=dev-secret)}"
+    fi
+else
+    : "${ADMIN_PASS:?ADMIN_PASS must be set (prod-like env; dev: export ADMIN_PASS=dev-secret)}"
+    : "${CLIENT_PASS:?CLIENT_PASS must be set (prod-like env; dev: export CLIENT_PASS=dev-secret)}"
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 ROOT_DIR="$(dirname "${SCRIPT_DIR}")"

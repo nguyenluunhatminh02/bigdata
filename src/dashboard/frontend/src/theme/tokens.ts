@@ -6,7 +6,6 @@
 export const tokens = {
   colors: {
     surface: {
-      pageBackground: '#0f172a',
       panel: '#1e293b',
       cardBorder: '#334155',
       gridline: '#334155',
@@ -16,7 +15,6 @@ export const tokens = {
       secondary: '#cbd5e1',
       muted: '#94a3b8',
       axisTick: '#94a3b8',
-      axisTitle: '#cbd5e1',
     },
     // Sentiment palette — teal-leaning positive keeps the blue channel for
     // deuteranopes while staying conventional (green=good, red=bad).
@@ -34,17 +32,10 @@ export const tokens = {
     },
     scoreFallback: '#64748b',
     accents: {
-      brand: '#7c5cff',
-      brandBright: '#818cf8',
       anomaly: '#fa4d56',
-      warning: '#fbbf24',
       info: '#38bdf8',
     },
-    areaGradients: {
-      positive: ['rgba(45,212,160,0.22)', 'rgba(45,212,160,0.02)'],
-      negative: ['rgba(248,113,113,0.22)', 'rgba(248,113,113,0.02)'],
-      neutral: ['rgba(148,163,184,0.14)', 'rgba(148,163,184,0.02)'],
-    },
+    // Tooltip chrome — ChartCard's shared tooltip style reads these directly.
     tooltip: {
       background: '#1e293b',
       border: '1px solid #334155',
@@ -52,20 +43,18 @@ export const tokens = {
       color: '#f1f5f9',
       shadow: '0 4px 12px rgba(0,0,0,0.35)',
     },
+    // Live-chart interaction ring (chart cursor / active dot).
     focus: {
-      glow: 'rgba(124,92,255,0.35)',
       ring: '#818cf8',
     },
   },
 
   font: {
-    family: "'Inter', 'Roboto', ui-sans-serif, system-ui, sans-serif",
     // Numbers align in columns both in charts and KPI values.
     numbers: "'Inter', 'Roboto', ui-sans-serif, system-ui, 'SFMono-Regular', 'Menlo', 'Consolas', monospace",
     numericVariant: 'tabular-nums',
     size: {
       kpiValue: 28,
-      title: 14,
       body: 13,
       axisTick: 11,
       legend: 12,
@@ -74,19 +63,13 @@ export const tokens = {
     },
     weight: {
       kpiValue: 700,
-      title: 600,
     },
   },
 
+  // Chart canvas sizing — grid/card chrome lives in App.css (hairline system).
   layout: {
-    gap: 16,
-    cardPadding: 16,
-    cardRadius: 12,
-    cardBorderPx: 1,
     chartHeight: 260,
     trendChartHeight: 280,
-    kpiGrid: 'repeat(5, 1fr)',
-    chartsGrid: 'repeat(3, 1fr)',
   },
 } as const;
 

@@ -68,6 +68,16 @@ jobs:
           # Baseline-only report (does not fail the job):
           ruff check src/ --output-format=concise || true
 
+      - name: Pre-deploy secret placeholder check
+        run: |
+          # Compose is the deploy path (local + domain); k8s/helm trees are
+          # retired. Hard-coded secrets must never ship in tracked config.
+          if grep -rn "REPLACE_ME" docker-compose*.yml .env.example 2>/dev/null; then
+            echo "::error::REPLACE_ME placeholder found in deploy config — secrets must not be committed." >&2
+            exit 1
+          fi
+          echo "Secret placeholder check passed."
+
       - name: MyPy type check (new errors fail)
         run: |
           pip install mypy

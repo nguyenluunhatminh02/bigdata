@@ -22,9 +22,17 @@ set -euo pipefail
 ES_HOST="${ES_HOST:-localhost}"
 ES_PORT="${ES_PORT:-9200}"
 ES_URL="http://${ES_HOST}:${ES_PORT}"
-ES_INDEX="reddit_sentiment_index"
-SPARK_CONTAINER="spark-master"
-WORKER_CONTAINER="spark-worker"
+ES_INDEX="${ES_INDEX:-reddit_sentiment_index}"
+ES_USERNAME="${ES_USERNAME:-}"
+ES_PASSWORD="${ES_PASSWORD:-}"
+# ES auth (compose defaults ES_AUTH=true — without credentials every curl 401s
+# and the demo reports "ES not healthy" on a healthy stack).
+ES_CURL_AUTH=()
+if [[ -n "$ES_USERNAME" ]]; then
+    ES_CURL_AUTH=(--user "${ES_USERNAME}:${ES_PASSWORD}")
+fi
+SPARK_CONTAINER="${SPARK_CONTAINER:-spark-master}"
+WORKER_CONTAINER="${WORKER_CONTAINER:-spark-worker}"
 PRODUCER_INTERVAL=0.3       # Fast producer to build buffer quickly
 FAILOVER_DURATION=20        # Seconds Spark is down
 MONITOR_INTERVAL=2          # Seconds between ES count checks
@@ -47,7 +55,7 @@ warn()    { echo -e "${YELLOW}  ⚠️  $1${NC}" | tee -a "$REPORT_FILE"; }
 error()   { echo -e "${RED}  ❌ $1${NC}" | tee -a "$REPORT_FILE"; }
 
 get_es_count() {
-    curl -sf "${ES_URL}/${ES_INDEX}/_count" 2>/dev/null | grep -o '"count":[0-9]*' | cut -d: -f2 || echo "0"
+    curl -sf "${ES_CURL_AUTH[@]}" "${ES_URL}/${ES_INDEX}/_count" 2>/dev/null | grep -o '"count":[0-9]*' | cut -d: -f2 || echo "0"
 }
 
 # =============================================================================
@@ -91,7 +99,7 @@ for svc in kafka elasticsearch; do
 done
 
 # Check ES is healthy
-ES_CLUSTER=$(curl -sf "${ES_URL}/_cluster/health" 2>/dev/null | grep -o '"status":"[^"]*"' | cut -d'"' -f4 || echo "unknown")
+ES_CLUSTER=$(curl -sf "${ES_CURL_AUTH[@]}" "${ES_URL}/_cluster/health" 2>/dev/null | grep -o '"status":"[^"]*"' | cut -d'"' -f4 || echo "unknown")
 if [[ "$ES_CLUSTER" == "green" || "$ES_CLUSTER" == "yellow" ]]; then
     success "Elasticsearch cluster: $ES_CLUSTER"
 else
@@ -115,6 +123,10 @@ log "Kafka will buffer messages even if Spark is not consuming"
 python src/producers/simulated_producer.py &
 PRODUCER_PID=$!
 log "Producer PID: $PRODUCER_PID"
+
+# Ensure the producer is torn down even if the demo is interrupted
+# (Ctrl+C / SIGTERM) — otherwise a stray producer keeps writing to Kafka.
+trap 'kill "$PRODUCER_PID" 2>/dev/null; wait "$PRODUCER_PID" 2>/dev/null || true' EXIT INT TERM
 
 # Wait for producer to warm up
 sleep 5

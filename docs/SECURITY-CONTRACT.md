@@ -1,7 +1,7 @@
 # SECURITY-CONTRACT — Thống nhất & Bắt buộc (2026-08-29)
 
 Hợp đồng duy nhất cho lớp security/data-truth của pipeline. Mọi triển khai (docker-compose,
-k8s, scripts, code) **bắt buộc** tuân theo tài liệu này; nếu một triển khai lệch → đó là bug.
+scripts, code) **bắt buộc** tuân theo tài liệu này; nếu một triển khai lệch → đó là bug.
 
 Nguồn gốc: [docs/VERIFY-REPORT.md](VERIFY-REPORT.md) (deep-research 103-agent, 24 claims
 confirmed). File này là phần "luật", report là phần "bằng chứng".
@@ -60,11 +60,12 @@ confirmed). File này là phần "luật", report là phần "bằng chứng".
    grouping-keys / aggregates / sink-type giữa các restart cùng checkpoint; thay đổi → 
    fresh checkpoint + replay từ Kafka (hoặc validation job trước).
 
-## 4. K8s (nếu dùng)
+## 4. Deploy (docker-compose — k8s/Helm retired 2026-09-19)
 
-1. Mọi secret: Kubernetes Secret `sentiment-secrets` (+ `kafka-secrets`), mount env từ đó.
-2. Không hardcode credentials trong manifest (kể cả comment).
-3. imagePullSecrets/network policy là việc của platform — ngoài contract.
+1. Mọi secret: `.env` của VM (gitignored) + compose `env_file`; không có k8s
+   Secret nữa — transient credentials cũng nằm trong `.env` (file tạm như
+   `.env.kafka` sinh bởi bootstrap script chỉ ở dev host, không commit).
+2. Không hardcode credentials trong compose/script (kể cả comment).
 
 ## 5. Quy tắc tài liệu
 
@@ -109,5 +110,6 @@ confirmed). File này là phần "luật", report là phần "bằng chứng".
 
 ## 6. Bổ sung ghi chú version lớn
 - Kafka 4.0 đã bỏ ZooKeeper (KRaft-only) → roadmap migration riêng (P2, không nằm trong đợt này).
-- Spark 3.4.1 có SPARK-49878 (offset sai âm thầm) chưa fix → validation job + failOnDataLoss
-  mặc định `true` là giảm thiểu chính của chúng ta.
+- Spark 3.3.0 (stack deploy thực tế; VERIFY-REPORT xác minh chống v3.4.1 — re-verify trên
+  3.3.0 khi chạy lại đủ stack) có SPARK-49878 (offset sai âm thầm) chưa fix → validation job và
+  failOnDataLoss mặc định `true` là giảm thiểu chính của chúng ta.

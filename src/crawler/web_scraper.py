@@ -39,7 +39,7 @@ _USER_AGENTS = [
 _ua_index = 0
 
 # ── SSRF guard ──────────────────────────────────────────────────────────────
-# Chat commands ("scrape <url>", "crawl <keyword> N bài") make this module
+# Dashboard commands ("scrape <url>", "crawl <keyword> N bài") make this module
 # fetch arbitrary URLs supplied by dashboard clients, and Google News RSS
 # links get scraped too. Without a host allowlist that is a full SSRF oracle
 # from the published dashboard port into the docker network (ES health,
@@ -78,7 +78,7 @@ def _refresh_url_policy():
     if not hosts:
         logger.warning(
             "CRAWL_ALLOWED_HOSTS is empty → outbound crawling is DISABLED "
-            "(chat 'scrape'/'crawl' commands will refuse every URL)"
+            "('scrape'/'crawl' commands will refuse every URL)"
         )
     elif _URL_POLICY_REFRESHED_AT[1]:
         logger.info(
@@ -274,7 +274,7 @@ def _fetch(url: str, timeout: float) -> str | None:
                 if resp.is_redirect and resp.headers.get("location"):
                     target = resp.headers["location"]
                     if not _url_allowed(target):
-                        reason = _is_blocked_host(urlparse(url).hostname or "")
+                        reason = _is_blocked_host(urlparse(target).hostname or "")
                         logger.warning(
                             "Redirect refused by SSRF policy: %s → %s (%s)",
                             url[:60], target[:80], reason,

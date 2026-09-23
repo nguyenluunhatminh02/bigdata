@@ -1,0 +1,522 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Big Data Sentiment Platform — Architecture Report</title>
+<style>
+:root{
+  --bg:#0b0f1a; --bg2:#0f1524; --panel:#131a2b; --panel2:#182136;
+  --line:#243047; --line2:#2e3d5c;
+  --txt:#dbe4f5; --mut:#8ba0c0; --dim:#5b6f8f;
+  --acc:#37c8ff; --acc2:#7b6cff; --grn:#3ddc97; --yel:#ffd166; --red:#ff6b6b; --org:#ff9f43;
+  --grad:linear-gradient(135deg,#37c8ff,#7b6cff);
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{background:var(--bg);color:var(--txt);font-family:var(--sans);line-height:1.6;font-size:15px}
+.wrap{max-width:1180px;margin:0 auto;padding:0 28px}
+a{color:var(--acc);text-decoration:none}
+a:hover{text-decoration:underline}
+code{font-family:var(--mono);font-size:.88em;background:#0d1424;border:1px solid var(--line);border-radius:5px;padding:1px 6px;color:#9fd8ff}
+pre{font-family:var(--mono);background:#0a101d;border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;font-size:12.5px;line-height:1.55;color:#c7d8f2}
+pre code{background:none;border:none;padding:0;color:inherit}
+/* NAV */
+nav{position:sticky;top:0;z-index:50;background:rgba(11,15,26,.86);backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+nav .wrap{display:flex;align-items:center;gap:18px;height:54px;overflow-x:auto;white-space:nowrap}
+nav .brand{font-weight:700;font-size:13px;letter-spacing:.06em;color:var(--acc);text-transform:uppercase}
+nav a{color:var(--mut);font-size:13px;font-weight:500;padding:4px 2px;border-bottom:2px solid transparent}
+nav a:hover{color:var(--txt);text-decoration:none;border-color:var(--acc)}
+/* HERO */
+.hero{position:relative;padding:70px 0 56px;overflow:hidden;
+  background:radial-gradient(900px 400px at 15% -10%,rgba(55,200,255,.16),transparent 60%),
+             radial-gradient(900px 420px at 90% 10%,rgba(123,108,255,.18),transparent 55%),
+             var(--bg2)}
+.hero .kicker{display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;letter-spacing:.14em;text-transform:uppercase;color:var(--acc);border:1px solid rgba(55,200,255,.35);border-radius:999px;padding:5px 14px;margin-bottom:20px;background:rgba(55,200,255,.07)}
+.hero h1{font-size:42px;line-height:1.15;font-weight:800;letter-spacing:-.02em;margin-bottom:14px;
+  background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent}
+.hero p.sub{font-size:17px;color:var(--mut);max-width:760px;margin-bottom:26px}
+.hero .facts{display:flex;flex-wrap:wrap;gap:10px}
+.hero .fact{font-family:var(--mono);font-size:12.5px;border:1px solid var(--line);background:var(--panel);border-radius:8px;padding:6px 12px;color:var(--txt)}
+.hero .fact b{color:var(--acc)}
+.hero .fact.g b{color:var(--grn)} .hero .fact.y b{color:var(--yel)} .hero .fact.o b{color:var(--org)} .hero .fact.r b{color:var(--red)}
+/* SECTIONS */
+section{padding:52px 0;border-top:1px solid var(--line)}
+.sec-head{display:flex;align-items:center;gap:14px;margin-bottom:10px}
+.sec-num{font-family:var(--mono);font-size:13px;font-weight:700;color:#0b0f1a;background:var(--grad);border-radius:8px;padding:4px 11px}
+h2{font-size:26px;font-weight:750;letter-spacing:-.01em}
+.sec-sub{color:var(--mut);max-width:820px;margin-bottom:26px;font-size:14.5px}
+h3{font-size:18px;font-weight:650;margin:30px 0 12px;color:#eef4ff}
+h4{font-size:15px;font-weight:650;margin:20px 0 8px;color:#cfe3ff}
+p{margin-bottom:12px}
+ul,ol{margin:0 0 14px 22px}
+li{margin-bottom:6px}
+.mut{color:var(--mut)}
+.small{font-size:13px}
+/* CARDS & GRID */
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(400px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(280px,1fr))}
+.g4{grid-template-columns:repeat(auto-fit,minmax(220px,1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+.card h4{margin-top:0}
+.card .ic{font-size:22px;margin-bottom:8px}
+/* TABLES */
+table{width:100%;border-collapse:collapse;font-size:13.5px;margin:12px 0 18px;background:var(--panel);border-radius:12px;overflow:hidden}
+th{text-align:left;font-size:11.5px;text-transform:uppercase;letter-spacing:.08em;color:var(--mut);background:var(--panel2);padding:10px 14px;border-bottom:1px solid var(--line2)}
+td{padding:10px 14px;border-bottom:1px solid var(--line);vertical-align:top}
+tr:last-child td{border-bottom:none}
+td code{white-space:nowrap}
+tr:hover td{background:rgba(55,200,255,.035)}
+/* BADGES / CHIPS */
+.chip{display:inline-block;font-size:11px;font-weight:600;border-radius:999px;padding:2px 9px;margin:1px 2px;border:1px solid}
+.chip.b{color:var(--acc);border-color:rgba(55,200,255,.4);background:rgba(55,200,255,.08)}
+.chip.g{color:var(--grn);border-color:rgba(61,220,151,.4);background:rgba(61,220,151,.08)}
+.chip.y{color:var(--yel);border-color:rgba(255,209,102,.4);background:rgba(255,209,102,.08)}
+.chip.r{color:var(--red);border-color:rgba(255,107,107,.4);background:rgba(255,107,107,.08)}
+.chip.o{color:var(--org);border-color:rgba(255,159,67,.4);background:rgba(255,159,67,.08)}
+.chip.p{color:#b9a9ff;border-color:rgba(185,169,255,.4);background:rgba(123,108,255,.1)}
+/* FLOW / DIAGRAM */
+.flow{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:26px;overflow-x:auto}
+.frow{display:flex;align-items:stretch;gap:10px;margin-bottom:10px;flex-wrap:nowrap}
+.fcol{display:flex;flex-direction:column;justify-content:center;gap:10px}
+.fbox{border:1px solid var(--line2);border-radius:10px;padding:10px 14px;background:var(--bg2);font-size:12.5px;min-width:120px;text-align:center}
+.fbox b{display:block;font-size:13px}
+.fbox .p{font-size:10.5px;color:var(--dim);font-family:var(--mono)}
+.fbox.core{border-color:rgba(55,200,255,.5);background:rgba(55,200,255,.06)}
+.fbox.hot{border-color:rgba(255,159,67,.5);background:rgba(255,159,67,.06)}
+.fbox.cold{border-color:rgba(123,108,255,.5);background:rgba(123,108,255,.06)}
+.fbox.mon{border-color:rgba(61,220,151,.5);background:rgba(61,220,151,.06)}
+.fbox.warn{border-color:rgba(255,209,102,.5);background:rgba(255,209,102,.06)}
+.fbox.app{border-color:rgba(185,169,255,.5);background:rgba(185,169,255,.06)}
+.farrow{display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--dim);font-size:10px;letter-spacing:.05em;gap:2px;padding:0 4px}
+.farrow::after{content:"▼";font-size:11px;color:var(--acc)}
+.farrow.r::after{content:"►"}
+.group-badge{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.12em;color:var(--dim);margin:14px 0 6px}
+/* CALLOUTS */
+.callout{border-left:3px solid var(--acc);background:var(--panel);border-radius:0 12px 12px 0;padding:14px 18px;margin:16px 0}
+.callout.warn{border-color:var(--yel)} .callout.red{border-color:var(--red)} .callout.grn{border-color:var(--grn)}
+.callout b.t{display:block;font-size:12px;letter-spacing:.1em;text-transform:uppercase;color:var(--acc);margin-bottom:4px}
+.callout.warn b.t{color:var(--yel)} .callout.red b.t{color:var(--red)} .callout.grn b.t{color:var(--grn)}
+/* TOC */
+.toc{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:22px 26px;margin-bottom:6px}
+.toc a{display:block;padding:5px 0;color:var(--mut);font-size:14px}
+.toc a:hover{color:var(--acc);text-decoration:none}
+.toc .n{font-family:var(--mono);color:var(--acc);font-weight:700;margin-right:8px}
+.kv{display:grid;grid-template-columns:190px 1fr;gap:4px 14px;font-size:13.5px;margin:8px 0 14px}
+.kv dt{color:var(--mut);font-family:var(--mono);font-size:12.5px}
+.kv dd{margin-bottom:4px}
+footer{border-top:1px solid var(--line);padding:34px 0 60px;color:var(--dim);font-size:13px}
+@media(max-width:720px){.hero h1{font-size:30px}.g2{grid-template-columns:1fr}.wrap{padding:0 18px}.kv{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<nav><div class="wrap">
+  <span class="brand">Sentiment Platform</span>
+  <a href="#overview">Overview</a><a href="#data-flow">Data Flow</a><a href="#tech">Tech Stack</a>
+  <a href="#services">Services</a><a href="#security">Security</a><a href="#monitoring">Monitoring</a>
+  <a href="#deploy">Deploy</a><a href="#ports">Ports</a>
+</div></nav>
+
+<div class="hero"><div class="wrap">
+  <span class="kicker">Architecture Documentation Report</span>
+  <h1>Big Data Sentiment Analysis Platform</h1>
+  <p class="sub">Real-time multi-language sentiment analysis built on the <b>Lambda Architecture</b> — streaming speed layer processing 10K msg/sec while a batch layer provides reprocessing and ML training. Vietnamese + English NLP, WebSocket-pushed live dashboard, and automated anomaly alerting — all on a single VM via Docker Compose.</p>
+  <div class="facts">
+    <span class="fact">Python <b>3.10+</b></span>
+    <span class="fact">Spark <b>3.3.0</b></span>
+    <span class="fact">Kafka <b>7.3.0</b></span>
+    <span class="fact">Elasticsearch <b>8.12.0</b></span>
+    <span class="fact g">18 services</span>
+    <span class="fact y">400+ test cases</span>
+    <span class="fact o">48% coverage</span>
+    <span class="fact r">2 security profiles</span>
+  </div>
+</div></div>
+
+<section id="overview"><div class="wrap">
+<div class="sec-head"><span class="sec-num">01</span><h2>Overview — Lambda Architecture</h2></div>
+<p class="sec-sub">The platform implements Lambda Architecture in Docker Compose: a <b>speed layer</b> (Spark Structured Streaming on micro-batches) computes real-time sentiment; a <b>batch layer</b> (HDFS + Spark batch jobs) stores raw Parquet for reprocessing and ML training; a <b>serving layer</b> (Elasticsearch, WebSocket dashboard, Kibana) exposes results.</p>
+
+<div class="toc">
+  <a href="#overview"><span class="n">01</span>Overview — Lambda Architecture</a>
+  <a href="#data-flow"><span class="n">02</span>End-to-End Data Flow</a>
+  <a href="#tech"><span class="n">03</span>Technology Stack &amp; Rationale</a>
+  <a href="#services"><span class="n">04</span>Service Catalog (18 services)</a>
+  <a href="#security"><span class="n">05</span>Security: Kafka SCRAM &amp; Elasticsearch xpack</a>
+  <a href="#monitoring"><span class="n">06</span>Monitoring &amp; Alerting</a>
+  <a href="#deploy"><span class="n">07</span>Deployment Model &amp; Profiles</a>
+  <a href="#ports"><span class="n">08</span>Ports, Volumes &amp; Networks</a>
+</div>
+
+<div class="flow" style="margin-top:20px">
+  <div class="group-badge">Ingest</div>
+  <div class="frow">
+    <div class="fbox"><b>Data Sources</b><span class="p">Sentiment140 / Reddit / YouTube / NewsAPI / HN / RSS / DataBot</span></div>
+    <div class="farrow r"></div>
+    <div class="fbox core"><b>Producers</b><span class="p">src/producers/ · 7 producers</span></div>
+    <div class="farrow r"></div>
+    <div class="fbox warn"><b>Kafka Broker</b><span class="p">topic: social-media-topic · SCRAM-SHA-512</span></div>
+  </div>
+  <div class="group-badge">Speed Layer (Streaming)</div>
+  <div class="frow">
+    <div class="fbox core"><b>Spark Structured Streaming</b><span class="p">5s micro-batches · spark-master + worker</span></div>
+    <div class="farrow r"></div>
+    <div class="fbox app"><b>NLP Microservice</b><span class="p">FastAPI :8000 · VADER / PhoBERT / XLM-R</span></div>
+    <div class="farrow r"></div>
+    <div class="fbox hot"><b>Elasticsearch</b><span class="p">reddit_sentiment_index · hot storage</span></div>
+  </div>
+  <div class="group-badge">Batch Layer (Cold)</div>
+  <div class="frow">
+    <div class="fbox core"><b>Spark Batch Jobs</b><span class="p">batch_analysis.py · ml_train_pipeline.py</span></div>
+    <div class="farrow r"></div>
+    <div class="fbox cold"><b>HDFS</b><span class="p">hdfs://namenode:9000/user/hadoop · Parquet</span></div>
+  </div>
+  <div class="group-badge">Serving &amp; Monitoring</div>
+  <div class="frow">
+    <div class="fbox app"><b>Dashboard</b><span class="p">:8008 · WS push 2s · React</span></div>
+    <div class="fbox app"><b>Kibana</b><span class="p">:5601</span></div>
+    <div class="fbox app"><b>Alerting</b><span class="p">:9101 · webhook</span></div>
+    <div class="fbox mon"><b>Prometheus + Grafana</b><span class="p">:9090 / :3000</span></div>
+  </div>
+</div>
+
+<div class="grid g3" style="margin-top:22px">
+  <div class="card"><div class="ic">⚡</div><h4>Speed Layer</h4><p class="small">Spark Structured Streaming consumes <code>social-media-topic</code> in 5-second micro-batches, enriches each record with sentiment via the NLP service, and upserts results to Elasticsearch. WebSocket pushes updates to browsers every 2s with zero polling.</p></div>
+  <div class="card"><div class="ic">🏔️</div><h4>Batch Layer</h4><p class="small">Raw events land as Parquet on HDFS (hadoop_namenode / hadoop_datanode volumes). <code>batch_analysis.py</code> computes daily aggregates; <code>ml_train_pipeline.py</code> trains logistic-regression models for production scoring.</p></div>
+  <div class="card"><div class="ic">🖥️</div><h4>Serving Layer</h4><p class="small">Elasticsearch is the hot store for sub-second aggregation and full-text search. Consumers: the Python asyncio WebSocket + REST server (:8008), Kibana (:5601), and the alerting daemon (:9101).</p></div>
+</div>
+</div></section>
+
+<section id="data-flow"><div class="wrap">
+<div class="sec-head"><span class="sec-num">02</span><h2>End-to-End Data Flow</h2></div>
+<p class="sec-sub">Trace a single Reddit comment from ingestion to the browser chart — and how the batch path diverges for cold storage.</p>
+<ol>
+<li><b>Producers push to Kafka</b> — Seven producer types (<code>simulated_producer.py</code>, <code>reddit_producer.py</code> (PRAW/OAuth2), <code>youtube_producer.py</code> (Data API v3, 30s poll), <code>newsapi_producer.py</code> (60s poll), <code>hackernews_producer.py</code> (60s poll), <code>rss_producer.py</code> (180s poll), <code>data_bot.py</code>) all write to the unified topic <code>social-media-topic</code> using the shared <code>base_producer.py</code> factory (logging + graceful shutdown built in). All producers authenticate to Kafka via <b>SCRAM-SHA-512</b> (env: <code>KAFKA_SASL_USERNAME</code>/<code>KAFKA_SASL_PASSWORD</code>).</li>
+<li><b>Spark consumes and enriches</b> — <code>spark_processor.py</code> (launched by <code>docker/submit/entrypoint.sh</code> via <code>spark-submit --master spark://spark-master:7077 --deploy-mode client</code>) reads the topic with <code>spark-sql-kafka-0-10_2.12:3.3.0</code>, cleans text (<code>nlp/preprocess.py</code>, Unicode-safe), and calls the NLP microservice in batches of 100 (<code>NLP_BATCH_SIZE=100</code>) for sentiment scoring.</li>
+<li><b>NLP scoring</b> — <code>sentiment-service</code> (FastAPI, :8000) routes by language: <b>Vietnamese → PhoBERT</b> (fine-tuned, transformers) or underthesea fallback; <b>English → XLM-R ONNX</b> or VADER fallback; <code>language_router.py</code> detects VN/EN. Returns normalized sentiment score</li>
+<li><b>Dual sink</b> — Speed path upserts scored records to <code>elasticsearch:9200/reddit_sentiment_index</code> via <code>elasticsearch-spark-30_2.12:8.12.0</code>. Failures go to <b>DLQ</b> (<code>dead-letter-queue</code> topic). Batch path writes raw Parquet to <code>hdfs://namenode:9000/user/hadoop/reddit_data</code> with checkpoints at <code>/user/hadoop/checkpoints</code>; daily aggregates from HDFS feed back into ES.</li>
+<li><b>Serving</b> — <code>realtime_server.py</code> queries ES via REST, pushes score updates over WebSocket to the React frontend every 2s (<code>WS_PORT=8008</code>). REST API exposes aggregated stats; the alerting daemon polls ES every 60s over a 900s window and fires webhooks when negative-sentiment share exceeds 30%.</li>
+<li><b>Monitoring</b> — Every service exposes Prometheus metrics; Prometheus scrapes at 15-30s intervals, Grafana visualizes, AlertManager routes critical alerts in ~10s.</li>
+</ol>
+
+<div class="callout grn"><b class="t">Throughput (verified figures)</b>
+Kafka producer ~15,000 msg/sec · Spark streaming ~10,000 msg/sec at ~500ms micro-batch latency · FastAPI NLP ~500 req/sec at ~10ms/req · ES bulk ingestion &lt;1s producer-to-dashboard · Dashboard refresh 2s via WebSocket push.
+</div>
+
+<h3>Producer Catalog</h3>
+<table>
+<tr><th>Producer</th><th>Source</th><th>Auth</th><th>Cadence</th></tr>
+<tr><td><code>simulated_producer.py</code></td><td>Sentiment140 CSV</td><td>None</td><td>Default 2 msg/s (configurable)</td></tr>
+<tr><td><code>reddit_producer.py</code></td><td>PRAW API</td><td>OAuth2</td><td>Real-time stream</td></tr>
+<tr><td><code>youtube_producer.py</code></td><td>Data API v3</td><td>API key</td><td>Poll 30s</td></tr>
+<tr><td><code>newsapi_producer.py</code></td><td>NewsAPI.org</td><td>API key</td><td>Poll 60s</td></tr>
+<tr><td><code>hackernews_producer.py</code></td><td>Firebase API</td><td>None</td><td>Poll 60s</td></tr>
+<tr><td><code>rss_producer.py</code></td><td>RSS/Atom</td><td>None</td><td>Poll 180s</td></tr>
+<tr><td><code>data_bot.py</code></td><td>Multi-source</td><td>Mixed</td><td>Continuous</td></tr>
+</table>
+</div></section>
+
+<section id="tech"><div class="wrap">
+<div class="sec-head"><span class="sec-num">03</span><h2>Technology Stack — Role &amp; Benefit</h2></div>
+<p class="sec-sub">Each technology chosen, what it does in this pipeline, the mechanism by which it works here, and why it earns its place.</p>
+
+<div class="grid g2">
+  <div class="card"><h4><span class="chip b">Message Broker</span> Apache Kafka (Confluent 7.3.0)</h4>
+  <p class="small"><b>Purpose:</b> central ingestion bus. All 7 producers write to <code>social-media-topic</code>; Spark consumes it. <b>How:</b> single broker (<code>KAFKA_BROKER_ID=1</code>), listeners <code>SASL_PLAINTEXT://localhost:9092</code> + <code>SASL_PLAINTEXT_INTERNAL://kafka:29092</code>, RF=1, 3 partitions, 168h retention / 1GB segment cap, auto-create topics on. <b>Benefit:</b> decouples producers from consumers, gives replay/reprocessing capability, and industry-standard durability — the platform's "always-on" backbone.</p></div>
+
+  <div class="card"><h4><span class="chip b">Coordination</span> ZooKeeper (cp-zookeeper 7.3.0)</h4>
+  <p class="small"><b>Purpose:</b> Kafka broker coordination / cluster metadata. <b>How:</b> client port 2181, tick 2000ms, 200 max client connections; 4-letter-commands whitelist is injected by overriding the render template (<code>docker/cp-zookeeper.properties.template</code>) because ZK 3.7+ disables them by default. <b>Benefit:</b> proven, boring metadata store for Kafka 7; healthchecked with <code>echo ruok | nc localhost 2181 | grep imok</code>.</p></div>
+
+  <div class="card"><h4><span class="chip b">Stream Processing</span> Apache Spark 3.3.0 (Structured Streaming)</h4>
+  <p class="small"><b>Purpose:</b> speed-layer compute — consume Kafka, batch-enrich with NLP, sink to ES/HDFS. <b>How:</b> standalone cluster (<code>spark-master:7077</code> + 1 worker, 2g executor memory, AQE on, shuffle partitions=20); <code>spark-submit</code> one-shot container (profile <code>submit</code>) runs <code>src/processing/spark_processor.py</code>. <b>Benefit:</b> fault-tolerant, exactly-once-ish semantics, native Kafka + ES connectors, unified streaming/batch API across speed and batch layers.</p></div>
+
+  <div class="card"><h4><span class="chip b">Hot Storage</span> Elasticsearch 8.12.0</h4>
+  <p class="small"><b>Purpose:</b> serving-layer store for sub-second aggregation + full-text search. <b>How:</b> single-node (<code>discovery.type=single-node</code>), xpack security on by default (dev default <code>ES_AUTH=true</code>), 1g/1g JVM heap (<code>ES_JAVA_OPTS=-Xms1g -Xmx1g</code>), memlock unlimited, <code>cluster.max_shards_per_node=2000</code>. <b>Benefit:</b> fast aggregations for the dashboard, Kibana integration, doc-level upserts from Spark.</p></div>
+
+  <div class="card"><h4><span class="chip b">Cold Storage</span> HDFS (Hadoop 3.2.1 / 3.3)</h4>
+  <p class="small"><b>Purpose:</b> batch-layer raw storage as Parquet. <b>How:</b> bde2020 namenode (:9000, <code>CLUSTER_NAME=bigdata_cluster</code>) + datanode (:9864) with <code>hadoop_namenode</code>/<code>hadoop_datanode</code> volumes; Spark writes <code>hdfs://namenode:9000/user/hadoop/reddit_data</code>, checkpoints at <code>/user/hadoop/checkpoints</code>. <b>Benefit:</b> cost-effective durable cold tier + native Spark read/write for daily aggregates and ML training.</p></div>
+
+  <div class="card"><h4><span class="chip b">NLP / AI</span> Multi-Language Sentiment (PhoBERT + XLM-R + VADER)</h4>
+  <p class="small"><b>Purpose:</b> sentiment scoring for Vietnamese and English social text. <b>How:</b> FastAPI service routes by detected language: VN → fine-tuned PhoBERT (transformers) with underthesea fallback; EN → exported ONNX XLM-R with VADER fallback; <code>onnxruntime</code> keeps inference light. <b>Benefit:</b> no training needed for fallbacks (~10ms/inference), production-grade accuracy on VN, ONNX export ready for edge deployment.</p></div>
+
+  <div class="card"><h4><span class="chip b">NLP API</span> FastAPI (Python 3.10)</h4>
+  <p class="small"><b>Purpose:</b> NLP microservice + dashboard server runtime. <b>How:</b> uvicorn serving <code>nlp.sentiment_service:app</code> on :8000 (<code>/health</code>, <code>/metrics</code>); the dashboard uses Python asyncio — no Node runtime needed for the core server. <b>Benefit:</b> async high performance, auto OpenAPI docs, easy containerization, single-language codebase for the app tier.</p></div>
+
+  <div class="card"><h4><span class="chip b">Realtime UI</span> React + TypeScript + Vite + Recharts</h4>
+  <p class="small"><b>Purpose:</b> live dashboard frontend. <b>How:</b> multi-stage Docker build compiles the frontend (Vite), serves it from the Python server; KPI hero + trend/distribution/score/source charts, anomaly ticker, live comment wall — data arrives over WebSocket (<code>realtime_server.py</code>). <b>Benefit:</b> tsc-clean, bundle split to 33.5 kB chunk (586 kB → 33.5 kB via recharts manualChunks), zero polling in browser.</p></div>
+
+  <div class="card"><h4><span class="chip b">Metrics</span> Prometheus 2.51 + Grafana 10.4</h4>
+  <p class="small"><b>Purpose:</b> infrastructure + pipeline observability. <b>How:</b> Prometheus scrapes 10 jobs (15-30s), 7d TSDB retention, <code>--web.enable-lifecycle</code>; Grafana provisions the datasource + <code>bigdata-dashboard.json</code> dashboard at startup. <b>Benefit:</b> de-facto standard pair with a huge exporter ecosystem (cadvisor, node, ES exporter, JMX).</p></div>
+
+  <div class="card"><h4><span class="chip b">Orchestration</span> Docker Compose</h4>
+  <p class="small"><b>Purpose:</b> the entire deployment. <b>How:</b> one <code>docker-compose.yml</code> (18 services) + <code>docker-compose.prod.yml</code> overlay (restart always, replicas:3 spark-worker, json-file logs 10m×3, explicit subnet) + <code>docker-compose.boot.yml</code> (bootstrap variant). <b>Benefit:</b> single-VM production path; k8s/Helm/cloud layers retired 2026-09-19 — lowest operational surface that still delivers the full stack.</p></div>
+
+  <div class="card"><h4><span class="chip b">Alerting</span> AlertManager 0.27 + custom alerting daemon</h4>
+  <p class="small"><b>Purpose:</b> threshold alerts on negative sentiment + pipeline health. <b>How:</b> Prometheus rules → AlertManager route tree (critical: 1h repeat / 10s group_wait; default: 4h repeat) → webhook <code>http://alerting-service:8000/webhook</code>; <code>alerting-service</code> (Python, :9101) independently polls ES every 60s with a 900s window and 30% negative threshold. <b>Benefit:</b> two independent alerting paths (metric-based + ES-data-based) with Slack/PagerDuty receivers ready to uncomment.</p></div>
+</div>
+</div></section>
+
+<section id="services"><div class="wrap">
+<div class="sec-head"><span class="sec-num">04</span><h2>Service Catalog — 18 Containers</h2></div>
+<p class="sec-sub">Every service in <code>docker-compose.yml</code> with image, published ports, memory/CPU limits, healthcheck, and persistence. All containers share the <code>bigdata_net</code> bridge network.</p>
+
+<div class="grid g2">
+  <div class="card"><span class="chip b">Cluster</span><h4>zookeeper</h4>
+  <p class="small"><b>Image:</b> <code>confluentinc/cp-zookeeper:7.3.0</code> · <b>Ports:</b> 2181 (client) · <b>Limits:</b> 512M / 0.5 CPU · <b>Health:</b> <code>ruok</code>→<code>imok</code> every 10s (5 retries, 15s start) · <b>Volumes:</b> read-only properties template override. Coordinates Kafka.</p></div>
+
+  <div class="card"><span class="chip b">Cluster</span><h4>kafka</h4>
+  <p class="small"><b>Image:</b> <code>confluentinc/cp-kafka:7.3.0</code> · <b>Ports:</b> 9092 (loopback SASL) · <b>Limits:</b> 1G / 1 CPU · <b>Health:</b> TCP to ZK 2181 ruok every 30s · <b>Volumes:</b> <code>kafka_data</code> (data), bind <code>kafka_jaas.conf</code> + <code>client_admin.properties</code> (read-only). Full SCRAM details → <a href="#security">section 05</a>.</p></div>
+
+  <div class="card"><span class="chip b">Schema</span><h4>schema-registry</h4>
+  <p class="small"><b>Image:</b> <code>confluentinc/cp-schema-registry:7.3.0</code> · <b>Ports:</b> 8082:8081 · <b>Limits:</b> 512M / 0.5 CPU · <b>Health:</b> HTTP 8081 · <b>Auth:</b> connects to Kafka with SCRAM (<code>ScramLoginModule</code>, user <code>admin</code>). Avro schema: <code>schemas/social_media_message.avsc</code> (<code>USE_AVRO=false</code> by default).</p></div>
+
+  <div class="card"><span class="chip cold">Cold Storage</span><h4>namenode + datanode</h4>
+  <p class="small"><b>Images:</b> <code>bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8</code> / <code>bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8</code> · <b>Ports:</b> 9000 + 9870 / 9864 · <b>Limits:</b> 1G / 1 CPU each · <b>Health:</b> <code>hdfs dfs -ls /</code> and <code>hdfs dfs -df -h /</code> every 30s · <b>Volumes:</b> <code>hadoop_namenode</code>, <code>hadoop_datanode</code>.</p></div>
+
+  <div class="card"><span class="chip core">Speed Layer</span><h4>spark-master + spark-worker</h4>
+  <p class="small"><b>Images:</b> <code>bde2020/spark-master:3.3.0-hadoop3.3</code> / <code>spark-worker:3.3.0-hadoop3.3</code> · <b>Ports:</b> 8080 + 7077 / 8081 · <b>Limits:</b> 2G / 1 CPU · 2560M / 2 CPU · <b>Worker:</b> <code>SPARK_WORKER_MEMORY=2g</code>, 2 cores · <b>Health:</b> curl :8080/:8081 · <b>Prod:</b> 3 worker replicas.</p></div>
+
+  <div class="card"><span class="chip core">One-shot</span><h4>spark-submit <span class="chip y">profile: submit</span></h4>
+  <p class="small"><b>Image:</b> <code>bde2020/spark-submit:3.3.0-hadoop3.3</code> · <b>Command:</b> <code>docker/submit/entrypoint.sh</code> (waits for master ≤30 tries, then <code>exec spark-submit --deploy-mode client</code>, 2g driver/executor, AQE on, shuffle 20) · <b>Volumes:</b> <code>./src</code>, <code>./nlp</code> (ro) · deps: spark-master + kafka + ES + sentiment-service healthy. Runs only on demand: <code>docker compose --profile submit up spark-submit</code>.</p></div>
+
+  <div class="card"><span class="chip hot">Hot Storage</span><h4>elasticsearch</h4>
+  <p class="small"><b>Image:</b> <code>docker.elastic.co/elasticsearch/elasticsearch:8.12.0</code> · <b>Ports:</b> 9200 · <b>Limits:</b> 2G / 2 CPU · <b>Health:</b> <code>/_cluster/health</code> with optional basic auth (30s, 40s start) · <b>Env:</b> single-node, <code>xpack.security.enabled=${ES_AUTH:-true}</code>, <code>-Xms1g -Xmx1g</code> · <b>Volume:</b> <code>elasticsearch_data</code>. Security → <a href="#security">section 05</a>.</p></div>
+
+  <div class="card"><span class="chip hot">Provision</span><h4>es-provision <span class="chip y">profile: provision</span></h4>
+  <p class="small"><b>Image:</b> <code>confluentinc/cp-kafka:7.3.0</code> (bash + curl runtime) · <b>Command:</b> <code>scripts/es_provision_app_user.sh</code> · <b>Creates:</b> the <code>es_app</code> role+user and index mapping (default <code>reddit_sentiment_index</code>, ELASTIC_PASSWORD admin bootstrap) · <b>Usage:</b> <code>docker compose --profile provision up es-provision</code> once after ES is healthy. It is the ONLY provisioner of <code>es_app</code>.</p></div>
+
+  <div class="card"><span class="chip hot">Serving</span><h4>kibana</h4>
+  <p class="small"><b>Image:</b> <code>docker.elastic.co/kibana/kibana:8.12.0</code> · <b>Ports:</b> 5601 · <b>Limits:</b> 1G / 0.5 CPU · <b>Health:</b> <code>/api/status</code> (30s, 60s start) · <b>Auth:</b> <code>ELASTICSEARCH_USERNAME=${ES_USERNAME:-elastic}</code> — in boot: <code>kibana_system</code> user.</p></div>
+
+  <div class="card"><span class="chip mon">Monitoring</span><h4>prometheus</h4>
+  <p class="small"><b>Image:</b> <code>prom/prometheus:v2.51.0</code> · <b>Ports:</b> 9090 · <b>Limits:</b> 512M / 0.5 CPU · <b>Flags:</b> config file, <code>--storage.tsdb.retention.time=7d</code>, <code>--web.enable-lifecycle</code> · <b>Volume:</b> <code>prometheus_data</code> + ro config binds · <b>Health:</b> <code>/-/healthy</code>.</p></div>
+
+  <div class="card"><span class="chip mon">Monitoring</span><h4>elasticsearch-exporter · cadvisor</h4>
+  <p class="small"><b>Images:</b> <code>prometheuscommunity/elasticsearch-exporter:v1.7.0</code>, <code>gcr.io/cadvisor/cadvisor:v0.49.1</code> · <b>Ports:</b> 9114 / 8083:8080 · <b>Limits:</b> 256M / 0.25 CPU each · ES exporter flags <code>--es.all --es.indices</code>; cadvisor mounts <code>/</code>, <code>/var/run</code>, <code>/sys</code>, <code>/var/lib/docker</code> ro.</p></div>
+
+  <div class="card"><span class="chip mon">Monitoring</span><h4>grafana</h4>
+  <p class="small"><b>Image:</b> <code>grafana/grafana:10.4.0</code> · <b>Ports:</b> 3000 · <b>Limits:</b> 512M / 0.5 CPU · <b>Env:</b> <code>GF_SECURITY_ADMIN_USER/PASSWORD</code> (prod fails closed with <code>:?</code> guard), sign-up off, anonymous off · <b>Volumes:</b> <code>grafana_data</code> + provisioning datasource.yml + <code>bigdata-dashboard.json</code> · <b>Health:</b> <code>/api/health</code>.</p></div>
+
+  <div class="card"><span class="chip mon">Alerting</span><h4>alertmanager</h4>
+  <p class="small"><b>Image:</b> <code>prom/alertmanager:v0.27.0</code> · <b>Ports:</b> 9093 · <b>Limits:</b> 256M / 0.25 CPU · <b>Flags:</b> config file, <code>--storage.path=/alertmanager</code>, external URL · <b>Volumes:</b> <code>alertmanager.yml</code> + <code>prometheus_alerts.yml</code> ro, <code>alertmanager_data</code>.</p></div>
+
+  <div class="card"><span class="chip app">App</span><h4>sentiment-service <span class="chip p">build</span></h4>
+  <p class="small"><b>Build:</b> <code>docker/Dockerfile.sentiment</code> (python:3.10-slim) · <b>Ports:</b> 8000 · <b>Limits:</b> 512M / 0.5 CPU · <b>Cmd:</b> <code>uvicorn nlp.sentiment_service:app</code> · <b>Health:</b> <code>/health</code> · Deps: fastapi, uvicorn, onnxruntime, transformers, underthesea, nltk (VADER lexicon downloaded at build), prometheus_client.</p></div>
+
+  <div class="card"><span class="chip app">App</span><h4>alerting-service <span class="chip p">build</span></h4>
+  <p class="small"><b>Build:</b> <code>docker/Dockerfile.alerting</code> · <b>Ports:</b> 9101 (Prometheus metrics) · <b>Limits:</b> 256M / 0.25 CPU · <b>Env:</b> <code>ALERT_WINDOW=900</code>, <code>CHECK_INTERVAL=60</code>, <code>NEG_THRESHOLD_PCT=30</code>, <code>WEBHOOK_URL</code> · <b>Cmd:</b> <code>python -m src.alerting.sentiment_alert</code> — polls ES, fires webhooks on negative spikes.</p></div>
+
+  <div class="card"><span class="chip app">App</span><h4>dashboard <span class="chip p">build</span></h4>
+  <p class="small"><b>Build:</b> <code>docker/Dockerfile.dashboard</code> (multi-stage: node:20-alpine Vite build → python runtime) · <b>Ports:</b> <code>127.0.0.1:8008:8008</code> loopback-only · <b>Limits:</b> 512M / 0.5 CPU · <b>Hardening:</b> <code>user: 1000:1000</code>, <code>cap_drop: ALL</code> · <b>Env:</b> <code>WS_PORT=8008</code>, <code>DASHBOARD_AUTH=on</code> (token), <code>CRAWL_ALLOWED_HOSTS</code> empty (crawl refuses all URLs) · <b>Health:</b> <code>/api/health</code>.</p></div>
+</div>
+
+<div class="callout"><b class="t">Healthcheck design</b>
+Every service declares a healthcheck; <code>depends_on: condition: service_healthy</code> chains startup so Kafka waits for ZK, ES waits for itself, exporters wait for ES, Grafana/AlertManager wait for Prometheus, and one-shots wait for their full dependency set. No <code>waitForTimeout</code>-style blind sleeps anywhere in the stack.
+</div>
+</div></section>
+
+<section id="security"><div class="wrap">
+<div class="sec-head"><span class="sec-num">05</span><h2>Security Model</h2></div>
+<p class="sec-sub">Two independent security envelopes: Kafka SCRAM-SHA-512 authentication + ACLs, and Elasticsearch xpack (fail-closed in production). Mapped from <code>docs/SECURITY-CONTRACT.md</code> (P0 commitments).</p>
+
+<h3>Kafka — SASL/SCRAM end-to-end</h3>
+<div class="grid g2">
+  <div class="card"><h4>Listeners &amp; mechanisms</h4>
+<pre><code>KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: SASL_PLAINTEXT:SASL_PLAINTEXT,
+                                     SASL_PLAINTEXT_INTERNAL:SASL_PLAINTEXT
+KAFKA_ADVERTISED_LISTENERS: SASL_PLAINTEXT://localhost:9092,
+                            SASL_PLAINTEXT_INTERNAL://kafka:29092
+KAFKA_INTER_BROKER_LISTENER_NAME: SASL_PLAINTEXT_INTERNAL
+KAFKA_SASL_ENABLED_MECHANISMS: SCRAM-SHA-512
+KAFKA_SASL_MECHANISM_INTER_BROKER_PROTOCOL: SCRAM-SHA-512
+KAFKA_AUTHORIZER_CLASS_NAME: kafka.security.authorizer.AclAuthorizer
+KAFKA_SUPER_USERS: User:admin</code></pre>
+  <p class="small">Outer listener is loopback-only for clients; internal listener carries broker-to-broker traffic with the same SCRAM mechanism. ACLs are enforced by <code>AclAuthorizer</code>; only <code>admin</code> is superuser.</p></div>
+
+  <div class="card"><h4>JAAS &amp; credentials</h4>
+  <p class="small">Generated by <code>scripts/bootstrap_kafka_security.sh</code> <b>before the first <code>up</code></b> (stage 1) into the <code>kafka-ssl/</code> directory:<br><br>
+  <code>kafka_jaas.conf</code> → <code>/etc/kafka/kafka_jaas.conf</code> (read-only bind, <code>create_host_path: false</code>)<br>
+  <code>client_admin.properties</code> → <code>/etc/kafka/client_admin.properties</code><br><br>
+  Two SCRAM users: <b>admin</b> (superuser) and <b>client</b> (application, default password <code>client-secret</code>, overridable via <code>KAFKA_SASL_USERNAME/PASSWORD</code>). Producers, Spark, Schema Registry, and the dashboard all authenticate as <code>client</code>.</p></div>
+</div>
+
+<div class="callout warn"><b class="t">ZooKeeper SASL quirks — three knobs, all required (verified empirically)</b>
+<ul style="margin:6px 0 0 18px">
+<li><code>ZOOKEEPER_SASL_ENABLED='false'</code> — stops Confluent's preflight <code>cub zk-ready</code> from injecting <code>KAFKA_OPTS</code> into the Java probe (it checks this env var, not <code>zookeeper.sasl.client</code>; otherwise: "No JAAS configuration section named 'Client'" FATAL).</li>
+<li><code>-Dzookeeper.sasl.client=false</code> in <code>KAFKA_OPTS</code> — makes the broker's own ZK client anonymous. The broker-config knob alone is NOT enough: <code>kafka.zookeeper</code> only copies it to the system property when TRUE, while ClientCnxn defaults to <code>System.getProperty("zookeeper.sasl.client","true")</code> and would SASL (DIGEST-MD5 → AUTH_FAILED → startup death) against the anonymous ZK.</li>
+<li><code>KAFKA_ZOOKEEPER_SASL_CLIENT='false'</code> — mirrors the setting in rendered broker properties for tooling that reads broker config.</li>
+</ul>
+ZK itself runs <b>without</b> SASL — SCRAM credentials never leave the Kafka plane; ZK is reachable only inside <code>bigdata_net</code>.</div>
+
+<h3 style="margin-top:26px">Elasticsearch — xpack security, fail-closed in prod</h3>
+<div class="grid g2">
+  <div class="card"><h4>Baseline</h4>
+  <p class="small"><code>xpack.security.enabled=${ES_AUTH:-true}</code> — auth ON by default even in dev compose. Superuser <code>elastic</code> is bootstrapped with <code>ELASTIC_PASSWORD</code>. Healthcheck falls back to an unauthenticated probe when the password is empty.</p></div>
+  <div class="card"><h4>es_app — the only non-superuser identity</h4>
+  <p class="small"><b>Principle (§2 of SECURITY-CONTRACT.md):</b> all clients (spark, dashboard, alerting, kibana) authenticate as <code>es_app</code>, never as <code>elastic</code>. The user is created exclusively by the <code>es-provision</code> one-shot (<code>scripts/es_provision_app_user.sh</code>, profile <code>provision</code>), which also provisions the index mapping for <code>reddit_sentiment_index</code>. Without it the stack 401s / fails closed under ES auth.</p></div>
+</div>
+<table>
+<tr><th>Client</th><th>Identity</th><th>Where configured</th></tr>
+<tr><td>Spark submit</td><td><code>es_app</code> / <code>ES_PASSWORD</code></td><td>env of <code>spark-submit</code> (ES_USERNAME/ES_PASSWORD)</td></tr>
+<tr><td>Dashboard</td><td><code>es_app</code></td><td>env of <code>dashboard</code></td></tr>
+<tr><td>Alerting daemon</td><td><code>es_app</code></td><td>env of <code>alerting-service</code></td></tr>
+<tr><td>Kibana</td><td><code>elastic</code> (base) / <code>kibana_system</code> (boot)</td><td>ELASTICSEARCH_USERNAME</td></tr>
+<tr><td>ES Exporter</td><td>— (no auth in-cluster)</td><td>ES_URI</td></tr>
+</table>
+
+<div class="callout grn"><b class="t">Production fail-closed guards (docker-compose.prod.yml)</b>
+<code>ES_AUTH</code> pinned on: <code>xpack.security.enabled=true</code> + <code>ELASTIC_PASSWORD:?</code>-guard (compose refuses to start unset) · Kibana forced to <code>elastic</code> + <code>:?</code> password · Grafana requires <code>GRAFANA_PASSWORD:?</code> (never the admin/admin dev default) · Dashboard auth <code>DASHBOARD_AUTH=on</code> with <code>DASHBOARD_TOKEN</code> · network <code>bigdata_net</code> pinned to <code>172.20.0.0/16</code> subnet.
+</div>
+
+<h3>Application-layer hardening</h3>
+<ul>
+<li><b>Dashboard container:</b> non-root uid 1000, <code>cap_drop: ALL</code>, published loopback-only (<code>127.0.0.1:8008:8008</code>) — the crawl/scrape endpoint is an SSRF surface constrained by <code>CRAWL_ALLOWED_HOSTS</code> (empty ⇒ all URLs refused).</li>
+<li><b>WS handshake auth:</b> subprotocol token check on WebSocket upgrade (JWT-style bearer; security regression suite 44/44 incl. case-insensitive header regression).</li>
+<li><b>SSRF:</b> DNS-rebinding resolution guard, fail-closed allowlist.</li>
+<li><b>gitleaks + SHA-pinned Actions:</b> secrets scanning in CI; <code>.gitleaks.toml</code> present; GitHub Actions pinned by commit SHA (ci commit 2d6bede).</li>
+<li><b>Bootstrap token rotation:</b> WS subprotocol handshake auth + token rotation flow (commit 2b75ff6).</li>
+</ul>
+</div></section>
+
+<section id="monitoring"><div class="wrap">
+<div class="sec-head"><span class="sec-num">06</span><h2>Monitoring &amp; Alerting</h2></div>
+<p class="sec-sub">Prometheus scrapes the whole pipeline; Grafana visualizes; Prometheus alert rules fire into AlertManager, which routes by severity to webhooks. A second, data-driven alerting daemon watches Elasticsearch directly.</p>
+
+<h3>Prometheus scrape jobs (<code>monitoring/prometheus.yml</code>)</h3>
+<table>
+<tr><th>Job</th><th>Target</th><th>Interval</th><th>What it exposes</th></tr>
+<tr><td><code>prometheus</code></td><td>localhost:9090</td><td>30s</td><td>Self-monitoring</td></tr>
+<tr><td><code>kafka</code></td><td>kafka:7071</td><td>15s</td><td>JMX exporter: broker/topics/consumers</td></tr>
+<tr><td><code>elasticsearch</code></td><td>elasticsearch-exporter:9114</td><td>15s</td><td>Cluster + indices + JVM heap (<code>--es.all --es.indices</code>)</td></tr>
+<tr><td><code>node</code></td><td>node-exporter:9100</td><td>30s</td><td>Host OS CPU/mem/disk/net</td></tr>
+<tr><td><code>cadvisor</code></td><td>cadvisor:8080</td><td>15s</td><td>Per-container resource usage</td></tr>
+<tr><td><code>spark-master</code></td><td>spark-master:8080</td><td>15s</td><td>Spark metrics endpoint</td></tr>
+<tr><td><code>zookeeper</code></td><td>zookeeper:8070</td><td>30s</td><td>ZK exporter</td></tr>
+<tr><td><code>sentiment-service</code></td><td>sentiment-service:8000</td><td>15s</td><td>Custom FastAPI /metrics (prometheus_client)</td></tr>
+<tr><td><code>sentiment-health</code></td><td>sentiment-service:8000</td><td>30s</td><td>Blackbox-ish health probes</td></tr>
+<tr><td><code>alerting-service</code></td><td>alerting-service:9101</td><td>15s</td><td>Alerting daemon metrics</td></tr>
+<tr><td><code>alertmanager</code></td><td>alertmanager:9093</td><td>30s</td><td>AM's own metrics</td></tr>
+</table>
+<p class="small">Global: <code>scrape_interval 15s</code> · <code>evaluation_interval 15s</code> · <code>scrape_timeout 10s</code> · external label <code>monitor="bigdata-sentiment-pipeline"</code> · TSDB retention 7d · live reload via <code>POST /-/reload</code>.</p>
+
+<h3>Alert rules (<code>monitoring/prometheus_alerts.yml</code>)</h3>
+<table>
+<tr><th>Alert</th><th>Expression</th><th>For</th><th>Severity</th></tr>
+<tr><td><code>HighNegativeSentiment</code></td><td><code>avg(sentiment_score) by (subreddit) &lt; -0.5</code></td><td>5m</td><td><span class="chip r">critical</span></td></tr>
+<tr><td><code>LowThroughput</code></td><td><code>rate(spark_records_processed[5m]) &lt; 100</code></td><td>10m</td><td><span class="chip y">warning</span></td></tr>
+<tr><td><code>ESHeapUsageHigh</code></td><td><code>jvm_memory_used/max (heap) * 100 &gt; 85</code></td><td>5m</td><td><span class="chip r">critical</span></td></tr>
+<tr><td><code>KafkaOffline</code></td><td><code>kafka_up == 0</code></td><td>1m</td><td><span class="chip r">critical</span></td></tr>
+<tr><td><code>ESClusterRed*</code></td><td>cluster health status cluster_red/cluster_yellow</td><td>1-5m</td><td><span class="chip r">critical</span>(red)/<span class="chip y">warning</span>(yellow)</td></tr>
+<tr><td><code>HighKafkaConsumeLatency</code></td><td>consumer lag / record processing latency</td><td>10m</td><td><span class="chip r">critical</span></td></tr>
+</table>
+<p class="small">All rules carry <code>runbook_url</code> annotations pointing at <code>confluence.example.com/runbooks/...</code> and humanized value interpolation.</p>
+
+<h3>AlertManager routing (<code>monitoring/alertmanager.yml</code>)</h3>
+<div class="grid g2">
+  <div class="card"><h4>Default route</h4><p class="small">Group by <code>alertname/service/severity</code> · group_wait 30s · group_interval 5m · repeat_interval <b>4h</b> → receiver <b>default</b>.</p></div>
+  <div class="card"><h4>Critical route</h4><p class="small">Match <code>severity=critical</code> → receiver <b>critical</b> · group_wait <b>10s</b> · group_interval 1m · repeat_interval <b>1h</b> (paged immediately).</p></div>
+  <div class="card"><h4>Receivers</h4><p class="small">Both webhook to <code>http://alerting-service:8000/webhook</code> with <code>send_resolved: true</code>; Slack/PagerDuty/OpsGenie configs ready to uncomment.</p></div>
+  <div class="card"><h4>Inhibition</h4><p class="small">Low-severity alerts on the same service are silenced when a higher-severity alert fires (documented, uncommented by default).</p></div>
+</div>
+
+<h3>Grafana</h3>
+<p class="small">Provisioned at container start: datasource via <code>monitoring/grafana-datasource.yml</code>, home dashboard <code>bigdata-dashboard.json</code> (813 lines, panels for pipeline health, sentiment scores, ES cluster, container resources) set as <code>GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH</code>. Admin creds from <code>GRAFANA_USER</code>/<code>GRAFANA_PASSWORD</code> (prod: <code>:?</code>-guarded).</p>
+
+<div class="callout"><b class="t">Why two alerting paths?</b>
+Prometheus rules catch <i>infrastructure</i> failure (broker down, heap pressure, throughput) in seconds; the <code>alerting-service</code> catches <i>business-signal</i> failure — sustained negative sentiment in the data itself (ES window 900s, check 60s, 30% negative threshold, webhook via <code>WEBHOOK_URL</code>). Independent daemons, no single point of detection.</div>
+</div></section>
+
+<section id="deploy"><div class="wrap">
+<div class="sec-head"><span class="sec-num">07</span><h2>Deployment Model</h2></div>
+<p class="sec-sub">Compose-only deployment on a single VM with an optional domain; Kubernetes/Helm/cloud layers were retired on 2026-09-19.</p>
+
+<h3>Compose files</h3>
+<table>
+<tr><th>File</th><th>Role</th><th>Key differences</th></tr>
+<tr><td><code>docker-compose.yml</code></td><td>Base stack (dev)</td><td>18 services · <code>restart: unless-stopped</code> · dev defaults (admin/admin Grafana, ES_AUTH=true but empty password allowed)</td></tr>
+<tr><td><code>docker-compose.prod.yml</code></td><td>Production overlay</td><td><code>restart: always</code> · json-file logs 10m×3 · spark-worker <code>replicas: 3</code> · ES/Kibana/Grafana fail-closed <code>:?</code>-guards · explicit subnet</td></tr>
+<tr><td><code>docker-compose.boot.yml</code></td><td>Bootstrap variant</td><td>Port shifts (ES 9201, Grafana 3030, sentiment 8002, dashboard 8009, worker 8082) + <code>kibana_system</code> user + random KIBANA password</td></tr>
+<tr><td><code>docker-compose.override.yml</code></td><td>Dev convenience</td><td>Relaxed healthcheck start periods, source mounts for live reload, dev ports</td></tr>
+</table>
+
+<h3>Compose profiles</h3>
+<div class="grid g3">
+  <div class="card"><span class="chip y">profile: submit</span><h4>spark-submit</h4><p class="small">Runs the streaming job on demand: <code>docker compose --profile submit up spark-submit</code>. Waits for master (60s max), submits <code>spark_processor.py</code>, exits. Not part of the always-on stack.</p></div>
+  <div class="card"><span class="chip y">profile: provision</span><h4>es-provision</h4><p class="small">One-shot user/bootstrap provisioner: <code>docker compose --profile provision up es-provision</code> — creates <code>es_app</code> role/user + index. Required once after ES first starts under auth; was the k8s provision job, now the only provisioner.</p></div>
+  <div class="card"><span class="chip g">run order</span><h4>First boot sequence</h4><p class="small">1. <code>scripts/bootstrap_kafka_security.sh</code> (generate JAAS) → 2. <code>docker compose up -d</code> → 3. wait ES healthy → 4. <code>--profile provision up es-provision</code> → 5. <code>--profile submit up spark-submit</code> → 6. producers + dashboard.</p></div>
+</div>
+
+<h3>What was retired (2026-09-19)</h3>
+<ul>
+<li><code>helm/sentiment-platform/</code> chart and <code>k8s/</code> manifests — never invoked by any CI job; removed with user approval.</li>
+<li><code>deploy/cloud/</code> (Caddyfile, TLS.md, bootstrap.md, dual_write.md, es_migration.md), <code>docker-compose.cloud.yml</code>, <code>download_data.ps1</code>.</li>
+<li>Deploy path: <b>local docker-compose + domain</b> only — lowest barrier, everything else deleted from the tree.</li>
+</ul>
+
+<div class="callout grn"><b class="t">Quality gates</b>
+CI: SHA-pinned GitHub Actions, gitleaks secret scan · Tests: 325 passed / 8 skipped (333 collected), coverage 48% · Security suite 44/44 · Integration suite 15/15 live-server · Frontend: <code>tsc -b</code> 0 errors, Vite build clean · Playwright automation rules enforced (no hard sleeps, web-first assertions, POM structure, independent tests).
+</div>
+</div></section>
+
+<section id="ports"><div class="wrap">
+<div class="sec-head"><span class="sec-num">08</span><h2>Ports, Volumes &amp; Networks</h2></div>
+
+<h3>Published ports</h3>
+<table>
+<tr><th>Port</th><th>Service</th><th>Notes</th></tr>
+<tr><td><code>8008</code></td><td>dashboard</td><td>HTTP + WebSocket, loopback-only bind (<code>127.0.0.1</code>)</td></tr>
+<tr><td><code>8000</code></td><td>sentiment-service</td><td>FastAPI + /docs</td></tr>
+<tr><td><code>9200</code></td><td>elasticsearch</td><td>REST; 9201 in boot variant</td></tr>
+<tr><td><code>9092</code></td><td>kafka</td><td>SASL_PLAINTEXT</td></tr>
+<tr><td><code>8080 / 8081</code></td><td>spark-master UI / worker</td><td>7077 = master RPC</td></tr>
+<tr><td><code>9870 / 9864</code></td><td>namenode UI / datanode</td><td>9000 = HDFS RPC fs.defaultFS</td></tr>
+<tr><td><code>8082</code></td><td>schema-registry</td><td>maps to 8081 in-container</td></tr>
+<tr><td><code>2181</code></td><td>zookeeper</td><td>internal only (also on 2888/3888 quorum)</td></tr>
+<tr><td><code>9090 / 3000</code></td><td>prometheus / grafana</td><td>3030 in boot variant</td></tr>
+<tr><td><code>5601</code></td><td>kibana</td><td>—</td></tr>
+<tr><td><code>9114 / 8083</code></td><td>es-exporter / cadvisor</td><td>cadvisor in-container :8080</td></tr>
+<tr><td><code>9093</code></td><td>alertmanager</td><td>—</td></tr>
+<tr><td><code>9101</code></td><td>alerting-service</td><td>Prometheus metrics endpoint</td></tr>
+</table>
+
+<h3>Named volumes</h3>
+<table>
+<tr><th>Volume</th><th>Mounted at</th><th>Owner</th></tr>
+<tr><td><code>hadoop_namenode</code></td><td><code>/hadoop/dfs/name</code></td><td>namenode</td></tr>
+<tr><td><code>hadoop_datanode</code></td><td><code>/hadoop/dfs/data</code></td><td>datanode</td></tr>
+<tr><td><code>elasticsearch_data</code></td><td><code>/usr/share/elasticsearch/data</code></td><td>elasticsearch</td></tr>
+<tr><td><code>kafka_data</code></td><td><code>/var/lib/kafka/data</code></td><td>kafka</td></tr>
+<tr><td><code>prometheus_data</code></td><td><code>/prometheus</code></td><td>prometheus</td></tr>
+<tr><td><code>grafana_data</code></td><td><code>/var/lib/grafana</code></td><td>grafana</td></tr>
+<tr><td><code>alertmanager_data</code></td><td><code>/alertmanager</code></td><td>alertmanager</td></tr>
+</table>
+
+<h3>Network</h3>
+<dl class="kv">
+<dt>name</dt><dd><code>bigdata_net</code> (compose key: <code>bigdata_network</code>)</dd>
+<dt>driver</dt><dd>bridge</dd>
+<dt>subnet (prod)</dt><dd><code>172.20.0.0/16</code>, <code>internal: false</code></dd>
+<dt>topology</dt><dd>Every service attaches to it; the only external exposures are the published ports above; inter-container traffic uses service DNS names (<code>kafka:29092</code>, <code>elasticsearch:9200</code>, <code>spark-master:7077</code>).</dd>
+</dl>
+
+<div class="callout red"><b class="t">Ops gotchas worth knowing</b>
+<ul style="margin:6px 0 0 18px">
+<li><b>First boot order matters:</b> generate <code>kafka-ssl/</code> JAAS files before <code>up</code>; run <code>es-provision</code> once after ES healthy — a fresh stack under auth 401s without it.</li>
+<li><b>ZK 4-letter commands:</b> whitelist lives in the overridden render template — re-adding SASL on ZK later requires revisiting all three ZK-SASL knobs.</li>
+<li><b>Dashboard SSRF surface:</b> keep the loopback-only port bind; widening to 0.0.0.0 exposes the crawl endpoint.</li>
+<li><b>Kafka RF=1:</b> single broker, offsets topic RF 1 — data loss risk if the broker dies before flush; acceptable for the single-VM model, not for HA.</li>
+<li><b>Dead letters:</b> DLQ topic <code>dead-letter-queue</code> captures downstream failures; <code>scripts/validate_kafka_offsets.py</code> exists to audit consumer lag.</li>
+</ul>
+</div>
+</div></section>
+
+<footer><div class="wrap">
+<p><b>Big Data Sentiment Analysis Platform — Architecture Report</b></p>
+<p>Generated 2026-09-20 from source of truth: <code>docker-compose.yml</code>, <code>docker-compose.prod.yml</code>, <code>docker-compose.boot.yml</code>, <code>docker/*</code>, <code>monitoring/*</code>, <code>docs/SECURITY-CONTRACT.md</code>, <code>docs/ARCHITECTURE.md</code>, <code>README.md</code>.</p>
+<p class="small">Related: <a href="ARCHITECTURE.md">ARCHITECTURE.md</a> · <a href="DEPLOYMENT.md">DEPLOYMENT.md</a> · <a href="SECURITY-CONTRACT.md">SECURITY-CONTRACT.md</a> · <a href="STATUS.md">STATUS.md</a> · <a href="RUNBOOK.md">RUNBOOK.md</a> · <a href="API.md">API.md</a></p>
+</div></footer>
+</body>
+</html>

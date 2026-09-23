@@ -15,10 +15,19 @@ set -euo pipefail
 ES_HOST="${ES_HOST:-localhost}"
 ES_PORT="${ES_PORT:-9200}"
 ES_URL="http://${ES_HOST}:${ES_PORT}"
-SNAPSHOT_REPO="sentiment_backup"
+ES_INDEX="${ES_INDEX:-reddit_sentiment_index}"
+SNAPSHOT_REPO="${SNAPSHOT_REPO:-sentiment_backup}"
 SNAPSHOT_NAME="snapshot_$(date +%Y%m%d_%H%M%S)"
-ES_INDEX="reddit_sentiment_index"
-BACKUP_DIR="/usr/share/elasticsearch/data/snapshots"
+BACKUP_DIR="${BACKUP_DIR:-/usr/share/elasticsearch/data/snapshots}"
+
+# ES auth (compose defaults ES_AUTH=true — without credentials every curl
+# 401s and snapshots fail on a healthy stack).
+ES_USERNAME="${ES_USERNAME:-}"
+ES_PASSWORD="${ES_PASSWORD:-}"
+ES_CURL_AUTH=()
+if [[ -n "$ES_USERNAME" ]]; then
+    ES_CURL_AUTH=(--user "${ES_USERNAME}:${ES_PASSWORD}")
+fi
 
 # --- Colors ------------------------------------------------------------------
 RED='\033[0;31m'
@@ -34,7 +43,7 @@ echo "╚═══════════════════════�
 echo ""
 
 # --- Check Elasticsearch is running ---
-if ! curl -sf "${ES_URL}/_cluster/health" >/dev/null 2>&1; then
+if ! curl -sf "${ES_CURL_AUTH[@]}" "${ES_URL}/_cluster/health" >/dev/null 2>&1; then
     echo -e "${RED}❌ Elasticsearch is not reachable at ${ES_URL}${NC}"
     exit 1
 fi
@@ -43,7 +52,7 @@ fi
 setup_repository() {
     echo -e "${BLUE}📁 Setting up snapshot repository...${NC}"
 
-    curl -sf -X PUT "${ES_URL}/_snapshot/${SNAPSHOT_REPO}" \
+    curl -sf "${ES_CURL_AUTH[@]}" -X PUT "${ES_URL}/_snapshot/${SNAPSHOT_REPO}" \
         -H 'Content-Type: application/json' \
         -d "{
             \"type\": \"fs\",
@@ -62,7 +71,7 @@ create_snapshot() {
     echo -e "${BLUE}📸 Creating snapshot: ${SNAPSHOT_NAME}${NC}"
     echo "   Index: ${ES_INDEX}"
 
-    RESPONSE=$(curl -sf -X PUT "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/${SNAPSHOT_NAME}?wait_for_completion=true" \
+    RESPONSE=$(curl -sf "${ES_CURL_AUTH[@]}" -X PUT "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/${SNAPSHOT_NAME}?wait_for_completion=true" \
         -H 'Content-Type: application/json' \
         -d "{
             \"indices\": \"${ES_INDEX}\",
@@ -94,7 +103,7 @@ list_snapshots() {
     echo -e "${BLUE}📋 Listing snapshots in '${SNAPSHOT_REPO}'...${NC}"
     echo ""
 
-    RESPONSE=$(curl -sf "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/_all" 2>/dev/null)
+    RESPONSE=$(curl -sf "${ES_CURL_AUTH[@]}" "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/_all" 2>/dev/null)
 
     if echo "$RESPONSE" | grep -q '"snapshots":\[\]'; then
         echo "   No snapshots found."
@@ -122,9 +131,9 @@ restore_snapshot() {
     echo -e "${BLUE}🔄 Restoring snapshot: ${snapshot}${NC}"
 
     # Close index first
-    curl -sf -X POST "${ES_URL}/${ES_INDEX}/_close" 2>/dev/null || true
+    curl -sf "${ES_CURL_AUTH[@]}" -X POST "${ES_URL}/${ES_INDEX}/_close" 2>/dev/null || true
 
-    RESPONSE=$(curl -sf -X POST "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/${snapshot}/_restore?wait_for_completion=true" \
+    RESPONSE=$(curl -sf "${ES_CURL_AUTH[@]}" -X POST "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/${snapshot}/_restore?wait_for_completion=true" \
         -H 'Content-Type: application/json' \
         -d "{
             \"indices\": \"${ES_INDEX}\",
@@ -135,7 +144,7 @@ restore_snapshot() {
     echo "$RESPONSE" | head -5
 
     # Reopen index
-    curl -sf -X POST "${ES_URL}/${ES_INDEX}/_open" 2>/dev/null || true
+    curl -sf "${ES_CURL_AUTH[@]}" -X POST "${ES_URL}/${ES_INDEX}/_open" 2>/dev/null || true
 
     echo -e "${GREEN}✅ Restore complete${NC}"
 }
@@ -144,14 +153,14 @@ delete_snapshot() {
     local snapshot="$1"
     echo -e "${RED}🗑️  Deleting snapshot: ${snapshot}${NC}"
 
-    curl -sf -X DELETE "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/${snapshot}" >/dev/null 2>&1
+    curl -sf "${ES_CURL_AUTH[@]}" -X DELETE "${ES_URL}/_snapshot/${SNAPSHOT_REPO}/${snapshot}" >/dev/null 2>&1
 
     echo -e "${GREEN}✅ Snapshot deleted${NC}"
 }
 
 show_stats() {
     echo -e "${BLUE}📊 Index Statistics:${NC}"
-    curl -sf "${ES_URL}/${ES_INDEX}/_stats" 2>/dev/null | python3 -c "
+    curl -sf "${ES_CURL_AUTH[@]}" "${ES_URL}/${ES_INDEX}/_stats" 2>/dev/null | python3 -c "
 import sys, json
 data = json.load(sys.stdin)
 prim = data['_all']['primaries']

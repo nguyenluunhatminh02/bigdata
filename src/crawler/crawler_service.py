@@ -1,5 +1,5 @@
 """
-Crawler Orchestrator — coordinate crawling tasks from chatbot commands.
+Crawler Orchestrator — coordinate crawling tasks from dashboard crawl commands.
 
 Provides:
     CrawlerService — singleton managing async crawl tasks
@@ -57,13 +57,13 @@ class CrawlerService:
 
     @classmethod
     def process_command(cls, text: str) -> dict[str, Any]:
-        """Parse a chat command and execute the crawl.
+        """Parse a crawl command and execute the crawl.
 
         Returns a dict with keys: text (message to user), data (optional),
-        task_id (optional), type ("chat_response" or "crawl_update").
+        task_id (optional), type ("crawl_response" or "crawl_update").
         """
         if not text or not text.strip():
-            return {"text": "🤖 Bạn muốn crawl gì?", "type": "chat_response"}
+            return {"text": "🤖 Nhập lệnh crawl (vd: \"crawl AI 3 bài\").", "type": "crawl_response"}
 
         msg = text.strip().lower()
 
@@ -72,7 +72,7 @@ class CrawlerService:
         if m:
             url = m.group(1)
             result = cls._scrape_single(url)
-            return {**result, "type": "chat_response"}
+            return {**result, "type": "crawl_response"}
 
         # ── crawl status ───────────────────────────────────────────────
         if re.search(r"crawl.*(?:status|thế nào|progress|đang chạy)", msg, re.I):
@@ -83,6 +83,13 @@ class CrawlerService:
         if m:
             task_id = m.group(1).strip()
             return cls._cancel_task(task_id)
+
+        # ── crawl RSS <source> ─────────────────────────────────────────
+        m = re.match(r"crawl\s+rss\s+(.+?)(?:\s+(\d+))?\s*$", msg, re.I)
+        if m:
+            source = m.group(1).strip()
+            count = int(m.group(2)) if m.group(2) else 10
+            return cls._trigger_rss(source, count)
 
         # ── crawl <keyword> <N> bài / crawl <keyword> ──────────────────
         m = re.search(
@@ -98,15 +105,8 @@ class CrawlerService:
             max_results = min(max_results, 20)  # cap
             return cls._crawl_keyword(keyword, max_results)
 
-        # ── crawl RSS <source> ─────────────────────────────────────────
-        m = re.match(r"crawl\s+rss\s+(.+?)(?:\s+(\d+))?\s*$", msg, re.I)
-        if m:
-            source = m.group(1).strip()
-            count = int(m.group(2)) if m.group(2) else 10
-            return cls._trigger_rss(source, count)
-
         # Not a crawl command
-        return {"text": None, "type": "chat_response"}
+        return {"text": None, "type": "crawl_response"}
 
     @classmethod
     def get_task(cls, task_id: str) -> dict[str, Any] | None:
@@ -191,7 +191,7 @@ class CrawlerService:
             "task_id": task_id,
             "_keyword": keyword,
             "_max_results": max_results,
-            "type": "chat_response",
+            "type": "crawl_response",
         }
 
         cls._tasks[task_id] = {
@@ -250,7 +250,7 @@ class CrawlerService:
         done = [t for t in cls._tasks.values() if t["status"] == "done"][-5:]
 
         if not cls._tasks:
-            return {"text": "📭 Chưa có crawl task nào.", "type": "chat_response"}
+            return {"text": "📭 Chưa có crawl task nào.", "type": "crawl_response"}
 
         lines = [f"📊 **Crawl Tasks:** {len(cls._tasks)} total\n"]
 
@@ -268,11 +268,11 @@ class CrawlerService:
                     f"({r.get('duration', 0):.1f}s)"
                 )
 
-        return {"text": "\n".join(lines), "type": "chat_response"}
+        return {"text": "\n".join(lines), "type": "crawl_response"}
 
     @classmethod
     def _cancel_task(cls, task_id: str) -> dict[str, Any]:
         if task_id in cls._tasks:
             cls._tasks[task_id]["status"] = "cancelled"
-            return {"text": f"🛑 Đã hủy task `{task_id}`.", "type": "chat_response"}
-        return {"text": f"❌ Không tìm thấy task `{task_id}`.", "type": "chat_response"}
+            return {"text": f"🛑 Đã hủy task `{task_id}`.", "type": "crawl_response"}
+        return {"text": f"❌ Không tìm thấy task `{task_id}`.", "type": "crawl_response"}

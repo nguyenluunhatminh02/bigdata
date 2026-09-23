@@ -19,6 +19,12 @@ kafka-python>=2.0,<3
 # --- Reddit API ---------------------------------------------------------------
 praw>=7.7,<9
 
+# --- Crawler (web_scraper extraction layers) ----------------------------------
+httpx>=0.27,<1
+trafilatura>=1.8,<3
+beautifulsoup4>=4.12,<5
+lxml>=5.0,<7
+
 # --- NLP / Sentiment ----------------------------------------------------------
 vaderSentiment>=3.3,<4
 

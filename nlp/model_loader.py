@@ -38,6 +38,22 @@ BATCH_WINDOW_MS = float(os.getenv("NLP_BATCH_WINDOW_MS", "30"))
 
 POS, NEG, NEU = "POSITIVE", "NEGATIVE", "NEUTRAL"
 
+# Allow overriding id2label via env var (JSON dict mapping int -> label string).
+# Default preserves the wonrax/phobert mapping.
+import json as _json
+
+def _load_id2label() -> dict[int, str]:
+    raw = os.getenv("VN_LABEL_MAP", "")
+    if raw:
+        try:
+            parsed = _json.loads(raw)
+            return {int(k): str(v) for k, v in parsed.items()}
+        except (ValueError, TypeError):
+            logger.warning("VN_LABEL_MAP is not valid JSON — using defaults")
+    return {0: NEG, 1: POS, 2: NEU}
+
+VN_ID2LABEL: dict[int, str] = _load_id2label()
+
 
 class VnModelUnavailableError(RuntimeError):
     """Raised when the Vietnamese sentiment model is not loaded."""
@@ -147,7 +163,11 @@ class NlpModelLoader:
             # Try 3-class softmax first, else treat as scalar
             if hasattr(row, "__len__") and len(row) == 3:
                 import numpy as np
-                proba = np.exp(row) / np.sum(np.exp(row))
+                # Numerically stable softmax: subtract row max before exp to
+                # avoid overflow on extreme logits (NaN otherwise).
+                shifted = row - np.max(row)
+                e = np.exp(shifted)
+                proba = e / np.sum(e)
                 idx = int(np.argmax(proba))
                 labels = [NEG, NEU, POS]
                 score = float(proba[2] - proba[0])  # pos - neg
@@ -177,10 +197,13 @@ class VnSentimentModel:
     """
 
     _instance: Optional["VnSentimentModel"] = None
+    _lock = threading.Lock()
 
     def __new__(cls) -> "VnSentimentModel":
         if cls._instance is None:
-            cls._instance = super().__new__(cls)
+            with cls._lock:
+                if cls._instance is None:
+                    cls._instance = super().__new__(cls)
         return cls._instance
 
     def __init__(self) -> None:
@@ -234,15 +257,17 @@ class VnSentimentModel:
         })[0]
         import numpy as np
         out = []
+        id2label = VN_ID2LABEL
         for row in logits:
             idx = int(np.argmax(row))
-            # id2label: {0: NEG, 1: POS, 2: NEU}
-            if idx == 0:
-                label, score = NEG, round(-0.6 * float(np.max(row)), 4)
-            elif idx == 1:
-                label, score = POS, round(0.6 * float(np.max(row)), 4)
+            # id2label: {0: NEG, 1: POS, 2: NEU} (overridable via VN_LABEL_MAP).
+            label = id2label.get(idx, NEU)
+            if label == NEG:
+                score = round(-0.6 * float(np.max(row)), 4)
+            elif label == POS:
+                score = round(0.6 * float(np.max(row)), 4)
             else:
-                label, score = NEU, 0.0
+                score = 0.0
             out.append({"score": score, "label": label, "probabilities": []})
         return out
 

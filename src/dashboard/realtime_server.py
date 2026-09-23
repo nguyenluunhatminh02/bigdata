@@ -42,19 +42,18 @@ if _src_path not in sys.path:
     sys.path.insert(0, _src_path)
     logger.info("Added %s to sys.path", _src_path)
 
-# ── Chatbot & Crawler ───────────────────────────────────────────────────────
+# ── Crawler (dashboard-triggered ingest) ──────────────────────────────────
 try:
     from crawler.crawler_service import CrawlerService
-    from dashboard.chatbot_engine import process_message as _chat_process
-    _CHAT_ENABLED = True
-    logger.info("Chatbot + crawler modules loaded")
+    _CRAWL_ENABLED = True
+    logger.info("Crawler module loaded")
 except ImportError as exc:
-    logger.warning("Chatbot/crawler modules not available: %s", exc)
-    _CHAT_ENABLED = False
+    logger.warning("Crawler module not available: %s", exc)
+    _CRAWL_ENABLED = False
 
 _raw_es_url     = os.getenv("ES_URL", "http://elasticsearch:9200")
 INDEX           = os.getenv("ES_INDEX", "reddit_sentiment_index")
-# Loopback-only by default: the dashboard serves a chat endpoint that made
+# Loopback-only by default: the dashboard serves a crawl endpoint that made
 # the P0-1 SSRF chain reachable from the LAN. Compose overrides WS_HOST for
 # the container net; explicit 0.0.0.0 is a conscious operator choice.
 WS_HOST         = os.getenv("WS_HOST", "127.0.0.1")
@@ -164,13 +163,25 @@ def es_get(path: str) -> dict:
         return json.loads(resp.read())
 
 def _time_range_query(range_key: str) -> Optional[dict]:
+    """Range filter over the ES ``timestamp`` field (long epoch-millis).
+
+    ``timestamp`` is written by Spark from ``created_utc`` via
+    ``col("created_utc").cast(TimestampType())`` and elasticsearch-spark
+    stores it as a ``long`` milliseconds-since-epoch. ES date-math strings
+    (``now-Xm``) are only valid against ``date``-mapped fields — against
+    this ``long`` field ES rejects the query with a 400 and every
+    aggregation silently reads empty, i.e. all-zero KPI cards while the
+    live comments feed keeps working. Bound the range with numeric
+    epoch-millis instead.
+    """
     if range_key == 'all':
         return None
     minutes_map = {'1m': 1, '5m': 5, '15m': 15, '1h': 60, '24h': 1440}
     mins = minutes_map.get(range_key)
     if mins is None:
         return None
-    return {"range": {"timestamp": {"gte": f"now-{mins}m", "lte": "now"}}}
+    now_ms = int(time.time() * 1000)
+    return {"range": {"timestamp": {"gte": now_ms - mins * 60_000, "lte": now_ms}}}
 
 # ---------------------------------------------------------------------------
 # ES query functions
@@ -186,10 +197,10 @@ def get_stats(range_key: str = '1m', keyword: Optional[str] = None) -> dict:
     if query_filter:
         query["query"] = {"bool": {"must": query_filter}}
     query["aggs"] = {
-            "total": {"value_count": {"field": "sentiment_label"}},
-            "labels": {"terms": {"field": "sentiment_label", "size": 10}},
+            "total": {"value_count": {"field": "sentiment_label.keyword"}},
+            "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10}},
         "avg_score": {"avg": {"field": "sentiment_score"}},
-            "subreddits": {"terms": {"field": "subreddit", "size": 20}},
+            "subreddits": {"terms": {"field": "subreddit.keyword", "size": 20}},
     }
     r = es_post(f"{INDEX}/_search", query)
     aggs = r.get("aggregations", {})
@@ -214,7 +225,7 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Opti
     query = {"size": limit}
     must = []
     if sentiment and sentiment != 'all':
-        must.append({"term": {"sentiment_label": sentiment}})
+        must.append({"term": {"sentiment_label.keyword": sentiment}})
     if keyword:
         must.append({"match": {"body": keyword}})
     if must:
@@ -242,16 +253,22 @@ def get_total_comment_count() -> int:
 def get_trend(range_key: str = '1h') -> list:
     range_q = _time_range_query(range_key)
     if range_q is None:
-        range_q = {"range": {"timestamp": {"gte": "now-24h", "lte": "now"}}}
+        # 'all' has no natural histogram window → last 24h, numeric epoch-millis
+        now_ms = int(time.time() * 1000)
+        range_q = {"range": {"timestamp": {"gte": now_ms - 1440 * 60_000, "lte": now_ms}}}
     r = es_post(f"{INDEX}/_search", {
         "size": 0,
         "query": range_q,
         "aggs": {
             "timeline": {
-                "date_histogram": {"field": "timestamp", "fixed_interval": "30s"},
+                # timestamp is a long epoch-millis field (see _time_range_query),
+                # so date_histogram (date-only) would 400 — use numeric histogram
+                # with a millis interval; bucket keys are epoch-millis, formatted
+                # below exactly as before.
+                "histogram": {"field": "timestamp", "interval": 30000},
                 "aggs": {
                     "avg_score": {"avg": {"field": "sentiment_score"}},
-                    "labels": {"terms": {"field": "sentiment_label", "size": 10}},
+                    "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10}},
                 },
             }
         },
@@ -343,20 +360,15 @@ def detect_anomaly(stats: dict) -> Optional[dict]:
     return None
 
 # ---------------------------------------------------------------------------
-# Chatbot & Crawl helpers
+# Crawl helpers (dashboard-triggered ingest)
 # ---------------------------------------------------------------------------
 
 def _handle_crawl_command(text: str) -> dict[str, Any]:
-    """Called by chatbot_engine when a crawl command is detected.
+    """Handle a dashboard crawl command (e.g. "crawl AI 3 bài").
 
-    Contract (chatbot_engine.process_message): crawl_fn must return a
-    dict with "text"/"type" keys; process_message returns result["text"]
-    when it is truthy. Returning a bare str here made EVERY crawl/scrape
-    chat command throw `'str' object has no attribute 'get'` → the
-    response surfaced "❌ Lỗi xử lý" instead of the real message. This
-    integration regression (Phase 4) is what the live-socket round-trip
-    caught: the text comes from CrawlerService; the async-crawl ack is
-    built here with type=chat_response.
+    Dispatches to CrawlerService. The async-crawl ack and the sync result
+    are both returned as a dict with "text"/"type" keys the ws_handler
+    relays to the requesting client (type=crawl_response).
     """
     result = CrawlerService.process_command(text)
     response_text = result.get("text")
@@ -365,7 +377,7 @@ def _handle_crawl_command(text: str) -> dict[str, Any]:
     # the WS can trigger them on demand — globally cap concurrency.
     if response_text is None and not _try_crawl_slot():
         return {"text": "⏳ Đang có một lượt crawl khác chạy, đợi ~1 phút rồi thử lại.",
-                "type": "chat_response"}
+                "type": "crawl_response"}
     # If text is None, the command started an async crawl
     if response_text is None:
         task_id = result.get("task_id", "")
@@ -377,7 +389,7 @@ def _handle_crawl_command(text: str) -> dict[str, Any]:
             _run_crawl_and_notify(task_id, keyword, max_results)
         )
         return {"text": f"⏳ Đang crawl **{keyword}** ({max_results} bài)... Tôi sẽ báo khi xong!",
-                "type": "chat_response"}
+                "type": "crawl_response"}
 
     return result
 
@@ -464,30 +476,34 @@ async def poll_loop():
 # ---------------------------------------------------------------------------
 # WebSocket handler
 # ---------------------------------------------------------------------------
-from websockets.server import serve
+# Deliberately NOT at the top of the module: `websockets` is a heavy
+# dependency and this import is only needed for the live server loop — keep
+# module import cheap for the REST-only/test paths. (noqa: I001 — import
+# sorting is intentionally overridden here.)
+from websockets.server import serve  # noqa: I001
 
 
-# ── Chat rate limiting ──────────────────────────────────────────────────
-# A chat query costs up to 4 ES round-trips plus optional crawling; one
-# client spamming "tìm comment về X" in a loop can thrash the shared
-# urllib3 pool. Process-wide guard: per-connection budget (5 msgs / 10s);
-# the crawl path below has its own global concurrency cap.
-_CHAT_BUDGET = 5
-_CHAT_WINDOW_S = 10.0
+# ── Crawl rate limiting ──────────────────────────────────────────────────
+# A keyword crawl burns up to K outbound fetches per command; one client
+# spamming "crawl X" in a loop can thrash the crawler and the shared
+# urllib3 pool. Process-wide guard: per-connection budget (3 commands /
+# 10s); the crawl path below also has its own global concurrency cap.
+_CRAWL_BUDGET = 3
+_CRAWL_WINDOW_S = 10.0
 _crawl_slots = [0.0]  # module-level: token bucket for concurrent keyword crawls
 
 
-def _chat_limited(ws) -> bool:
-    """True when *ws* is over its chat budget; records the call otherwise."""
+def _crawl_limited(ws) -> bool:
+    """True when *ws* is over its crawl budget; records the call otherwise."""
     now = time.time()
     try:
-        stamps = ws._chat_stamps  # type: ignore[attr-defined]
+        stamps = ws._crawl_stamps  # type: ignore[attr-defined]
     except AttributeError:
         stamps = deque()
-        ws._chat_stamps = stamps  # type: ignore[attr-defined]
-    while stamps and now - stamps[0] > _CHAT_WINDOW_S:
+        ws._crawl_stamps = stamps  # type: ignore[attr-defined]
+    while stamps and now - stamps[0] > _CRAWL_WINDOW_S:
         stamps.popleft()
-    if len(stamps) >= _CHAT_BUDGET:
+    if len(stamps) >= _CRAWL_BUDGET:
         return True
     stamps.append(now)
     return False
@@ -534,7 +550,7 @@ async def ws_handler(ws):
             # connection table (and cheaply, unauth'd).
             if not raw:
                 continue
-            if not _CHAT_ENABLED:
+            if not _CRAWL_ENABLED:
                 continue
 
             # Parse incoming message
@@ -542,47 +558,41 @@ async def ws_handler(ws):
                 msg = json.loads(raw)
             except (json.JSONDecodeError, TypeError):
                 continue
-            if not isinstance(msg, dict) or msg.get("type") != "chat":
+            if not isinstance(msg, dict) or msg.get("type") != "crawl":
                 continue
 
-            user_text = msg.get("message", "").strip()
-            if not user_text:
+            command = msg.get("command", "").strip()
+            if not command:
                 continue
 
-            # Per-connection chat budget (anti-DoS): drop the message with a
-            # plain 429 text reply instead of running the ES query chain.
-            if _chat_limited(ws):
+            # Per-connection crawl budget (anti-DoS): drop the command with a
+            # plain 429 text reply instead of running the fetch chain.
+            if _crawl_limited(ws):
                 try:
                     await ws.send(json.dumps(
-                        {"type": "chat_response",
-                         "text": "⏳ Bạn đang gửi quá nhiều tin nhắn, chờ vài giây rồi thử lại."},
+                        {"type": "crawl_response",
+                         "text": "⏳ Bạn đang gửi quá nhiều lệnh crawl, chờ vài giây rồi thử lại."},
                         ensure_ascii=False,
                     ))
                 except Exception:
                     pass
                 continue
 
-            logger.info("Chat[%d chars]: %s", len(user_text), user_text[:60])
+            logger.info("Crawl[%d chars]: %s", len(command), command[:60])
 
-            # Process via chatbot engine with crawl capability
+            # Dispatch directly to the crawler (no chat layer).
             try:
-                response_text = _chat_process(
-                    user_text,
-                    stats_fn=get_stats,
-                    trend_fn=get_trend,
-                    comments_fn=get_comments,
-                    anomaly_fn=detect_anomaly,
-                    health_fn=get_health,
-                    crawl_fn=_handle_crawl_command,
-                )
+                result = _handle_crawl_command(command)
             except Exception as exc:
-                logger.error("Chat error: %s", exc)
-                response_text = f"❌ Lỗi xử lý: {exc}"
+                logger.error("Crawl error: %s", exc)
+                result = {"type": "crawl_response",
+                          "text": f"❌ Lỗi xử lý: {exc}"}
 
             # Send response to THIS client only
+            response_text = result.get("text")
             if response_text:
                 payload = json.dumps({
-                    "type": "chat_response",
+                    "type": result.get("type", "crawl_response"),
                     "text": response_text,
                 }, default=str, ensure_ascii=False)
                 try:
@@ -590,8 +600,8 @@ async def ws_handler(ws):
                 except Exception:
                     pass
 
-            # If response_text is None, the crawl_fn already handled it
-            # (async crawl tasks send their own updates)
+            # If response_text is None, the command started an async crawl
+            # (background tasks send their own crawl_update pushes)
 
     finally:
         connected.discard(ws)
@@ -717,10 +727,21 @@ _CORS_HEADERS = [
     ("Access-Control-Allow-Headers", "Content-Type, Authorization"),
 ]
 # The built bundle is self-contained (no external CDNs); this CSP is a
-# second layer on top of React's built-in text-node escaping.
+# second layer on top of React's built-in text-node escaping. In the demo
+# the analyzer endpoint lives on the fake-ES (:9200), so demo_server sets
+# ANALYZE_URL and that origin is added to connect-src; production leaves it
+# unset and the CSP stays 'self'-only.
+_ANALYZE_ORIGIN = os.getenv("ANALYZE_URL", "")
+if _ANALYZE_ORIGIN:
+    try:
+        _ANALYZE_ORIGIN = parse.urlparse(_ANALYZE_ORIGIN).scheme + "://" + \
+            parse.urlparse(_ANALYZE_ORIGIN).netloc
+    except Exception:
+        _ANALYZE_ORIGIN = ""
 _SECURITY_HEADERS = [
     ("Content-Security-Policy",
-     "default-src 'self'; connect-src 'self' ws: wss:; "
+     "default-src 'self'; connect-src 'self' ws: wss:" +
+     (f" {_ANALYZE_ORIGIN}" if _ANALYZE_ORIGIN else "") + "; "
      "script-src 'self'; style-src 'self' 'unsafe-inline'; "
      "img-src 'self' data:; font-src 'self' data:"),
     ("X-Content-Type-Options", "nosniff"),
@@ -769,6 +790,17 @@ async def http_handler(path, request_headers):
     # gate so the page can bootstrap and then authenticate itself. The bearer
     # token the SPA sends on every API/WS request is a per-process random,
     # never the real DASHBOARD_TOKEN.
+
+    # Internal forward_auth probe (Caddy -> dashboard, network-internal only):
+    # Caddy redirects /api/analyze + /api/clear here to validate the SPA's
+    # bearer before proxying. Same auth gate as every REST route. This must be
+    # evaluated BEFORE the static/`/` branch so a non-api path never shadows it.
+    if path == "/api/auth-check":
+        if not _auth_ok(request_headers):
+            return (401, [("Content-Type", "application/json")], b"")
+        # Caddy reads the 2xx status; no body needed for the probe itself.
+        return (200, [("Content-Type", "application/json")], b"")
+
     if (path == "/" or not path.startswith("/api/")) and FRONTEND_INDEX.exists():
         # Static frontend — served to any client that can reach the server; a
         # request to "/api/..." that is NOT a static file falls through to the
@@ -799,9 +831,13 @@ async def http_handler(path, request_headers):
     # The RNG is never the real DASHBOARD_TOKEN and is regenerated each start.
     if path.startswith("/api/token"):
         # Fail-closed: with auth on but no token configured, never issue.
-        if not (DASHBOARD_AUTH and DASHBOARD_TOKEN):
+        if DASHBOARD_AUTH and not DASHBOARD_TOKEN:
             return (401, [("Content-Type", "application/json"), *_CORS_HEADERS],
                     json.dumps({"error": "unauthorized"}).encode())
+        # Auth OFF: keep issuing the per-process bootstrap RNG so the SPA's
+        # WS subprotocol handshake still succeeds (it always negotiates
+        # "dashboard-auth.<rng>" even when auth is off — see useWebSocket.ts).
+        # The RNG is same-origin only and never the real secret.
         # ?token=<real> refreshes after a server restart: the SPA re-boots
         # with the real token once. On success ROTATE the per-process
         # bootstrap, so any bootstrap stolen before the restart dies
@@ -953,7 +989,7 @@ async def main():
         # subprotocol, which the SPA rejects clientside via ws.protocol.
         subprotocols=[_WS_AUTH_PROTOCOL_PREFIX + "*"],
         select_subprotocol=_select_ws_subprotocol,
-        # Chat frames are tiny JSON; 64 KB caps oversized-frame abuse
+        # Frames are tiny JSON; 64 KB caps oversized-frame abuse
         # (default is 1 MB) without affecting any legit message.
         max_size=64 * 1024,
     ):

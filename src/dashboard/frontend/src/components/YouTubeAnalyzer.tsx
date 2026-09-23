@@ -1,4 +1,5 @@
 import { useState, useCallback } from 'react';
+import { apiFetch } from '../auth';
 
 interface AnalyzeResult {
   video?: { id?: string; url?: string; fetched?: number } | null;
@@ -10,11 +11,13 @@ interface AnalyzeResult {
 }
 
 /**
- * Small demo component: paste a YouTube link (or any text) → POST /api/analyze
- * on the fake-ES analyzer port (cross-origin, CORS `*`) → dashboard refreshes
- * with the scored comments.
+ * Source-analyzer bar: paste a YouTube link, Reddit thread link, or raw text
+ * → POST /api/analyze (fake-ES analyzer port, CORS `*`) → dashboard refreshes.
+ * Reddit branch lives server-side in demo_fake_es.py.
  */
 const COUNT_OPTIONS = [300, 500, 1000];
+
+const analyzeUrl = import.meta.env.VITE_NLP_API_URL || '/api/analyze';
 
 export function YouTubeAnalyzer() {
   const [input, setInput] = useState('');
@@ -28,7 +31,7 @@ export function YouTubeAnalyzer() {
     setErr(null);
     setResult(null);
     try {
-      const res = await fetch('http://localhost:9200/api/analyze', {
+      const res = await apiFetch(analyzeUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
@@ -46,7 +49,7 @@ export function YouTubeAnalyzer() {
     }
   }, []);
 
-  const isUrl = /youtu\.?be|youtube\.com|^https?:\/\//i.test(input.trim());
+  const isUrl = /youtu\.?be|youtube\.com|reddit\.com|^https?:\/\//i.test(input.trim());
 
   const submit = useCallback(() => {
     if (!input.trim()) return;
@@ -55,14 +58,14 @@ export function YouTubeAnalyzer() {
   }, [analyze, input, isUrl, maxComments]);
 
   return (
-    <div className={`yt-analyzer ${err ? 'yt-error' : ''} ${result ? 'yt-has-result' : ''}`}>
+    <div className={`yt-analyzer ${err ? 'yt-error' : ''}`}>
       <div className="yt-row">
         <input
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && input.trim() && submit()}
-          placeholder="Paste YouTube link (hoặc đoạn text) → Enter để phân tích cảm xúc"
-          aria-label="YouTube link or text"
+          placeholder="https://www.youtube.com/… hoặc https://www.reddit.com/r/…/comments/… → Enter"
+          aria-label="Source link or text"
         />
         <select
           className="yt-count-select"
@@ -77,26 +80,28 @@ export function YouTubeAnalyzer() {
             </option>
           ))}
         </select>
-        <button
-          type="button"
-          disabled={loading || !input.trim()}
-          onClick={submit}
-        >
-          {loading ? 'Đang phân tích…' : 'Phân tích'}
+        <button type="button" disabled={loading || !input.trim()} onClick={submit}>
+          {loading ? 'Analyzing…' : 'Phân tích'}
         </button>
       </div>
-      {isUrl && input.trim() && (
-        <div className="yt-hint">🔗 YouTube link — sẽ tải comment thật rồi chấm điểm</div>
-      )}
-      {err && <div className="yt-error-msg">⚠️ {err}</div>}
+
+      {err && <div className="yt-error-msg">{err}</div>}
+
       {result && !err && (
         <div className="yt-result">
           {result.summary && (
             <span className="yt-summary">
-              😊 {result.summary.positive} · 😐 {result.summary.neutral} · 😡 {result.summary.negative}
+              <span className="sum-pos">{result.summary.positive} pos</span>
+              {' · '}
+              <span className="sum-neu">{result.summary.neutral} neu</span>
+              {' · '}
+              <span className="sum-neg">{result.summary.negative} neg</span>
             </span>
           )}
-          <span className="yt-count">({result.analyzed} comments → tổng {result.total})</span>
+          <span className="yt-count">
+            {result.analyzed} comments → tổng {result.total}
+            {result.video?.fetched ? ` (fetched ${result.video.fetched})` : ''}
+          </span>
         </div>
       )}
     </div>

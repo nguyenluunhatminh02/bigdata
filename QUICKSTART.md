@@ -10,7 +10,7 @@ Get the Real-Time Sentiment Analysis pipeline up and running in under 10 minutes
 |---|---|---|
 | Python | 3.10+ | 3.8+ works but 3.10+ recommended |
 | Docker & Docker Compose | v2+ | For infrastructure services |
-| Apache Spark | 3.4.x | Spark 3.4.1 used in Docker images |
+| Apache Spark | 3.3.x | Spark 3.3.0 used in Docker images |
 | Java | 8 or 11 | Required by Spark |
 | RAM | 8 GB+ | 16 GB recommended for all services |
 | Disk | 10 GB+ | For Docker images, HDFS, and ES data |
@@ -85,12 +85,30 @@ see docs/STATUS.md). All 13+ services should show `Up` or `healthy`.
 | Spark Master | http://localhost:8080 | UI visible |
 | HDFS NameNode | http://localhost:9870 | UI visible |
 
+> **Boot stack (production-like):** `docker-compose.boot.yml` remaps host
+> ports to avoid clashing with the dev stack — ES → **9201**, NLP → **8002**,
+> Spark Worker → **8082**, Schema Registry → **8084**, Grafana → **3030**.
+> The commands in this quickstart assume the dev stack above; adjust the
+> host port accordingly (container-internal URLs never change).
+
 ### Step 4: Create Elasticsearch Index
 
 ```powershell
 # Run the pipeline script (handles index creation automatically)
 .\run_pipeline.ps1
 ```
+
+**If ES auth is on** (`ES_AUTH=true`, the default): provision the app user
+`es_app` once after ES is healthy — every client (spark / dashboard /
+alerting / kibana) authenticates as `es_app`, never as superuser `elastic`:
+
+```bash
+export ELASTIC_PASSWORD=<superuser-password> ES_PASSWORD=<app-user-password>
+docker compose --profile provision up es-provision
+```
+
+(Script: `scripts/es_provision_app_user.sh` — idempotent, creates the
+`es_app_role` + `es_app` user. Skip this step with `ES_AUTH=false` local dev.)
 
 Or manually:
 
@@ -142,7 +160,7 @@ $env:SEARCH_KEYWORD="AI"
 python src/producers/reddit_producer.py
 ```
 
-**Other sources** (see [docs/PRODUCERS.md](docs/PRODUCERS.md)):
+**Other sources**:
 
 | Producer | API Key | Command |
 |---|---|---|
@@ -161,7 +179,7 @@ docker compose --profile submit run spark-submit
 # Or manually inside the Spark container
 docker exec -e PYSPARK_PYTHON=python3 spark-master /spark/bin/spark-submit \
     --master spark://spark-master:7077 \
-    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.4.1,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
+    --packages org.apache.spark:spark-sql-kafka-0-10_2.12:3.3.0,org.elasticsearch:elasticsearch-spark-30_2.12:8.12.0 \
     --conf spark.es.nodes=elasticsearch --conf spark.es.port=9200 \
     --conf spark.es.nodes.wan.only=true --conf spark.es.mapping.id=comment_id \
     --conf spark.pyspark.python=python3 \
@@ -185,7 +203,8 @@ python src/dashboard/realtime_server.py
 
 ### Step 8: Open the Dashboard
 
-Navigate to **http://localhost:8008** in your browser.
+Navigate to **http://localhost:8090** in your browser (Caddy reverse proxy —
+the dashboard's own loopback binding on :8008 stays internal).
 
 You should see:
 - Real-time sentiment distribution (POSITIVE / NEUTRAL / NEGATIVE)
@@ -303,7 +322,9 @@ python src/dashboard/realtime_server.py
 
 - Check browser console for errors
 - Ensure `WS_PORT=8008` is not blocked by firewall
-- Verify the dashboard server is running: `http://localhost:8008/api/health`
+- Verify the dashboard server is running: `http://localhost:8090/api/health`
+  (Caddy entry point; direct `http://localhost:8008/api/health` works if the
+  dashboard is reachable)
 
 ### "ModuleNotFoundError" when running producers
 
