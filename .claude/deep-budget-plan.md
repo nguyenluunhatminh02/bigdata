@@ -1660,3 +1660,61 @@ Production (https://sentiment.caphesuachua.blog — deploy = rebuild + recreate 
 - Reddit: re-enable when `REDDIT_CLIENT_ID/SECRET` exist — one flag `REDDIT_DISABLED=false` in YouTubeAnalyzer.tsx; server-side branch already auto-detects.
 - Analyzer rate limits (10 req/60s per IP, global 60) are in place — visible as 429 for burst tests.
 - YouTube comments-disabled/quota 403s surface as honest SPA errors (mapped to 403 in analyze_server.py).
+
+---
+
+## Phase 33: VN sentiment via real PhoBERT ONNX — kill the fallback chain (DONE 2026-09-24)
+
+### Triệu chứng
+`NlpModelUnavailable` (reason=model_unavailable)  FIRING on Prometheus; every Vietnamese
+comment scored through VADER/underthesea fallback. Sentiment quality on VN content was
+dictionary-based, not model-based. Root of the phase: the VN transformers path requires
+torch, which the container doesn't have (python:3.10-slim image has no torch; only onnxruntime).
+
+### Root cause
+1. Container cannot `pip install torch` — `download.pytorch.org` 403s from inside the
+   container (host can reach it fine). So the `VnSentimentModel` pipeline branch could
+   never load → `vn_model_unavailable` fallback on every VN request.
+2. Even the ONNX fallback branch was broken: `_predict_onnx` used `padding=True`
+   (dynamic), but the exported ONNX is traced with fixed `max_length=256`
+   (`[batch, 256]` tensors) → ORT `INVALID_ARGUMENT "Got: 16 Expected: 256"` at runtime.
+3. The alert itself was mis-scoped: `reason="model_unavailable"` = the **EN XLM-R**
+   artifact gap, which is permanent by design (no EN ONNX export; English rides VADER,
+   documented in nlp/models/README) → alert flapped forever on every EN comment even
+   after VN was fixed.
+
+### Fix (commit `fef985e`)
+- **Export real VN model on host, copy artifact in:** `scripts/export_vn_onnx.py` +
+  host torch CPU wheel (`torch-2.14.0+cpu-cp312…` from `https://download.pytorch.org/whl/cpu`,
+  plain PyPI wheel bundles CUDA → libcudart/libcublasLt errors) traced
+  `wonrax/phobert-base-vietnamese-sentiment` → `vn-phobert-int8.onnx` (136MB int8,
+  fixed seq 256) + `vn-tokenizer/`; `docker cp` both into
+  `sentiment-service:/app/nlp/models/` (image COPYs nlp/ at build — bind would vanish).
+- **Loader padding fix** — `padding=True` → `padding="max_length"` (matches export trace).
+- **Honest health:** `/health` now reports `vn_model_available` separately (EN
+  `model_available` stays false — truthful, documented).
+- **Honest alert:** `NlpModelUnavailable` scoped to `reason="vn_model_unavailable"`
+  only; EN `model_unavailable` is a permanent documented state, not an incident.
+- **`nlp/models/.gitignore`** — artifacts are build-time exports, not committed.
+
+### Verification
+- `/predict` + `/batch_predict` real PhoBERT scores: negative `-1.9598`, positive
+  `+2.2867`, neutral `0.0`; 5/5 fresh VN comments scored by model, NOT fallback.
+- Fallback counters after restart: `vn_model_unavailable` absent/0; EN-only
+  `model_unavailable` 1.0 (VADER, by design).
+- `GET /health`: `{"vn_model_available": true, "model_available": false}` (true for both).
+- Prometheus: rule now `reason="vn_model_unavailable"`, state **inactive**;
+  no alerts firing.
+- Container restart needed to refresh a stale file-bind-mount view (Docker on this
+  host caches bind-mounted file content; SIGHUP reloads parse the stale snapshot —
+  `docker restart prometheus` remounts from host file, TSDB is on a docker volume).
+
+### Commit
+`fef985e fix(nlp): real VN PhoBERT via ONNX — loader padding fix + honest health/alerts`
+
+### Mở
+- EN XLM-R ONNX (`xlmr-int8.onnx`) still absent by design — English rides VADER.
+  If EN accuracy ever matters, fine-tune+export on GPU and docker cp (documented
+  in nlp/models/README).
+- `vn-phobert-int8.onnx` is a host-side artifact gitignored at `nlp/models/.gitignore`;
+  a fresh clone must re-run `scripts/export_vn_onnx.py` (host torch) + docker cp.
