@@ -1,0 +1,7 @@
+# Model artifacts land here via the export workflow (scripts/export_vn_onnx.py
+# + nlp/finetune/...). Too large for git, provenance documented in README.md.
+*.onnx
+*.bin
+tokenizer/
+vn-tokenizer/
+finetuned/

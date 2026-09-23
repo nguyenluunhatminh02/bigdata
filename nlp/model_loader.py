@@ -248,8 +248,14 @@ class VnSentimentModel:
         return self._pipe is not None or self._session is not None
 
     def _predict_onnx(self, texts: list[str]) -> list[dict]:
+        # Pad to MAX_SEQ (fixed), NOT dynamic: the exported ONNX is traced with
+        # max_length=256 (see scripts/export_vn_onnx.py, dummy input padded to
+        # MAX_SEQ), so its input_ids/attention_mask tensors are fixed at
+        # [batch, 256]. Dynamic padding here produced [batch, 16] → ORT
+        # INVALID_ARGUMENT "Got: 16 Expected: 256". The EN XLM-R path pads the
+        # same way (padding="max_length").
         enc = self._tokenizer(
-            texts, padding=True, truncation=True, max_length=MAX_SEQ, return_tensors="np",
+            texts, padding="max_length", truncation=True, max_length=MAX_SEQ, return_tensors="np",
         )
         logits = self._session.run(None, {
             "input_ids": enc["input_ids"],

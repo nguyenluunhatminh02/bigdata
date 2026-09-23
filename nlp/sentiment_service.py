@@ -202,12 +202,14 @@ def _preprocess_response(
 # ---------------------------------------------------------------------------
 @app.get("/health")
 def health_check():
+    vn = model_loader.VnSentimentModel()
     return {
         "status": "healthy",
         "service": "Multi-Language Sentiment Analysis API",
         "version": "2.0.0",
-        "engine": "XLM-R (ONNX) + VADER/underthesea fallback",
+        "engine": "PhoBERT (ONNX, VN) + XLM-R (ONNX, EN) + VADER/underthesea fallback",
         "model_available": model_loader.NlpModelLoader().is_available,
+        "vn_model_available": vn.is_available,
     }
 
 

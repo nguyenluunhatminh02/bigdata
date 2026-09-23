@@ -116,21 +116,27 @@ groups:
             Check connector health and upstream producers.
 
       # -----------------------------------------------------------------------
-      # NLP MODEL UNAVAILABLE — sentiment service is serving fallback only
+      # VN NLP MODEL UNAVAILABLE — VN sentiment degraded to fallback
       # -----------------------------------------------------------------------
+      # Scoped to reason="vn_model_unavailable" ONLY: reason="model_unavailable"
+      # (the EN XLM-R artifact) is a documented, permanent state — no EN ONNX
+      # export exists, English intentionally rides VADER (see nlp/models/README,
+      # "EN model export impractical"). Alerting on it would flap forever.
+      # The VN PhoBERT ONNX path IS the real regression class — it must never
+      # silently fall back to VADER/underthesea.
       - alert: NlpModelUnavailable
         expr: |
-          sum(increase(nlp_fallback_total{reason="model_unavailable"}[10m])) > 0
+          sum(increase(nlp_fallback_total{reason="vn_model_unavailable"}[10m])) > 0
         for: 5m
         labels:
           severity: warning
         annotations:
-          summary: "NLP sentiment model unavailable — serving fallback"
+          summary: "VN sentiment model unavailable — Vietnamese serving fallback"
           description: >
-            The NLP service handled requests via the fallback chain
-            (model_unavailable) in the last 10 minutes. Check that the
-            ONNX model artifact exists at nlp/models/xlmr-int8.onnx
-            and the service restarted after adding it.
+            Requests for Vietnamese text were served by the VADER/underthesea
+            fallback in the last 10 minutes — the PhoBERT ONNX path is down.
+            Check nlp/models/vn-phobert-int8.onnx exists in the sentiment
+            container and the service restarted after adding it.
 
       # -----------------------------------------------------------------------
       # HIGH FALLBACK RATE — sentiment scoring degraded (model errors / timeouts)
