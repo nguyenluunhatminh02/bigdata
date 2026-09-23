@@ -853,16 +853,20 @@ async def http_handler(path, request_headers):
         body = json.dumps({"data": {"token": _AUTH_BOOTSTRAP_TOKEN}}).encode()
         return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
+    # API routes — /api/health sits BEFORE the auth gate on purpose: the
+    # container healthchecks (dashboard's urllib and caddy's wget) run without
+    # a bearer, and the endpoint only mirrors ES liveness — no data, no side
+    # effects. Same placement rational as /api/token above.
+    if path == "/api/health":
+        body = json.dumps(get_health()).encode()
+        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
+
     # Auth gate: protect REST API when enabled.
     if DASHBOARD_AUTH and not _auth_ok(request_headers):
         return (401, [("Content-Type", "application/json"), *_CORS_HEADERS],
                 json.dumps({"error": "unauthorized"}).encode())
 
     # API routes
-    if path == "/api/health":
-        body = json.dumps(get_health()).encode()
-        return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
-
     if path.startswith("/api/stats"):
         range_key = "1m"
         if "?" in path:

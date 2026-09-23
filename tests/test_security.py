@@ -245,6 +245,25 @@ class TestAuthGate:
             assert not rs._auth_ok({"Authorization": "Bearer "})
             assert not rs._auth_ok({"Authorization": "Bearer whatever"})
 
+    def test_health_bypasses_auth_gate(self, rs):
+        # /api/health sits BEFORE the auth gate (container healthchecks have
+        # no bearer). Regression: Phase 28 moved it out from behind the gate
+        # after dashboard+caddy showed "unhealthy" (auth-on returned 401).
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"), \
+             patch.object(rs, "urlopen", return_value=MagicMock()):
+            status, _h, _b = _run_handler(rs, "/api/health", {})
+            assert status == 200
+
+    def test_stats_requires_auth_when_on(self, rs):
+        # The gate still protects everything else — /api/stats must 401
+        # without a bearer.
+        with patch.object(rs, "DASHBOARD_AUTH", True), \
+             patch.object(rs, "DASHBOARD_TOKEN", "tok"):
+            status, _h, body = _run_handler(rs, "/api/stats?range=1h", {})
+            assert status == 401
+            assert json.loads(body)["error"] == "unauthorized"
+
     def test_upgrade_rejected_at_http_layer_when_auth_on(self, rs):
         with patch.object(rs, "DASHBOARD_AUTH", True), \
              patch.object(rs, "DASHBOARD_TOKEN", "tok"):
