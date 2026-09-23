@@ -130,10 +130,16 @@ export default function App() {
     });
   }, [wsOnMessage]);
 
+  // REST endpoints require the bootstrap bearer, which is only set once the
+  // WS handshake has called initAuth(). Gate the initial data loads on
+  // isConnected so a fresh page never races the auth bootstrap and gets a
+  // 401 storm (repro: production behind Cloudflare — REST fired before the
+  // async /api/token completed, leaving charts stuck at "Waiting for data").
   useEffect(() => {
+    if (!isConnected) return;
     fetchTrend(timeRange).then(setTrendHistory);
     fetchScores(timeRange, searchKeyword).then(setScores);
-  }, [timeRange, searchKeyword]);
+  }, [isConnected, timeRange, searchKeyword]);
 
   // Full-corpus comment count (from the WS payload — the 'total' field).
   useEffect(() => {
@@ -145,6 +151,11 @@ export default function App() {
   // when the total actually changed since the last load, so the 2s WS ticks
   // don't hammer the API for no reason.
   useEffect(() => {
+    // Same auth-bootstrap gate as the trend/scores load above: the REST
+    // feed needs the bearer, which only exists after the WS handshake has
+    // run initAuth(). Without the gate this effect fires on the very first
+    // render (its ref starts at -1) and races the bootstrap → 401.
+    if (!isConnected) return;
     if (totalComments === lastLoadedTotalRef.current) return;
     lastLoadedTotalRef.current = totalComments;
     const controller = new AbortController();
@@ -155,7 +166,7 @@ export default function App() {
       })
       .catch(() => {});
     return () => controller.abort();
-  }, [totalComments, timeRange]);
+  }, [isConnected, totalComments, timeRange]);
 
   // Merge WS-scoped comments into the feed (dedup keyed by body).
   useEffect(() => {
