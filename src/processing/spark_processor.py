@@ -138,7 +138,13 @@ schema = StructType([
 # Spark sample up to 100 rows to infer types, which fails on a 1-row batch
 # ("Some of types cannot be determined by the first 100 rows") and crashed
 # the whole streaming query (14/09-23/09 downtime).
-_scored_schema = schema.add("cleaned_body", StringType(), True) \
+# NOTE: StructType.add() mutates the receiver IN PLACE, and StructType(fields)
+# ALIASES the passed list (see pyspark source: `self.fields = fields`), so wrap
+# in a fresh list — mutating the module-level parse schema would make
+# from_json() emit raw_words/filtered_words/sentiment_* columns and
+# Tokenizer would crash with "Output column raw_words already exists".
+_scored_schema = StructType(schema.fields[:]) \
+                       .add("cleaned_body", StringType(), True) \
                        .add("timestamp", TimestampType(), True) \
                        .add("raw_words", ArrayType(StringType(), True), True) \
                        .add("filtered_words", ArrayType(StringType(), True), True) \
