@@ -1470,3 +1470,28 @@ User approval "làm đi" cho 2 item từ Phase 25/26:
 
 ### Mở (user decision)
 - Không còn item mở từ Phase 25/26.
+
+## Phase 28: Healthcheck containers healthy (DONE 2026-09-23)
+
+### Triệu chứng (recon phase)
+- `docker ps`: dashboard & caddy **unhealthy** (dù stack 200 bình thường).
+- Log dashboard tràn `connection rejected (401 Unauthorized)` (WS probe không bearer).
+- `/api/health` (no auth) → **401** `{"error":"unauthorized"}` — healthcheck gọi endpoint sau auth gate.
+
+### Root cause
+- Phase-26 đặt auth gate **trước** `/api/health`. Container healthchecks không mang bearer (dashboard: `urllib.urlopen('/api/health')`; caddy: `wget --spider /api/health`) → 401 → cả 2 báo unhealthy. Gate nhầm range: health chỉ mirror ES liveness, không data.
+
+### Fix (verified)
+- `src/dashboard/realtime_server.py`: move route `/api/health` lên **trước** gate (cùng vị trí `/api/token`), kèm comment rationale. Auth gate vẫn bảo vệ mọi REST khác.
+- `tests/test_security.py`: +2 regression — `test_health_bypasses_auth_gate` (auth=on, no bearer → 200), `test_stats_requires_auth_when_on` (gate vẫn chặn stats).
+
+### Verification
+- Full suite: **493 passed, 8 skipped** (91 gốc + 2 mới).
+- `docker ps`: dashboard + caddy → **healthy** (monitor: `healthy / healthy`).
+- `/api/health` → **200** local `:8008`, qua Caddy `:8090`, qua prod `https://sentiment.caphesuachua.blog/api/health`.
+
+### Commit
+`c09905e fix(dashboard): health endpoint before auth gate — healthy container healthchecks`
+
+### Mở (user decision)
+- (none mới — tiếp tục từ Phase 27)
