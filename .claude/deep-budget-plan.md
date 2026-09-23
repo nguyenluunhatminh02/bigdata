@@ -1399,3 +1399,36 @@ User: paste link YouTube vào dashboard analyzer bị **400 Bad Request**.
 ### Mở (user decision)
 - SSL mode Cloudflare → Full (Strict).
 - Kiểm tra browser thật tại https://sentiment.caphesuachua.blog.
+
+## Phase 26: Review closure — 19 findings resolved + auth wiring (DONE 2026-09-23)
+
+### Workflow review (wf_8fc0e7f3-411) → 19 confirmed findings → tất cả đã xử lý
+
+**Đã fix (code):**
+- **#16 (med)** — Reddit branch thiếu try quanh `_score_texts`/`_index_docs` → wrap 502; YouTube HTTP 403 (commentsDisabled/quota) → 403 thay vì 500 generic (friendly 404 branch giờ reachable cho real failure mode).
+- **Rate/validation (HIGH/low)** — per-IP 10 req/60s + global 60/min sliding window (monotonic clock, Lock), 1MB body cap → 413, malformed JSON → 400, max_comments non-integer → 400. Order: auth 401 → rate 429 → body 413 → parse 400.
+- **#2 (low)** — sync httpx.Client trong async endpoint: documented NOTE (chấp nhận single-worker).
+- **#7 (low)** — CORS localhost-only justified comment (prod same-origin qua Caddy; CORS không phải security boundary).
+- **#10 (low)** — .env.example GRAFANA_PASSWORD section riêng + DEV-ONLY note.
+- **#1 (med)** — README Service Ports bảng 2 cột dev/boot + note remap; QUICKSTART + RUNBOOK note boot-stack ports.
+- **#3/#4/#12/#13/#14/#15** — Kibana dead refs xóa khỏi compose/env/scripts/docs (đã làm segment trước, verify lại).
+
+**health_check.sh (fix thật):**
+- Sources `.env` cho ES_PORT/ES_USERNAME/ES_PASSWORD (trước đây 401 vì không có creds).
+- `ZK_PORT=0` skip probe ZK (boot stack không publish 2181 ra host).
+- `.env`: ES_PORT=9200 → 9201, ES_URL → 9201 (khớp boot stack đang chạy).
+
+### E2E verified (boot stack, localhost:8090)
+- Clear: bulk 3 docs → count 6 → POST /api/clear `{"deleted":6}` → count 0.
+- GET /api/token → `{"data":{"token":...}}` (len 22) — wrapper shape.
+- 401 no-auth, 400 bad input, 413 size, security headers hiện diện.
+- Full suite: **491 passed, 8 skipped** (16 analyzer tests mới).
+
+### Commit
+`28363d5 feat(security): Clear button + analyzer auth chain, rate limiting, review fixes`
+
+### Cleanup
+- `thread.json` (0-byte rác) bỏ khỏi index + ignore; `.env.bak-*` (chứa secrets) unstage + ignore.
+
+### Mở (user decision, giữ nguyên)
+- SSL mode Cloudflare → Full (Strict); kiểm tra browser thật production URL.
