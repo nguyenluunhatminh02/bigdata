@@ -245,6 +245,7 @@ services:
     container_name: spark-submit
     profiles:
     - submit
+    restart: unless-stopped
     networks:
     - bigdata_network
     volumes:
@@ -270,6 +271,12 @@ services:
     - CHECKPOINT_PATH=hdfs://namenode:9000/user/hadoop/checkpoints
     - NLP_ENDPOINT=http://sentiment-service:8000
     - NLP_BATCH_SIZE=100
+    healthcheck:
+      test: ["CMD-SHELL", "pgrep -f 'spark-submit' >/dev/null 2>&1 || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 180s
     depends_on:
       spark-master:
         condition: service_started
@@ -284,6 +291,38 @@ services:
         limits:
           memory: 2G
           cpus: '1.0'
+  hn-producer:
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.hnproducer
+    container_name: hn-producer
+    restart: unless-stopped
+    networks:
+    - bigdata_network
+    environment:
+    - KAFKA_SERVERS=kafka:29092
+    - KAFKA_TOPIC=social-media-topic
+    - KAFKA_SECURITY_PROTOCOL=${KAFKA_SECURITY_PROTOCOL:-SASL_PLAINTEXT}
+    - KAFKA_SASL_MECHANISM=${KAFKA_SASL_MECHANISM:-SCRAM-SHA-512}
+    - KAFKA_SASL_USERNAME=${KAFKA_SASL_USERNAME:-client}
+    - KAFKA_SASL_PASSWORD=${KAFKA_SASL_PASSWORD:-client-secret}
+    - POLL_INTERVAL=60
+    - MAX_STORIES=10
+    healthcheck:
+      # python:3.11-slim has NO pgrep/ps — use POSIX /proc + kill -0 instead
+      test: ["CMD-SHELL", "test -r /proc/1/status && kill -0 1 2>/dev/null || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+    depends_on:
+      kafka:
+        condition: service_healthy
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.25'
   elasticsearch:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.12.0
     container_name: elasticsearch

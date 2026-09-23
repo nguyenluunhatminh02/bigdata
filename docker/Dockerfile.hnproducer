@@ -1,0 +1,23 @@
+# HackerNews Producer — supervised streaming of HN top stories + comments
+# into Kafka (SASL SCRAM auth via env). Runs the infinite poll loop from
+# src/producers/hackernews_producer.py; compose restart policy keeps it
+# alive across crashes.
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Only what the producer needs: kafka-python for the KafkaProducer and
+# standard lib for everything else. No NLP/Spark deps — this is purely
+# a data-ingest sidecar.
+RUN pip install --no-cache-dir \
+    "kafka-python>=2.0,<3" \
+    "python-dotenv"
+
+# Whole repo tree so `src.*` / `nlp.*` / `requirements.txt` resolve even if
+# the producer later grows imports (e.g. nlp.preprocess, faker).
+COPY src/ /app/src/
+COPY nlp/ /app/nlp/
+
+# The producer reads env (KAFKA_SERVERS, KAFKA_SASL_*, POLL_INTERVAL, …) from
+# the container environment; compose passes them from .env.
+CMD ["python", "-u", "src/producers/hackernews_producer.py"]
