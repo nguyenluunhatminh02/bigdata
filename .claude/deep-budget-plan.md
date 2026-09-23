@@ -1495,3 +1495,43 @@ User approval "làm đi" cho 2 item từ Phase 25/26:
 
 ### Mở (user decision)
 - (none mới — tiếp tục từ Phase 27)
+
+## Phase 29: Restore production ingest pipeline — schema mutation crash (DONE 2026-09-24)
+
+### Triệu chứng
+- Sau Phase-26 verify Clear button (bulk-delete ES `reddit_sentiment_index`), pipeline ingest chết: ES count = 0, ~466 messages nằm ứ trong Kafka.
+- spark-submit chạy nhưng **không xử lý được batch nào** — crash fatally ngay tại `main()`:
+  `pyspark.sql.utils.IllegalArgumentException: Output column raw_words already exists`
+  (Tokenizer.transform, spark_processor.py:463) → cả query chết, không batch nào chạy.
+
+### Root cause (verified bằng thử nghiệm)
+- `StructType.add()` **mutates receiver IN PLACE**, và `StructType(fields)` **aliases** list truyền vào (pyspark 3.4.1 source: `self.fields = fields`).
+- `_scored_schema = schema.add(...).add(...)` chain làm module-level `schema` (parse schema, 6 fields) phình thành **14 fields** — bao gồm `raw_words`, `filtered_words`, `sentiment_*`.
+- `from_json(col("json_data"), schema)` với schema 14-field emit các cột đó vào `cleaned_df` → `Tokenizer(inputCol="cleaned_body", outputCol="raw_words")` thấy `raw_words` đã tồn tại → fatal.
+- Chuỗi lỗi phase này (3 root causes độc lập, lần lượt gỡ):
+  1. `_score_partition` yield rỗng/short do `predict()` lọc None + cached tuples → `ValueError: Some of types cannot be determined by the first 100 rows` (fix `cea50ac`).
+  2. `toDF()` schema inference fail trên batch 1 row (fix `b2e58aa` — explicit `_scored_schema`; nhưng lại chính commit này vô tình tạo bug 3).
+  3. **Schema mutation trên** (fix `b7bf0eb`).
+
+### Fix (verified)
+- `src/processing/spark_processor.py`: `StructType(schema.fields[:])` — shallow-copy list để `.add()` chỉ append vào `_scored_schema`; kèm comment giải thích trap (in-place mutation + list aliasing) để không tái phạm.
+- Verify module-level: `schema` = **6 fields** (quay về parse schema đúng), `_scored_schema` = **14 fields**.
+- Rebuild `docker/submit/app_deps.zip` từ source (executors import qua `--py-files`, KHÔNG thấy `./src` mount — worker không mount /app).
+- `docker rm -f spark-submit` + fresh recreate (compose up reuse container cũ stale).
+
+### Verification
+- Container mới `e0e6073c960f`, query resume từ checkpoint:
+  ```
+  Batch 1: 1 records  → HDFS write OK → ES write OK
+  Batch 2: 465 records → HDFS write OK → ES write OK
+  ```
+- ES count: **466** (khớp chính xác với backlog Kafka).
+- Sample docs verified: `hn_story_49817469` NEUTRAL 0 ("Fixing the Portobello Police Station Clock"), `hn_49818796` POSITIVE 0.6597 ("This is what I want the internet to be. Great read.") — cả `sentiment_*` + `raw_words`/`filtered_words` (6/5 và 11/4 words) present.
+- Consumer group `spark-sentiment-consumer` active trên cả 3 partitions.
+
+### Commit
+`b7bf0eb fix(processing): build _scored_schema from schema copy — StructType.add mutates in place`
+
+### Mở (user decision)
+- **Confirmation needed**: producer background shells (HN poll) vẫn chạy — kiểm tra tính đúng đắn khi nào dừng (auto-hết timeout 180s / 30s mỗi vòng).
+- Test suite regression (full `pytest`) chưa re-run sau `b7bf0eb` — code chỉ đổi schema build, cần chạy lại nếu muốn xác nhận không break abstract tests.
