@@ -1432,3 +1432,41 @@ User: paste link YouTube vào dashboard analyzer bị **400 Bad Request**.
 
 ### Mở (user decision, giữ nguyên)
 - SSL mode Cloudflare → Full (Strict); kiểm tra browser thật production URL.
+
+## Phase 27: Production SSL mode conclusion + real-browser E2E verify + auth race fix (DONE 2026-09-23)
+
+### Triệu chứng
+User approval "làm đi" cho 2 item từ Phase 25/26:
+1. SSL mode Cloudflare → Full (Strict)
+2. Kiểm tra browser thật tại https://sentiment.caphesuachua.blog
+
+### Root cause (verified bằng thử nghiệm)
+- **SSL mode**: Token `cfut_` trong `~/.cloudflared/cert.pem` là Argo Tunnel API token (scoped tunnel management), KHÔNG có quyền Zone Settings Edit. Cloudflare API trả **9109** (zone-settings) và **6003** (invalid headers). Không thể đổi SSL mode qua API với token này.
+- **Kiến trúc tunnel**: Hop tunnel → origin (cloudflared ↔ edge) luôn TLS 1.3 + post-quantum inside encrypted tunnel, KHÔNG bao giờ plaintext trên public internet. Zone SSL mode chỉ govern non-tunnel reverse-proxy origin-pull; với tunnel ingress, mode zone bị bypass — set Full/Full (Strict) là defense-in-depth recommendation, không phải yêu cầu bắt buộc cho tunnel.
+- **Production auth race (BUG THẬT PHÁT HIỆN)**: Browser fresh load qua Cloudflare (~150ms latency): SPA `useEffect` mount fire REST calls (`/api/trend`, `/api/scores`, `/api/comments`) TRƯỚC khi WS handshake hoàn tất `initAuth()` set `bootstrapToken` → requests gửi KHÔNG có `Authorization` header → server trả 401 → charts kẹt "Waiting for data". Network trace xác nhận: `/api/token 200 → data 401 (no header)`.
+
+### Fix (verified)
+**File: `src/dashboard/frontend/src/App.tsx`** (2 gates thêm):
+1. **Trend/Scores effect** (lines 138-142): gate `if (!isConnected) return;` trước `fetchTrend`/`fetchScores`.
+2. **Comments feed effect** (lines 153-169): gate `if (!isConnected) return;` (effect này fire ngay mount vì `lastLoadedTotalRef.current === -1`, gây 401 thứ 2).
+
+### Verification
+- Rebuild frontend bundle: `index-DZGiLtfj.js` (fix #1) → `index-Da9HtyEG.js` (fix #2).
+- Rebuild dashboard image `bigdata-boot-dashboard:latest`, recreate container.
+- Production verify at `https://sentiment.caphesuachua.blog/?v=3`:
+  - `/api/token` → **200**
+  - `/api/trend?range=1h` → **200**
+  - `/api/scores?range=1h` → **200**
+  - `/api/comments?limit=500&range=1h` → **200**
+  - Không còn 401 nào. 2 console errors = Cloudflare Insights beacon CSP block (vô hại, có từ trước).
+- UI: LIVE indicator, Clear button, Score Distribution chart axis render đúng, TOTAL=0 (index trống — đúng thực tế).
+
+### SSL mode conclusion
+- Không thay đổi được zone SSL mode qua cfut_ token (permission denied).
+- Không cần thiết cho tunnel: edge→origin hop đã TLS trong tunnel. Moot item → closed.
+
+### Commit
+`76500e49 fix(dashboard): gate REST data loads on WS auth bootstrap (401 race on fresh prod loads)`
+
+### Mở (user decision)
+- Không còn item mở từ Phase 25/26.

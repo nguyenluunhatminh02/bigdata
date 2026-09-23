@@ -1,6 +1,6 @@
 {
   "targetTokens": 10000000000,
-  "usedReal": 129679708,
+  "usedReal": 239199832,
   "usedGuess": 0,
   "completed": false,
   "phases": {
@@ -190,7 +190,8 @@
     73000000,
     77000000,
     116000000,
-    129000000
+    129000000,
+    239000000
   ],
   "phase3_helm": {
     "status": "done",
