@@ -11,13 +11,17 @@ interface AnalyzeResult {
 }
 
 /**
- * Source-analyzer bar: paste a YouTube link, Reddit thread link, or raw text
- * → POST /api/analyze (fake-ES analyzer port, CORS `*`) → dashboard refreshes.
- * Reddit branch lives server-side in demo_fake_es.py.
+ * Source-analyzer bar: paste a YouTube link or raw text → POST /api/analyze →
+ * dashboard refreshes. Reddit is DISABLED (2026-09-24): Reddit blocks this
+ * host's IP for .json and serves a captcha to browsers; no Reddit API key is
+ * configured (REDDIT_CLIENT_ID/SECRET commented in .env). A reddit URL pasted
+ * in is rejected in the UI before hitting the analyzer.
  */
 const COUNT_OPTIONS = [300, 500, 1000];
 
 const analyzeUrl = import.meta.env.VITE_NLP_API_URL || '/api/analyze';
+// Disabled source — kept in one place so re-enabling = one flag + placeholder.
+const REDDIT_DISABLED = true;
 
 export function YouTubeAnalyzer() {
   const [input, setInput] = useState('');
@@ -49,13 +53,22 @@ export function YouTubeAnalyzer() {
     }
   }, []);
 
-  const isUrl = /youtu\.?be|youtube\.com|reddit\.com|^https?:\/\//i.test(input.trim());
+  const isUrl = /youtu\.?be|youtube\.com|^https?:\/\//i.test(input.trim());
+  const isRedditUrl = /reddit\.com/i.test(input.trim());
+  const redditBlocked = REDDIT_DISABLED && isRedditUrl;
 
   const submit = useCallback(() => {
     if (!input.trim()) return;
+    if (redditBlocked) {
+      // Reddit is disabled server-side too (IP-blocked, no API key) — the
+      // analyzer would only return the 502 honest error. Reject here with a
+      // clear message instead of a confusing "Analysis failed".
+      setErr('Reddit hiện bị tắt: host này bị Reddit chặn (.json 403) và chưa có REDDIT_CLIENT_ID/SECRET. Chỉ hỗ trợ YouTube.');
+      return;
+    }
     const base = isUrl ? { url: input.trim() } : { text: input.trim() };
     analyze({ ...base, max_comments: maxComments });
-  }, [analyze, input, isUrl, maxComments]);
+  }, [analyze, input, isUrl, redditBlocked, maxComments]);
 
   return (
     <div className={`yt-analyzer ${err ? 'yt-error' : ''}`}>
@@ -64,7 +77,7 @@ export function YouTubeAnalyzer() {
           value={input}
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && input.trim() && submit()}
-          placeholder="https://www.youtube.com/… hoặc https://www.reddit.com/r/…/comments/… → Enter"
+          placeholder="https://www.youtube.com/… → Enter (hoặc dán text để phân tích)"
           aria-label="Source link or text"
         />
         <select

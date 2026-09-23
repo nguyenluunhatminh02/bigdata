@@ -52,12 +52,17 @@ export function useWebSocket(): UseWebSocketReturn {
       return;
     }
 
-    // Protocol-aware URL: wss:// when the page itself is https, else ws://.
-    // Port defaults to 8008 (dev) or 443 under wss unless VITE_WS_PORT is set.
+    // Same-origin WebSocket: default to the page's own host (INCLUDING its
+    // port) so the connection flows through the reverse proxy that served the
+    // page — Caddy locally (:8090) and in production (:443 wss) — instead of a
+    // hardcoded dashboard port (:8008), which the proxy's CSP (`connect-src
+    // 'self'`) blocks as cross-origin. VITE_WS_PORT overrides for split-hosting
+    // setups (WS on a dedicated port, e.g. ws://api.example.com:8008).
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws';
-    const defaultPort = proto === 'wss' ? 443 : 8008;
-    const port = import.meta.env.VITE_WS_PORT || defaultPort;
-    const wsUrl = `${proto}://${window.location.hostname}:${port}`;
+    const wsHost = import.meta.env.VITE_WS_PORT
+      ? `${window.location.hostname}:${import.meta.env.VITE_WS_PORT}`
+      : window.location.host;
+    const wsUrl = `${proto}://${wsHost}`;
 
     // The browser can't set ws:// headers, so the token rides the
     // Sec-WebSocket-Protocol handshake ("dashboard-auth.<rng>"). It never

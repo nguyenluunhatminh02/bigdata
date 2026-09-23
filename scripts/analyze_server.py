@@ -175,7 +175,14 @@ def _index_docs(docs: list[dict]) -> None:
     """
     lines: list[str] = []
     for d in docs:
-        lines.append(json.dumps({"index": {"_index": ES_INDEX}}))
+        # Idempotent write: use comment_id as the ES document _id. Re-analyzing
+        # the same source (same video/thread) then REPLACES the existing rows
+        # instead of appending duplicates — repeat analysis of one video must
+        # not double the comment list in the dashboard. Without this, every
+        # POST /api/analyze for the same URL bulk-inserts the same
+        # yt_<vid>_<i> comment_ids again (verified duplicate bug, fixed here).
+        doc_id = d.get("comment_id") or _now_ms()
+        lines.append(json.dumps({"index": {"_index": ES_INDEX, "_id": doc_id}}))
         lines.append(json.dumps(d))
     payload = "\n".join(lines) + "\n"
     headers = {"Content-Type": "application/x-ndjson", **_es_auth_headers()}
