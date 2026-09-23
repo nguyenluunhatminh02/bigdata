@@ -419,9 +419,9 @@ services:
     networks:
     - bigdata_network
     environment:
-    - ES_URI=http://elasticsearch:9200
+    - ES_URI=http://${ES_USERNAME:-es_app}:${ES_PASSWORD}@elasticsearch:9200
     command:
-    - --es.uri=http://elasticsearch:9200
+    - --es.uri=http://${ES_USERNAME:-es_app}:${ES_PASSWORD}@elasticsearch:9200
     - --es.all
     - --es.indices
     depends_on:

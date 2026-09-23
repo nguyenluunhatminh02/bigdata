@@ -1575,3 +1575,45 @@ User approval "làm đi" cho 2 item từ Phase 25/26:
 - Các producer khác (newsapi/rss/youtube/reddit/data_bot/simulated) vẫn chưa được supervise — chỉ HN có compose service. Quyết định: containerize nốt các producer active hay giữ on-demand.
 - `ielts-lms-web` đang `Restarting (1)` trên cùng host — không thuộc bigdata stack, nhưng đang ăn tài nguyên; cần user xác nhận đó là service riêng hay cần attention.
 - consumer group describe vẫn hiển thị `-` khi chụp snapshot giữa các batch — nếu cần monitoring lag chính xác phải đợi giữa 2 batch, hoặc dùng `kafka-consumer-groups --describe --members` để xem commit real-time.
+
+---
+
+## Phase 31: Alerting & Monitoring live-stack review (DONE 2026-09-24)
+
+> Làm cho alerting/monitoring trên production stack TRUNG THỰC: loại target chết, sửa webhook sai, hoàn thiện chuỗi Prometheus → Alertmanager end-to-end.
+
+### Triệu chứng
+- Alertmanager config KHÔNG load được từ 2026-09-20 ("line 68: field timeout not found") — daemon chạy config cũ.
+- es-exporter chạy nhưng XÁC THỰC SAI (cố dùng `--es.username/--es.password` — flags không tồn tại trong v1.7.0; container restart-loop) → không có metrics indexing.
+- **Webhook receiver trỏ vào `alerting-service:8000/webhook` — SAI CẢ PORT LẪN THIẾT KẾ**: alerting-service (Python) nghe 9101 và là **webhook SENDER** (gửi payload Slack/Discord qua `WEBHOOK_URL`), KHÔNG có route `/webhook` inbound; port 8000 đóng → alertmanager mỗi lần notify đều dial-fail + retry storm.
+- 5/11 Prometheus targets DOWN: kafka:7071 (refused — không có JMX exporter), node-exporter:9100 (không tồn tại container), spark-master:8080/metrics/prometheus/ (trả HTML → parse error), zookeeper:8070 (refused — không có exporter), sentiment-health /health (trả JSON → parse error).
+- **KHÔNG có block `alerting:` trong prometheus.yml** → Prometheus đánh giá rules nhưng KHÔNG BAO GIỜ forward alert tới alertmanager (rules "firing" chỉ nằm local).
+
+### Root cause (verified bằng thử nghiệm)
+1. Alertmanager v0.27.0 KHÔNG expand `${ENV}` trong config file — cần URL literal; đồng thời URL rỗng gây crash `unsupported scheme "" for URL` (chỉ lộ khi full pipeline khởi tạo, dry-run không bắt được).
+2. **Bind mount pin inode**: chỉnh file host bằng rename-replace (editor/Write tool) KHÔNG cập nhật vào container đang chạy — md5 host ≠ md5 container; `/-/reload` cũng vô dụng vì NÓ ĐỌC inode CŨ. Cần `compose restart` (re-bind mount mới) — đây là gotcha vận hành lớn.
+3. Prometheus `alerting:` block thiếu = alert không forward.
+
+### Fix (verified)
+- `monitoring/alertmanager.yml`: comment hẳn webhook_configs (thay vì URL chết) — alert vẫn visible trong alertmanager/grafana, không emit retry storm; kèm template + instruction enable khi có WEBHOOK_URL thật.
+- `monitoring/prometheus.yml`: thêm `alerting:` → `alertmanagers: [alertmanager:9093]` (api_version v2, timeout 10s); comment hẳn 4 job chết (kafka, node, spark-master, zookeeper) + xóa sentiment-health (JSON-as-text), mỗi job disabled kèm chỉ dẫn re-enable (JMX exporter / node-exporter / spark.ui.prometheus.enabled / zookeeper-exporter); update header comment.
+- es-exporter auth: basic auth TRONG URI (`--es.uri=http://${ES_USERNAME}:${ES_PASSWORD}@elasticsearch:9200`) — đúng cho v1.7.0.
+- Restart (KHÔNG reload) prometheus + alertmanager để re-bind inode mới.
+- Synthetic probe alert POST → xác nhận dispatch đúng/không crash; xác nhận rules load 9/9.
+
+### Verification
+- **Targets: 6/6 UP, 0 down** (prometheus, elasticsearch, cadvisor, sentiment-service, alerting-service, alertmanager) — hết "noise target".
+- **Rules: 9/9 load, eval OK; `NlpModelUnavailable` FIRING** (thật, models missing) — 1 firing / 8 inactive.
+- **Chain E2E: Prometheus `NlpModelUnavailable` FIRING → alertmanager API hiện `active`** (discovered=1, notify errors=0, sent>0).
+- Alertmanager healthy, config load sạch (không YAML error), no dispatch retry storm.
+- `prometheus_notifications_alertmanagers_discovered=1`, `_errors_total=0`.
+
+### Commit
+(Bao gồm luôn thay đổi es-exporter auth còn uncommitted từ đầu phase)
+- `1cfc3b8` đã commit Phase 30.
+- (Phase 31 commits sẽ chốt dưới — xem bên dưới)
+
+### Mở (user decision)
+- **WEBHOOK_URL chưa cấu hình** — alerting-service (và alertmanager nếu enable) cần URL Slack/Discord/custom thật; hiện alert chỉ visible trong alertmanager/grafana.
+- **NlpModelUnavailable + NlpFallbackHigh đang FIRING LÀ ĐÚNG** — ONNX models (xlmr-int8.onnx, vn-phobert-int8.onnx) thực sự thiếu trong nlp/models/; sentiment-service đang serve VADER/underthesea fallback (`nlp_fallback_total{reason=model_unavailable}=2184`). Build models là task riêng (train_sentiment.py --export, cần data + GPU) — xem Phase sau.
+- Kafka/Zookeeper/Node/Spark metrics chưa có exporter — xem xét thêm khi cần deep cluster observability (ngoài scope hiện tại).

@@ -50,20 +50,32 @@ route:
 # =============================================================================
 receivers:
   # ---------------------------------------------------------------------------
-  # Default receiver — log + webhook to internal alerting service
+  # Default receiver — alerts are dispatched to the configured external
+  # webhook (Slack/Discord/custom). NOTE: Alertmanager does NOT expand ${ENV}
+  # in its config file — the URL must be a literal string.
+  #
+  # Alertmanager CANNOT hold an empty/blank URL ("unsupported scheme \"\""),
+  # so the webhook block is COMMENTED OUT until a real WEBHOOK_URL exists.
+  # While commented, notifications are NOT dispatched anywhere — alerts stay
+  # visible in alertmanager/grafana only. That is intentional: better silence
+  # than a per-alert retry storm against a dead internal URL.
+  #
+  # To enable delivery: uncomment, paste the real Slack/Discord/custom webhook
+  # URL (the same one src/alerting/sentiment_alert.py uses for its own
+  # outgoing payloads), then `curl -X POST localhost:9093/-/reload`.
   # ---------------------------------------------------------------------------
   - name: "default"
-    webhook_configs:
-      - url: "http://alerting-service:8000/webhook"
-        send_resolved: true
+    # webhook_configs:
+    #   - url: "https://hooks.slack.com/services/..."
+    #     send_resolved: true
 
   # ---------------------------------------------------------------------------
-  # Critical receiver — webhook + optional Slack / PagerDuty
+  # Critical receiver — same channel, just faster repeat (1h)
   # ---------------------------------------------------------------------------
   - name: "critical"
-    webhook_configs:
-      - url: "http://alerting-service:8000/webhook"
-        send_resolved: true
+    # webhook_configs:
+    #   - url: "https://hooks.slack.com/services/..."
+    #     send_resolved: true
     # Uncomment and configure for Slack notifications:
     # slack_configs:
     #   - channel: "#alerts-critical"

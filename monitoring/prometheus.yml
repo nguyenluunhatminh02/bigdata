@@ -1,16 +1,17 @@
 # =============================================================================
 # Prometheus Configuration — Big Data Sentiment Pipeline
 # =============================================================================
-# Scrapes metrics from all pipeline services:
-#   - Prometheus itself (self-monitoring)
-#   - Kafka             (JMX Exporter sidecar, port 7071)
-#   - Elasticsearch     (ES Exporter, port 9114)
-#   - Node Exporter     (host OS metrics, port 9100)
-#   - cAdvisor          (Docker container metrics, port 8080)
-#   - Spark Master      (Spark metrics, port 8080 /metrics/prometheus/)
-#   - Zookeeper         (ZooKeeper Exporter, port 8070)
-#   - Sentiment Service (custom FastAPI /metrics, port 8000)
-#   - AlertManager      (alertmanager metrics, port 9093)
+# Scrapes metrics from all ACTIVE pipeline services:
+#   - Prometheus itself      (self-monitoring)
+#   - Elasticsearch          (ES Exporter, port 9114)
+#   - cAdvisor               (Docker container metrics, port 8080)
+#   - Sentiment Service      (custom FastAPI /metrics, port 8000)
+#   - Alerting Service       (sentiment alert daemon metrics, port 9101)
+#   - AlertManager           (alertmanager metrics, port 9093)
+#
+# DISABLED targets (no exporter/endpoint in the live stack — see comments
+# inline in scrape_configs for re-enable instructions):
+#   - Kafka, Zookeeper, Node Exporter, Spark Master PrometheusServlet
 #
 # Access: http://localhost:9090
 # Reload: curl -X POST http://localhost:9090/-/reload
@@ -24,10 +25,18 @@ global:
     monitor: "bigdata-sentiment-pipeline"
 
 # =============================================================================
-# Alerting — rule files loaded by Prometheus, evaluated at evaluation_interval
+# Alerting — rule files evaluated by Prometheus; alerts forwarded to
+# Alertmanager (http://alertmanager:9093) for routing / dedup / delivery.
 # =============================================================================
 rule_files:
   - /etc/prometheus/prometheus_alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
+      timeout: 10s
+      api_version: v2
 
 # =============================================================================
 # Scrape Configurations
@@ -47,17 +56,20 @@ scrape_configs:
           service: "monitoring"
 
   # ---------------------------------------------------------------------------
-  # Kafka — JMX Exporter sidecar metrics (broker, topics, consumers)
+  # Kafka — DISABLED: no JMX exporter runs in the live stack.
+  # kafka:7071 refused. To re-enable: add a JMX exporter sidecar to the kafka
+  # container (KAFKA_OPTS=-javaagent:jmx_prometheus_javaagent.jar=7071:...)
+  # or run danielqsj/kafka-exporter against :9092 with SASL creds.
   # ---------------------------------------------------------------------------
-  - job_name: "kafka"
-    scrape_interval: 15s
-    scrape_timeout: 10s
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["kafka:7071"]
-        labels:
-          service: "kafka"
-          cluster: "bigdata"
+  # - job_name: "kafka"
+  #   scrape_interval: 15s
+  #   scrape_timeout: 10s
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["kafka:7071"]
+  #       labels:
+  #         service: "kafka"
+  #         cluster: "bigdata"
 
   # ---------------------------------------------------------------------------
   # Elasticsearch — via Prometheus ES Exporter
@@ -77,16 +89,17 @@ scrape_configs:
         replacement: "elasticsearch:9200"
 
   # ---------------------------------------------------------------------------
-  # Node Exporter — host-level CPU / memory / disk / network
+  # Node Exporter — DISABLED: no node-exporter container in the live stack.
+  # Host-level metrics would require adding a node-exporter service.
   # ---------------------------------------------------------------------------
-  - job_name: "node"
-    scrape_interval: 30s
-    scrape_timeout: 5s
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["node-exporter:9100"]
-        labels:
-          service: "host"
+  # - job_name: "node"
+  #   scrape_interval: 30s
+  #   scrape_timeout: 5s
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["node-exporter:9100"]
+  #       labels:
+  #         service: "host"
 
   # ---------------------------------------------------------------------------
   # cAdvisor — per-container resource metrics (CPU, memory, network, filesystem)
@@ -109,29 +122,33 @@ scrape_configs:
         replacement: "$1"
 
   # ---------------------------------------------------------------------------
-  # Spark Master — Spark application metrics
+  # Spark Master — DISABLED: master web UI (HTML) has no Prometheus endpoint.
+  # spark-master:8080/metrics/prometheus/ returned HTML, not metrics. To
+  # re-enable: run Spark with spark.ui.prometheus.enabled=true and
+  # spark.metrics.conf for the PrometheusServlet.
   # ---------------------------------------------------------------------------
-  - job_name: "spark-master"
-    scrape_interval: 15s
-    scrape_timeout: 10s
-    metrics_path: /metrics/prometheus/
-    static_configs:
-      - targets: ["spark-master:8080"]
-        labels:
-          service: "spark"
-          spark_role: "master"
+  # - job_name: "spark-master"
+  #   scrape_interval: 15s
+  #   scrape_timeout: 10s
+  #   metrics_path: /metrics/prometheus/
+  #   static_configs:
+  #     - targets: ["spark-master:8080"]
+  #       labels:
+  #         service: "spark"
+  #         spark_role: "master"
 
   # ---------------------------------------------------------------------------
-  # Zookeeper — cluster coordination metrics (via ZooKeeper Exporter)
+  # Zookeeper — DISABLED: no ZooKeeper exporter in the live stack.
+  # zookeeper:8070 refused. To re-enable: add zookeeper-exporter sidecar.
   # ---------------------------------------------------------------------------
-  - job_name: "zookeeper"
-    scrape_interval: 30s
-    scrape_timeout: 5s
-    metrics_path: /metrics
-    static_configs:
-      - targets: ["zookeeper:8070"]
-        labels:
-          service: "zookeeper"
+  # - job_name: "zookeeper"
+  #   scrape_interval: 30s
+  #   scrape_timeout: 5s
+  #   metrics_path: /metrics
+  #   static_configs:
+  #     - targets: ["zookeeper:8070"]
+  #       labels:
+  #         service: "zookeeper"
 
   # ---------------------------------------------------------------------------
   # Sentiment Service — custom FastAPI metrics (request rate, duration, scores)
@@ -145,16 +162,9 @@ scrape_configs:
         labels:
           service: "sentiment"
           component: "nlp"
-    # Scrape /health as a separate target for uptime tracking
-  - job_name: "sentiment-health"
-    scrape_interval: 30s
-    scrape_timeout: 5s
-    metrics_path: /health
-    static_configs:
-      - targets: ["sentiment-service:8000"]
-        labels:
-          service: "sentiment"
-          component: "health"
+    # NOTE: service uptime is tracked via this job's up metric; a separate
+    # /health scrape was previously attempted but fails (JSON body, not
+    # Prometheus text format) and has been removed.
 
   # ---------------------------------------------------------------------------
   # Alerting Service — consolidated sentiment alerting daemon metrics
