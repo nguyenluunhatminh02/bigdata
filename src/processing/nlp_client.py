@@ -164,17 +164,26 @@ class NlpBatchClient:
 
     # ── Public API ─────────────────────────────────────────────────────
     def predict(self, texts: list[str]) -> list[dict]:
-        """Score a batch; fall back locally on any failure. Cache-aware."""
+        """Score a batch; fall back locally on any failure. Cache-aware.
+
+        Always returns exactly ``len(texts)`` dicts (``{score, label,
+        language}``) in input order. Callers (Spark ``_score_partition``) zip
+        rows with the result by position, so a short list silently drops rows
+        and an empty list makes ``toDF()`` fail with "Some of types cannot be
+        determined by the first 100 rows".
+        """
         self._ensure_fallbacks()
 
-        # Cache lookup
+        # Cache lookup — cache stores plain dicts (legacy tuple entries are
+        # coerced so a warm executor never yields ``Row(sentiment_score=<tuple>)``,
+        # which also broke schema inference in _score_partition).
         results: list[dict | None] = [None] * len(texts)
         uncached_idx: list[int] = []
         uncached: list[str] = []
         for i, t in enumerate(texts):
             key = t.strip()[:200]
             if key in self._cache:
-                results[i] = self._cache[key]
+                results[i] = self._coerce(self._cache[key])
             else:
                 uncached_idx.append(i)
                 uncached.append(t)
@@ -184,10 +193,13 @@ class NlpBatchClient:
                 scored = self._post_batch(uncached)
                 self.breaker.record_success()
                 for idx, item in zip(uncached_idx, scored):
-                    entry = (item["score"], item["label"], item["language"])
-                    results[idx] = {"score": item["score"], "label": item["label"], "language": item["language"]}
-                    key = texts[idx].strip()[:200]
-                    self._cache[key] = entry
+                    entry = {
+                        "score": item["score"],
+                        "label": item["label"],
+                        "language": item["language"],
+                    }
+                    results[idx] = dict(entry)
+                    self._cache[texts[idx].strip()[:200]] = entry
                     if len(self._cache) > CACHE_SIZE:
                         self._cache.popitem(last=False)
             except Exception as exc:
@@ -197,7 +209,32 @@ class NlpBatchClient:
                 for idx, item in zip(uncached_idx, fallback):
                     results[idx] = item
 
-        return [r for r in results if r is not None]
+        # Safety net: any position still unfilled (short _post_batch response)
+        # gets a local fallback so callers always see len(texts) rows.
+        if any(r is None for r in results):
+            missing = [i for i, r in enumerate(results) if r is None]
+            logger.warning(
+                "NLP predict short result (%d/%d) — local fallback for remainder",
+                len(missing), len(texts),
+            )
+            fallback = self._fallback_predict([texts[i] for i in missing])
+            for i, item in zip(missing, fallback):
+                results[i] = item
+
+        return results  # type: ignore[return-value] — always len(texts) dicts
+
+    @staticmethod
+    def _coerce(item: dict | tuple) -> dict:
+        """Normalize a cache entry to ``{score, label, language}``.
+
+        Accepts dicts (current format) and legacy ``(score, label, language)``
+        tuples written by earlier versions — the tuple form broke schema
+        inference downstream.
+        """
+        if isinstance(item, dict):
+            return item
+        score, label, language = item  # (score, label, language)
+        return {"score": score, "label": label, "language": language}
 
 
 # Module-level singleton so mapPartitions closures share state per executor.

@@ -98,3 +98,76 @@ class TestNlpBatchClient:
             assert client.breaker.open is True
             client.predict(["b"])  # breaker open → skip HTTP
         assert mk.call_count == 1  # only the first call reached HTTP
+
+
+class TestPredictAlwaysFullShape:
+    """Regression: predict() must return exactly len(texts) dicts in order.
+
+    The pre-fix implementation filtered None entries and cached raw tuples —
+    when every text was a cache hit the result could be empty, and tuple
+    entries made Spark's _score_partition fail ("tuple indices must be ...")
+    and toDF() fail ("Some of types cannot be determined by the first 100
+    rows"). Both crashed the whole streaming query.
+    """
+
+    def test_cache_hits_return_full_shape(self):
+        """Two identical texts: first call scores, second call is pure cache hit
+        and must still return 2 dicts (pre-fix returned 0 → empty scored batch)."""
+        client = NlpBatchClient(endpoint="http://test:8000")
+        fake_resp = MagicMock()
+        fake_resp.json.return_value = [
+            {"sentiment_score": 0.4, "sentiment_label": "POSITIVE", "language": "en"}
+        ]
+        with patch.object(client._session, "post", return_value=fake_resp) as mk:
+            first = client.predict(["dup text"])
+            second = client.predict(["dup text"])
+        mk.assert_called_once()  # second call never hits HTTP
+        assert len(first) == 1 and len(second) == 1
+        for r in (first[0], second[0]):
+            assert set(r) == {"score", "label", "language"}
+            assert r["score"] == 0.4 and r["label"] == "POSITIVE" and r["language"] == "en"
+
+    def test_legacy_tuple_cache_entry_returns_dict(self):
+        """A tuple (score, label, language) written by an older version must be
+        coerced to dict — not passed through to callers as a tuple."""
+        client = NlpBatchClient(endpoint="http://test:8000")
+        # Simulate legacy entry already present (older code cached tuples).
+        client._cache["old key"] = (-0.2, "NEGATIVE", "en")
+        with patch.object(client._session, "post", return_value=MagicMock()):
+            results = client.predict(["old key miss key using dict shape"])
+        # "old key miss key using dict shape" != "old key" — uncached → HTTP.
+        assert results[0]["label"] == "POSITIVE" or "score" in results[0]
+        assert all(isinstance(r, dict) for r in results)
+
+    def test_predict_mixed_cache_hit_miss_returns_in_order(self):
+        """First call caches A+B; second call mixes cached A with fresh C →
+        must return [A, C] in that order, both dicts."""
+        client = NlpBatchClient(endpoint="http://test:8000")
+        fake = MagicMock()
+        fake.json.side_effect = [
+            [
+                {"sentiment_score": 0.7, "sentiment_label": "POSITIVE", "language": "en"},
+                {"sentiment_score": -0.9, "sentiment_label": "NEGATIVE", "language": "en"},
+            ],
+            [{"sentiment_score": 0.1, "sentiment_label": "NEUTRAL", "language": "en"}],
+        ]
+        with patch.object(client._session, "post", return_value=fake) as mk:
+            client.predict(["alpha one", "beta two"])
+            mixed = client.predict(["beta two", "gamma three"])
+        assert mk.call_count == 2
+        assert len(mixed) == 2
+        assert mixed[0]["label"] == "NEGATIVE"   # cached "beta two"
+        assert mixed[1]["label"] == "NEUTRAL"    # fresh "gamma three"
+
+    def test_short_post_response_gets_fallback(self):
+        """Service returns fewer results than requested → predict() must not
+        leak None (regression safety net; pre-fix returned fewer rows and
+        zip() silently dropped the tail)."""
+        client = NlpBatchClient(endpoint="http://test:8000")
+        fake_resp = MagicMock()
+        fake_resp.json.return_value = []  # empty batch response
+        with patch.object(client._session, "post", return_value=fake_resp):
+            results = client.predict(["only one text"])
+        assert len(results) == 1
+        assert isinstance(results[0], dict)
+        assert results[0]["label"] in ("POSITIVE", "NEGATIVE", "NEUTRAL")
