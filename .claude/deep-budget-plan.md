@@ -1535,3 +1535,43 @@ User approval "làm đi" cho 2 item từ Phase 25/26:
 ### Mở (user decision)
 - **Confirmation needed**: producer background shells (HN poll) vẫn chạy — kiểm tra tính đúng đắn khi nào dừng (auto-hết timeout 180s / 30s mỗi vòng).
 - Test suite regression (full `pytest`) chưa re-run sau `b7bf0eb` — code chỉ đổi schema build, cần chạy lại nếu muốn xác nhận không break abstract tests.
+
+---
+
+## Phase 30: Ingest Orchestration Hardening (DONE 2026-09-24)
+
+> Chống silent-failure cho ingest pipeline: restart policy + healthcheck + containerized producer.
+
+### Triệu chứng
+- `spark-submit` là service DUY NHẤT trong 16 service compose không có `restart: unless-stopped` — crash là silent SPOF cho toàn pipeline (chính kịch bản Phase 29: schema bug làm ingest chết âm thầm 10 ngày).
+- Producer chạy host-side (không .env SASL creds) từng zombie-qua-blocking-`.get()` — flatline Kafka offsets dù HN có story mới.
+- Consumer recon (17:29-17:31 GMT) báo "restart loop: apps 0000-0007 FINISHED trong 57 phút, CURRENT-OFFSET empty, ES stuck 466".
+
+### Root cause (verified bằng thử nghiệm)
+1. **"Restart loop" là FALSE ALARM** — apps 0000-0007 FINISHED là LỊCH SỬ các lần `docker rm -f spark-submit` do chính tôi làm trong Phase 29 (zip rebuild 17:12:59, recreate 17:28:14). Bằng chứng: `docker inspect` → `RestartCount=0, OOMKilled=false, ExitCode=0`; log từ 17:28 có **Batch 8→15 liên tục, HDFS OK + ES OK** (recon chỉ chụp snapshot 17:29-17:31 đúng lúc app mới khởi động chưa emit batch).
+2. **CURRENT-OFFSET empty trong recon** — consumer group describe chụp giữa lúc query mới start (join chưa commit batch đầu). Batch 15 commit chứng minh offset giờ có giá trị.
+3. **ES stuck 466 = producer chưa chạy thời điểm đó**, không phải consumer lỗi — hn-producer (compose service) bắt đầu gửi sau đó, ES 466→581 (+115).
+4. **HN producer healthcheck sai** — `pgrep` KHÔNG tồn tại trong `python:3.11-slim` (exit 127) → healthcheck vĩnh viễn `unhealthy` dù process khỏe. spark image (bde2020/spark) CÓ pgrep nên spark-submit healthy.
+
+### Fix (verified)
+- `docker-compose.boot.yml`:
+  - spark-submit: `restart: unless-stopped` + healthcheck `pgrep -f 'spark-submit'` (start_period 180s vì Spark khởi động chậm).
+  - NEW service `hn-producer`: Dockerfile mới `docker/Dockerfile.hnproducer` (python:3.11-slim + kafka-python + dotenv), SASL creds từ .env, `restart: unless-stopped`, depends_on kafka healthy, limits 256M/0.25cpu, healthcheck POSIX `/proc/1` + `kill -0` (sửa sau khi phát hiện python-slim thiếu pgrep).
+- Rebuild + recreate cả hai container thực tế.
+
+### Verification
+- `docker inspect hn-producer` → **Health=healthy** (trước: unhealthy; sau fix healthcheck POSIX: healthy trong 1 cycle).
+- `docker inspect spark-submit` → **healthy**, RestartCount=0.
+- hn-producer live: `sent=482 errors=0 rate=1.0-1.3 msg/s`, fetch 500 stories mỗi 60s.
+- spark-submit live: **Batch 8→15 liên tục** (HDFS + ES write OK mỗi batch), records 376→966, RSS ổn định 90MB, ES count **466→581** (+115 docs) và tiếp tục tăng khi producer replay.
+- Kafka offsets: log-end tăng 130761/131262/130785 → 130922/131418/130949 (producer đang gửi thật).
+- Master UI: 8 FINISHED (history) + 1 RUNNING (app-0008 hiện tại) — không restart.
+
+### Commit
+`1cfc3b8 feat(ops): supervise ingest — spark-submit restart policy + hn-producer compose service`
+
+### Mở (user decision)
+- ~~hn-producer MAX_STORIES~~ **ĐÃ VERIFIED KHÔNG PHẢI BUG** (2026-09-24): line 91 `logger.info("Fetched %d top stories")` log toàn bộ `top_ids` NHẬN TỪ API (500) TRƯỚC khi cắt `[:MAX_STORIES]` (line 93) — producer thực sự gửi 10 stories/poll đúng thiết kế; thông lượng 1 msg/s là từ HN comments per story. Không cần thay đổi.
+- Các producer khác (newsapi/rss/youtube/reddit/data_bot/simulated) vẫn chưa được supervise — chỉ HN có compose service. Quyết định: containerize nốt các producer active hay giữ on-demand.
+- `ielts-lms-web` đang `Restarting (1)` trên cùng host — không thuộc bigdata stack, nhưng đang ăn tài nguyên; cần user xác nhận đó là service riêng hay cần attention.
+- consumer group describe vẫn hiển thị `-` khi chụp snapshot giữa các batch — nếu cần monitoring lag chính xác phải đợi giữa 2 batch, hoặc dùng `kafka-consumer-groups --describe --members` để xem commit real-time.
