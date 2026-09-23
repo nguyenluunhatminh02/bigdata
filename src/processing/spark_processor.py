@@ -27,6 +27,7 @@ from pyspark.ml.feature import StopWordsRemover, Tokenizer
 from pyspark.sql import Row, SparkSession
 from pyspark.sql.functions import col, concat_ws, from_json, udf
 from pyspark.sql.types import (
+    ArrayType,
     DoubleType,
     StringType,
     StructField,
@@ -130,6 +131,21 @@ schema = StructType([
     StructField("subreddit",   StringType(), True),
     StructField("collected_at", StringType(), True),
 ])
+
+# Schema of the scored output DataFrame (final_df + sentiment columns).
+# Built statically so `_score_partition`'s mapPartitions RDD can be
+# materialized with an explicit schema — calling toDF() without one makes
+# Spark sample up to 100 rows to infer types, which fails on a 1-row batch
+# ("Some of types cannot be determined by the first 100 rows") and crashed
+# the whole streaming query (14/09-23/09 downtime).
+_scored_schema = schema.add("cleaned_body", StringType(), True) \
+                       .add("timestamp", TimestampType(), True) \
+                       .add("raw_words", ArrayType(StringType(), True), True) \
+                       .add("filtered_words", ArrayType(StringType(), True), True) \
+                       .add("word_cloud_text", StringType(), True) \
+                       .add("sentiment_score", DoubleType(), True) \
+                       .add("sentiment_label", StringType(), True) \
+                       .add("language", StringType(), True)
 
 
 # ---------------------------------------------------------------------------
@@ -481,7 +497,7 @@ def main():
                 mem_mb,
             )
 
-            scored = batch_df.rdd.mapPartitions(_score_partition).toDF()
+            scored = batch_df.rdd.mapPartitions(_score_partition).toDF(_scored_schema)
             write_batch(scored, batch_id)
         finally:
             batch_df.unpersist()
