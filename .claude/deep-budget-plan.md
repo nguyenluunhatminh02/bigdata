@@ -1611,9 +1611,52 @@ User approval "làm đi" cho 2 item từ Phase 25/26:
 ### Commit
 (Bao gồm luôn thay đổi es-exporter auth còn uncommitted từ đầu phase)
 - `1cfc3b8` đã commit Phase 30.
-- (Phase 31 commits sẽ chốt dưới — xem bên dưới)
+- `baee709 fix(monitoring): honest alert chain — ES exporter auth, dead scrapes removed, Prometheus→Alertmanager wired` — Phase 31 closure.
 
 ### Mở (user decision)
 - **WEBHOOK_URL chưa cấu hình** — alerting-service (và alertmanager nếu enable) cần URL Slack/Discord/custom thật; hiện alert chỉ visible trong alertmanager/grafana.
 - **NlpModelUnavailable + NlpFallbackHigh đang FIRING LÀ ĐÚNG** — ONNX models (xlmr-int8.onnx, vn-phobert-int8.onnx) thực sự thiếu trong nlp/models/; sentiment-service đang serve VADER/underthesea fallback (`nlp_fallback_total{reason=model_unavailable}=2184`). Build models là task riêng (train_sentiment.py --export, cần data + GPU) — xem Phase sau.
 - Kafka/Zookeeper/Node/Spark metrics chưa có exporter — xem xét thêm khi cần deep cluster observability (ngoài scope hiện tại).
+
+---
+
+## Phase 32: Frontend real-browser E2E + Production deploy + idempotency verify (DONE 2026-09-24)
+
+> User request: "test ở web phía frontend 2 cái 1 là link youtube bất kì … comment có bị lặp ở phần kết quả hay gì không … sau đó ổn hết rồi deploy lên production rồi tiếp tục test trên production tương tự đi" (final: YouTube-only, Reddit disabled per user decision).
+
+### Triệu chứng / user asks
+1. Analyze 1 random YouTube link on the real frontend; verify it "works perfectly" and **comments are not duplicated** in the results.
+2. Once stable → deploy to production → repeat the same test on production.
+
+### Root cause — the duplicate bug (found during local E2E)
+`scripts/analyze_server.py::_index_docs` bulk-inserted docs into ES **without `_id`** → every re-analysis of the same source appended the SAME `comment_ids` again (verified: analyzing dQw4w9WgXcQ twice grew yt docs 300→600, ES total 788→1088+, duplicate comment_id terms-agg returned rows).
+
+### Fix (commit `4d455e1`)
+- **Idempotent ES writes:** `_index_docs` now bulk-uses `{"index": {"_index": ES_INDEX, "_id": comment_id}}` — repeat analysis REPLACES the same rows (`yt_<vid>_<i>`) instead of appending; fallback `_now_ms()` when no id.
+- **WebSocket dead-through-proxy (WS bug, user said fix now):** `useWebSocket.ts` now builds same-origin `ws(s)://<current host>` (with `VITE_WS_PORT` override) instead of hardcoded `:8008` — which Caddy's CSP `connect-src 'self'` blocked. Handshake: `/api/token` bootstrap + `Sec-WebSocket-Protocol: dashboard-auth.<token>`, protocol-echo verify, exponential backoff 2s→30s.
+- **Reddit DISABLED (user decision — no API key, host IP-blocked):** `YouTubeAnalyzer.tsx` `REDDIT_DISABLED=true`, UI rejects reddit URLs with "Reddit hiện bị tắt: … Chỉ hỗ trợ YouTube."; placeholder updated.
+
+### Verification (live, user-facing E2E — local then production)
+Local (:8090) — YouTube dQw4w9WgXcQ:
+- 1st analyze: `300 comments → tổng 788 (fetched 300)`, summary 121 pos/128 neu/51 neg, AVG 0.12; ES yt=300, total 1088 (after earlier corpus), **duplicate agg `[]`**.
+- 2nd analyze: **ES yt STILL 300, total STILL 1088** — `[]` duplicates (bug previously doubled 300→600).
+- Dashboard: Latest 50 + All (500/1088) unique rows; Reddit URL → disabled message, no request.
+Production (https://sentiment.caphesuachua.blog — deploy = rebuild + recreate at 01:43/01:46):
+- Prod bundle verified serving fixes (curl assets: new placeholder, `window.location.host`, Reddit msg).
+- 1st prod analyze: `300 comments → tổng 1088 (fetched 300)`; All Comments (500/1088).
+- 2nd prod analyze (repeat, re-click): same `300 → tổng 1088`; All Comments (502/1088, +2 transient crawler rows — normal ingest, NOT +300).
+- **ES prod proof:** `yt_dQw4w9WgXcQ_*` docs = **300**, distinct comment_id buckets = 300 → **0 duplicates**; per-subreddit {hackernews: 788, youtube: 300}; total 1088.
+- WS LIVE badge + "last 2:06 AM" over wss through Caddy/Cloudflare (same-origin WS fix works on prod TLS).
+
+### Gotchas recorded
+- **ES query shape:** aggregations on `comment_id` must use `comment_id.keyword`; a `prefix` on the analyzed field returns 0 (token-before-termination artifact) — use `wildcard comment_id.keyword: yt_<vid>_*` for per-video counts.
+- **Prod first-nav after deploy** can serve a stale cached `index.html` (placeholder showed old reddit text though the served bundle had fixes) — CDN/cache staleness, hard-refresh heals; ruled non-blocking.
+- Caddy acl = browser-only path: direct `curl /api/analyze` → 401 (forward_auth needs the SPA's `Authorization: Bearer`); the real test path is the browser UI — which is what the user asked for.
+
+### Commit
+`4d455e1 fix(analyze): idempotent ES writes + same-origin WS + disable Reddit`
+
+### Mở (user decision)
+- Reddit: re-enable when `REDDIT_CLIENT_ID/SECRET` exist — one flag `REDDIT_DISABLED=false` in YouTubeAnalyzer.tsx; server-side branch already auto-detects.
+- Analyzer rate limits (10 req/60s per IP, global 60) are in place — visible as 429 for burst tests.
+- YouTube comments-disabled/quota 403s surface as honest SPA errors (mapped to 403 in analyze_server.py).
