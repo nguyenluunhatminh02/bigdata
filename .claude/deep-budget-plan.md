@@ -2465,3 +2465,29 @@ Dashboard image multi-stage (docker/Dockerfile.dashboard) build React frontend t
 
 ### Mở
 - Phase 48: (1) Frontend feed filter cho RSS docs — `matchSources` chặn `rss_*` khỏi "Nguồn: Youtube" hardcoded; (2) verify EN model label-order trước khi deploy; (3) YouTubeAnalyzer total-snapshot trước ES write.
+
+## Phase 48: Analyzer total-snapshot + EN label-order verify (DONE 2026-09-24)
+
+### Triệu chứng
+- POST /api/analyze trả `total` đọc SAU lúc bulk-insert → race với poll ~2s của dashboard: SPA có thể hiện số đã tính cả hàng vừa insert, không xác định.
+- Nghi (chưa verify) EN model đổi nhãn-order → deploy nhầm `{0: NEG, 1: POS, 2: NEU}`.
+
+### Root cause
+- `_index_docs(docs)` trả void; endpoint gọi `_es_total()` ngay trước return — sau write nên non-deterministic.
+- EN label-order chưa có probe live nào chốt.
+
+### Fix
+- `_append_docs` (rename từ `_index_docs`) snapshot `_es_total()` TRƯỚC write, trả `before`; cả 2 nhánh (Reddit/YouTube-text) report `"total": before` — deterministic = con số dashboard hiện ngay trước khi analyze này đổ vào.
+- Kèm: `httpx.Client(timeout=600.0)` cho /batch_predict (ONNX thread-pin ~123s/300 texts; 120s sát trần) — đã tồn tại uncommitted cùng `nlp/model_loader.py` ORT thread-pin theo cgroup cpu.max.
+
+### Verification
+- 3 tests mới `TestAppendDocsSnapshot`: (a) event log search-before-bulk, (b) total query fail (503) → degrade 0 mà bulk vẫn ghi, (c) endpoint report `total == 42` snapshot.
+- Full suite 548 passed / 8 skipped (trước 545); analyze_server coverage 79%.
+- EN label-order VERIFIED LIVE qua /batch_predict probe trên sentiment-service container: POSITIVE 0.85/2.29, NEGATIVE -0.90/-1.93, NEUTRAL 0.0 — đúng `{0: NEG, 1: POS, 2: NEU}`; phát hiện EN `xlmr-int8.onnx` KHÔNG nằm trong container (EN rơi VADER fallback) + thiếu `lid.176.bin` (heuristic) — hành vi đã biết, không phải lỗi deploy.
+- Item (1) DISPOSED: `matchSources`/"Nguồn: Youtube" hardcoded KHÔNG tồn tại — Phase 41 (8689031) thay bằng `sourceOptions` live + filter so khớp chính xác; Phase 47 đã verify dropdown liệt kê 7 `rss_*` sources.
+
+### Commit
+`fix(analyzer): snapshot ES total before analyze write (Phase 48)`
+
+### Mở
+- Phase 49: (1) rebuild/recreate container `analyzer` + smoke POST /api/analyze qua Caddy → xác nhận `total` deterministic trên dashboard; (2) commit cặp perf: ORT thread-pin (`nlp/model_loader.py`) + 600s timeout (`analyze_server.py`) nếu tách riêng Phase 48; (3) rà `sentiment-service` EN path — cân nhắc bake `xlmr-int8.onnx` vào image hay ghi nhận VADER-fallback là hành vi cố ý.

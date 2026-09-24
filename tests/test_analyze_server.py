@@ -146,22 +146,24 @@ class TestAnalyzeBranches:
     def test_youtube_ok_returns_analyze_shape(self, _vid, _gc, client):
         captured: dict = {}
 
-        def _fake_index_docs(docs):
+        def _fake_append_docs(docs):
+            # Phase 48: _append_docs returns the pre-write corpus total, which
+            # the endpoint reports as `total` (snapshot-before-write contract).
             captured["docs"] = docs
+            return 42
 
         with patch.object(mod, "_score_texts",
                           return_value=[{"score": 0.9, "label": "POSITIVE",
                                          "language": "en"},
                                         {"score": -0.8, "label": "NEGATIVE",
                                          "language": "en"}]):
-            with patch.object(mod, "_index_docs",
-                              side_effect=_fake_index_docs):
-                with patch.object(mod, "_es_total", return_value=42):
-                    r = client.post(
-                        "/api/analyze",
-                        json={"url": "https://youtube.com/watch?v=dQw4w9WgXcQ"},
-                        headers=_auth_headers(),
-                    )
+            with patch.object(mod, "_append_docs",
+                              side_effect=_fake_append_docs):
+                r = client.post(
+                    "/api/analyze",
+                    json={"url": "https://youtube.com/watch?v=dQw4w9WgXcQ"},
+                    headers=_auth_headers(),
+                )
         assert r.status_code == 200
         body = r.json()
         assert set(body) == {"video", "analyzed", "total", "summary"}
@@ -231,6 +233,100 @@ class TestAnalyzeBranches:
             )
         assert r.status_code == 403
         assert "403" in r.json()["error"]
+
+
+class TestAppendDocsSnapshot:
+    """Phase 48(3): _append_docs returns the pre-write corpus total."""
+
+    def test_es_total_snapshotted_before_bulk_post(self):
+        """The snapshot query must run BEFORE the _bulk POST — ordering the
+        event log (ES search vs ES bulk) is the whole point: reading the
+        total after the insert re-counts the new rows and the SPA shows a
+        non-deterministic 'tổng'."""
+        events: list[str] = []
+
+        class _Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"errors": False, "items": []}
+
+        class _Client:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            @staticmethod
+            def post(url, **kw):
+                events.append("bulk" if url.endswith("/_bulk") else "search")
+                return _Resp()
+
+        with patch.object(mod.httpx, "Client", return_value=_Client()):
+            with patch.object(mod, "_es_auth_headers", return_value={}):
+                total = mod._append_docs([{"comment_id": "x", "body": "hi"}])
+
+        assert events[0] == "search", "corpus total must be read pre-insert"
+        assert events[-1] == "bulk"
+        assert isinstance(total, int)
+
+    def test_returns_int_even_when_total_query_fails(self):
+        """ES outage mid-analyze: the snapshot cannot be read, so _append_docs
+        degrades to total=0 rather than crashing the whole request — the bulk
+        write is still the point of the request (and may still succeed)."""
+        class _Search_Resp:
+            status_code = 503
+
+            @staticmethod
+            def json():
+                return {}
+
+        class _Bulk_Resp:
+            status_code = 200
+
+            @staticmethod
+            def json():
+                return {"errors": False, "items": []}
+
+        class _Client:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            @staticmethod
+            def post(url, **kw):
+                return _Search_Resp() if url.endswith("/_search") \
+                    else _Bulk_Resp()
+
+        with patch.object(mod.httpx, "Client", return_value=_Client()):
+            with patch.object(mod, "_es_auth_headers", return_value={}):
+                total = mod._append_docs([{"comment_id": "x"}])
+        assert total == 0
+
+    @patch("scripts.analyze_youtube.get_comments", return_value=["ok"])
+    @patch("scripts.analyze_youtube.video_id_from_url",
+           return_value="dQw4w9WgXcQ")
+    def test_endpoint_reports_snapshot_not_post_write_total(self, _vid, _gc,
+                                                             client):
+        """End-to-end: the `total` in the analyze response is the snapshot
+        _append_docs returned (42), not a fresh post-write count (which the
+        old code fetched at return time)."""
+        with patch.object(mod, "_score_texts",
+                          return_value=[{"score": 0.1, "label": "NEUTRAL",
+                                         "language": "en"}]):
+            with patch.object(mod, "_append_docs", return_value=42) as m:
+                r = client.post(
+                    "/api/analyze",
+                    json={"url": "https://youtube.com/watch?v=dQw4w9WgXcQ"},
+                    headers=_auth_headers(),
+                )
+        assert r.status_code == 200
+        assert r.json()["total"] == 42
+        m.assert_called_once()
 
 
 class TestScoreContract:

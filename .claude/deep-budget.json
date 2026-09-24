@@ -1,6 +1,6 @@
 {
   "targetTokens": 10000000000,
-  "usedReal": 639341362,
+  "usedReal": 16480000,
   "usedGuess": 0,
   "completed": false,
   "phases": {
@@ -97,6 +97,7 @@
     "verdict": "NOT production-ready. [verified] suite+compose+dataset+SCRAM-live; [unverified] helm/frontend/SCRAM-today/18-service; [blocked] live ES/Spark/HDFS, ONNX export"
   },
   "completedTasks": [
+    "Phase 48: analyzer pre-write total snapshot (_append_docs) + EN label-order live verify + disposed stale frontend RSS item — suite 548 pass / 8 skip, analyze_server 79% cov",
     "Phase 4: integration tests — live dashboard WS+REST -> demo fake-ES over real sockets (13 tests); 4 real bugs fixed (3 production + 1 test-infra websockets stub pollution); full suite 338 pass / 8 skip",
     "Phase 7: final verification (322 pass, 48%, build clean, YAML clean) + 6 honest conventional commits; tracked tree clean",
     "Phase 6: STATUS/README synced with only verifiable numbers (322/48%), 85% claim corrected",
@@ -106,8 +107,8 @@
   ],
   "sessionId": "unknown",
   "startedAt": "now",
-  "lastUpdated": "now",
-  "lastTranscriptPath": "/home/kronosss2002/.claude/projects/-home-kronosss2002-bigdata/c84fa483-f6b8-4ad8-9b6e-a30f79730f2b.jsonl",
+  "lastUpdated": "2026-09-24",
+  "lastTranscriptPath": "/home/kronosss2002/.claude/projects/-home-kronosss2002-bigdata/3c331370-45c2-4f13-a8a8-1088da5167bc.jsonl",
   "checkpointsSeen": [
     9000000,
     97000000,
@@ -204,7 +205,31 @@
     607000000,
     622000000,
     629000000,
-    639000000
+    639000000,
+    825000000,
+    833000000,
+    21000000,
+    839000000,
+    39000000,
+    866000000,
+    61000000,
+    889000000,
+    890000000,
+    896000000,
+    897000000,
+    900000000,
+    901000000,
+    905000000,
+    908000000,
+    62000000,
+    63000000,
+    65000000,
+    66000000,
+    67000000,
+    68000000,
+    70000000,
+    72000000,
+    16000000
   ],
   "phase3_helm": {
     "status": "done",
@@ -250,5 +275,16 @@
     "status": "done",
     "date": "2026-09-20",
     "summary": "Full 17-service docker stack booted on remapped ports (docker-compose.boot.yml, project bigdata-boot) — the stack that NEVER booted before. All healthchecked services green; demo untouched (8008/9200 alive, 0 docs). Root-cause fixes: prometheus alerts max(1,..) PromQL -> clamp_min; alertmanager webhook http_config timeout removed (2 receivers); ELASTIC_PASSWORD generated & .env'd (was empty -> 401s); kafka SCRAM users bootstrapped (bootstrap_kafka_security.sh --users had never run; schema-registry still used client-secret -> created admin+client in ZK); compose JAAS client-secret default fixed; kibana_system service user created (elastic forbidden to kibana); dashboard/sentiment healthchecks rewritten to python3 urllib (images lack curl); spark-master healthcheck localhost -> spark-master hostname; stale zookeeper/kafka containers + cluster-id-mismatched kafka volume cleaned; spark images 3.4.1->3.3.0 (tag exists), submit entrypoint --packages 3.3.0. Verification: 17/17 Up, HTTP smoke all remapped ports (spark-ui 8080, worker 8082, kibana 5601, schema 8084, prom 9090, grafana 3030, cadvisor 8083, alertmgr 9093, sentiment 8002, namenode 9870, ES 9201 green), demo total 0"
+  },
+  "phase48": {
+    "status": "done",
+    "date": "2026-09-24",
+    "summary": "Analyzer total-snapshot: _append_docs (ex-_index_docs) reads _es_total() BEFORE bulk-write and both endpoint branches (Reddit + YouTube/text) report that pre-write snapshot as `total` — kills the race against the dashboard's ~2s poll where `total` could count the just-inserted rows. Companion uncommitted perf carried along: httpx 600s timeout for /batch_predict (ONNX thread-pin ~123s/300 texts vs old 120s ceiling) + nlp/model_loader.py ORT intra_op threads pinned to cgroup cpu.max (16->25.8s/pass, 1->0.6s/pass measured).",
+    "item1_frontend_rss_filter": "DISPOSED as stale — `matchSources` / hardcoded 'Nguồn: Youtube' do not exist; Phase 41 (8689031) replaced them with live sourceOptions + exact-equality filter, Phase 47 verified 7 rss_* sources in prod dropdown.",
+    "item2_en_label_order": "VERIFIED LIVE via /batch_predict probes on the running sentiment-service: EN pos/neg/neu + VN pos/neg/ambiguous all correct labels (POSITIVE 0.85/2.29, NEGATIVE -0.90/-1.93, NEUTRAL 0.0) — confirms {0:NEG,1:POS,2:NEU}. Side-finding: EN xlmr-int8.onnx NOT in the image (EN served by VADER fallback) and lid.176.bin absent (heuristic lang detect) — known behavior, deferred to Phase 49 decision.",
+    "item3_total_snapshot": "IMPLEMENTED — 3 new tests in TestAppendDocsSnapshot pin: (a) search-before-bulk event ordering, (b) snapshot query 503 degrades to total=0 while bulk still succeeds, (c) endpoint reports _append_docs' snapshot (42) not a post-write count.",
+    "suite": "548 passed / 8 skipped (was 545); analyze_server.py coverage 79%; no new ruff CI-gate findings (3 pre-existing identical on HEAD).",
+    "commit": "fix(analyzer): snapshot ES total before analyze write (Phase 48)",
+    "open": "Phase 49: deploy analyzer (rebuild+recreate) + prod smoke of deterministic total; split/commit ORT thread-pin perf pair; decide xlmr-int8.onnx bake-in vs documented VADER fallback."
   }
 }

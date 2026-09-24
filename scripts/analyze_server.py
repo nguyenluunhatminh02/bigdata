@@ -164,8 +164,15 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def _index_docs(docs: list[dict]) -> None:
+def _append_docs(docs: list[dict]) -> int:
     """Bulk-insert into real ES with the exact doc shape the dashboard reads.
+
+    Returns the corpus doc-count snapshot taken BEFORE the write. The
+    dashboard polls every ~2s and re-reads the total itself; reading AFTER
+    the insert here would race the dashboard's own refresh and report a
+    non-deterministic 'tổng' (the SPA landed on a number that may already
+    count the just-inserted rows). Pre-write is deterministic: it equals
+    what the dashboard would have shown just before this analyze landed.
 
     NOTE: synchronous httpx.Client inside an async endpoint blocks the event
     loop. This service runs as a single uvicorn worker and the calls are
@@ -173,6 +180,7 @@ def _index_docs(docs: list[dict]) -> None:
     If the analyzer ever needs to scale under concurrent load, swap these
     for `httpx.AsyncClient` + `await`.
     """
+    before = _es_total()
     lines: list[str] = []
     for d in docs:
         # Idempotent write: use comment_id as the ES document _id. Re-analyzing
@@ -197,6 +205,7 @@ def _index_docs(docs: list[dict]) -> None:
                 None,
             )
             raise RuntimeError(f"ES bulk item error: {json.dumps(first)[:300]}")
+    return before
 
 
 def _es_total() -> int:
@@ -212,9 +221,16 @@ def _es_total() -> int:
 
 
 def _score_texts(texts: list[str]) -> list[dict]:
-    """One /batch_predict call → [{score, label, language}], truncating long bodies."""
+    """One /batch_predict call → [{score, label, language}], truncating long bodies.
+
+    Timeout: 600s. Analyzer batches up to 300 YouTube comments; with the ONNX
+    session pinned to the CPU-quota thread count (see nlp/model_loader.py) a
+    full 300-text pass measures ~123s ≈ 0.41s/item (CPU quota 0.5). 120s was
+    cutting it within 3s of the ceiling (and the old 16-thread build timed
+    out at 123s → 500); 600 leaves comfortable headroom for batch+ES jitter.
+    """
     reqs = [{"body": t[:_BODY_CAP], "subreddit": "youtube"} for t in texts]
-    with httpx.Client(timeout=120.0) as client:
+    with httpx.Client(timeout=600.0) as client:
         r = client.post(f"{SENTIMENT_URL}/batch_predict", json=reqs)
         if r.status_code >= 300:
             raise RuntimeError(
@@ -320,7 +336,7 @@ async def analyze(payload: Request):
                 for d, c in zip(docs, comments):
                     d["score"] = c.get("score") or 0
                     d["depth"] = c.get("depth") or 0
-                _index_docs(docs)
+                before = _append_docs(docs)
             except Exception:
                 # Same 502 contract as the YouTube branch: a sentiment-service
                 # outage or ES write failure is a backend problem, not a user
@@ -328,7 +344,7 @@ async def analyze(payload: Request):
                 logger.exception("Reddit analyze failed")
                 return JSONResponse({"error": "Analysis failed"}, status_code=502)
             return {"video": notes, "analyzed": len(docs),
-                    "total": _es_total(), "summary": _summary(docs)}
+                    "total": before, "summary": _summary(docs)}
 
     # ===== YouTube or plain text =====
     comments: list[dict] = []
@@ -379,13 +395,13 @@ async def analyze(payload: Request):
     scored = _score_texts([c["body"] for c in comments])
     docs = _docs_from_comments(comments, scored, "youtube")
     try:
-        _index_docs(docs)
+        before = _append_docs(docs)
     except Exception:
         logger.exception("Index failed")
         return JSONResponse({"error": "Index failed"}, status_code=502)
 
     return {"video": notes, "analyzed": len(docs),
-            "total": _es_total(), "summary": _summary(docs)}
+            "total": before, "summary": _summary(docs)}
 
 
 @app.post("/api/clear")
