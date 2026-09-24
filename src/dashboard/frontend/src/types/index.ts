@@ -5,6 +5,13 @@ export interface Stats {
   neutral: number;
   avg_score: number;
   timestamp: string;
+  /**
+   * Per-source sentiment breakdown (Phase 39). `total` is the source's doc
+   * count in the selected range; the label keys are optional because a
+   * source may have zero comments of that label (sub-aggregation omits
+   * empty buckets).
+   */
+  subreddits?: Record<string, { total: number; POSITIVE?: number; NEGATIVE?: number; NEUTRAL?: number }>;
 }
 
 export interface Comment {
@@ -43,7 +50,6 @@ export interface WSMessage {
 }
 
 export interface DetailedStats extends Stats {
-  subreddits: Record<string, number>;
   positive_pct: number;
   negative_pct: number;
   neutral_pct: number;

@@ -375,7 +375,7 @@ export default function App() {
         </div>
 
         <div className="charts-row">
-          <SubredditChart comments={data?.comments || []} />
+          <SubredditChart comments={data?.comments || []} sources={displayStats?.subreddits} />
         </div>
 
         <div className="bottom-row">

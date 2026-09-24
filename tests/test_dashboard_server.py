@@ -154,8 +154,17 @@ class TestGetStats:
             "avg_score": {"value": 0.25},
             "subreddits": {
                 "buckets": [
-                    {"key": "sub1", "doc_count": 60},
-                    {"key": "sub2", "doc_count": 40},
+                    {"key": "sub1", "doc_count": 60,
+                     "sentiments": {"buckets": [
+                         {"key": "POSITIVE", "doc_count": 30},
+                         {"key": "NEUTRAL", "doc_count": 20},
+                         {"key": "NEGATIVE", "doc_count": 10},
+                     ]}},
+                    {"key": "sub2", "doc_count": 40,
+                     "sentiments": {"buckets": [
+                         {"key": "POSITIVE", "doc_count": 20},
+                         {"key": "NEUTRAL", "doc_count": 20},
+                     ]}},
                 ]
             },
         }
@@ -171,7 +180,10 @@ class TestGetStats:
         assert stats["negative"] == 30
         assert stats["neutral"] == 20
         assert stats["avg_score"] == 0.25
-        assert stats["subreddits"] == {"sub1": 60, "sub2": 40}
+        assert stats["subreddits"] == {
+            "sub1": {"total": 60, "POSITIVE": 30, "NEUTRAL": 20, "NEGATIVE": 10},
+            "sub2": {"total": 40, "POSITIVE": 20, "NEUTRAL": 20},
+        }
         assert "timestamp" in stats
 
     def test_get_stats_empty(self, mock_es_resp):

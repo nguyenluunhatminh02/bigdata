@@ -4,8 +4,17 @@ import { tokens } from '../../theme/tokens';
 import ChartCard, { tooltipStyle } from './ChartCard';
 import type { Comment, SentimentLabel } from '../../types';
 
+type SourceBreakdown = { total: number; POSITIVE?: number; NEGATIVE?: number; NEUTRAL?: number };
+
 interface SubredditChartProps {
   comments: Comment[];
+  /**
+   * Range-aware per-source sentiment map (Phase 39). When present, drives the
+   * chart from the /api/stats aggregation (full corpus over the selected
+   * window — youtube + hackernews + crawl_*), falling back to the comments
+   * slice only when stats haven't loaded yet.
+   */
+  sources?: Record<string, SourceBreakdown>;
 }
 
 const SENTIMENT_KEYS: SentimentLabel[] = ['POSITIVE', 'NEGATIVE', 'NEUTRAL'];
@@ -14,7 +23,7 @@ const SENTIMENT_KEYS: SentimentLabel[] = ['POSITIVE', 'NEGATIVE', 'NEUTRAL'];
  * Stacked bar of sentiment per source (subreddit). Shows the same 3 sentiment
  * colors as everywhere else so the dashboard is one system.
  */
-export default function SubredditChart({ comments }: SubredditChartProps) {
+export default function SubredditChart({ comments, sources }: SubredditChartProps) {
   const c = tokens.colors;
 
   const labelColor: Record<SentimentLabel, string> = {
@@ -23,17 +32,27 @@ export default function SubredditChart({ comments }: SubredditChartProps) {
     NEUTRAL: c.sentiment.neutral,
   };
 
-  const subData: Record<string, Record<SentimentLabel, number>> = {};
-  for (const cm of comments) {
-    const sub = cm.subreddit || 'unknown';
-    if (!subData[sub]) {
-      subData[sub] = { POSITIVE: 0, NEGATIVE: 0, NEUTRAL: 0 };
-    }
-    subData[sub][cm.sentiment_label] = (subData[sub][cm.sentiment_label] || 0) + 1;
-  }
-
-  const chartData = Object.entries(subData)
-    .map(([subreddit, counts]) => ({ subreddit, ...counts }))
+  // Phase 39: the range-aware stats aggregate wins when available — the
+  // comment slice only sees the latest-N window (on prod, 100% youtube), so
+  // the map is what makes hackernews/crawl_* appear on 24h/Tất cả.
+  const chartData = (sources
+    ? Object.entries(sources).map(([subreddit, s]) => ({
+        subreddit,
+        POSITIVE: s.POSITIVE ?? 0,
+        NEGATIVE: s.NEGATIVE ?? 0,
+        NEUTRAL: s.NEUTRAL ?? 0,
+      }))
+    : (() => {
+        const subData: Record<string, Record<SentimentLabel, number>> = {};
+        for (const cm of comments) {
+          const sub = cm.subreddit || 'unknown';
+          if (!subData[sub]) {
+            subData[sub] = { POSITIVE: 0, NEGATIVE: 0, NEUTRAL: 0 };
+          }
+          subData[sub][cm.sentiment_label] = (subData[sub][cm.sentiment_label] || 0) + 1;
+        }
+        return Object.entries(subData).map(([subreddit, counts]) => ({ subreddit, ...counts }));
+      })())
     .sort(
       (a, b) =>
         b.POSITIVE + b.NEGATIVE + b.NEUTRAL - (a.POSITIVE + a.NEGATIVE + a.NEUTRAL),

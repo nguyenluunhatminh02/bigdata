@@ -200,7 +200,8 @@ def get_stats(range_key: str = '1m', keyword: Optional[str] = None) -> dict:
             "total": {"value_count": {"field": "sentiment_label.keyword"}},
             "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10}},
         "avg_score": {"avg": {"field": "sentiment_score"}},
-            "subreddits": {"terms": {"field": "subreddit.keyword", "size": 20}},
+            "subreddits": {"terms": {"field": "subreddit.keyword", "size": 20},
+                           "aggs": {"sentiments": {"terms": {"field": "sentiment_label.keyword", "size": 3}}}},
     }
     r = es_post(f"{INDEX}/_search", query)
     aggs = r.get("aggregations", {})
@@ -210,7 +211,12 @@ def get_stats(range_key: str = '1m', keyword: Optional[str] = None) -> dict:
         counts[b["key"]] = b["doc_count"]
     subs = {}
     for b in aggs.get("subreddits", {}).get("buckets", []):
-        subs[b["key"]] = b["doc_count"]
+        # Per-source sentiment breakdown (Phase 39): aggregate across the whole
+        # selected range instead of the latest-N slice the frontend chart used
+        # to receive. `total` is the parent term's doc_count — the referential,
+        # shard-margin-safe count; per-label numbers come from the sub-agg.
+        breakdown = {s["key"]: s["doc_count"] for s in b.get("sentiments", {}).get("buckets", [])}
+        subs[b["key"]] = {"total": b["doc_count"], **breakdown}
     return {
         "total": total,
         "positive": counts.get("POSITIVE", 0),

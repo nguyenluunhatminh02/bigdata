@@ -2035,3 +2035,57 @@ thì đưa cả vào để giữ đồng bộ, KHÔNG đụng `.env*`)
   không nằm trong webroot serve — tiện dọn khi có dịp.
 - **300 comments youtube share cùng 1 timestamp** (analyze batch) — test "newest-first"
   phải dựa vào `totalComments`, không dựa vào sort theo first-comment.
+
+## Phase 39: Sentiment by Source từ subreddits map range-aware (DONE 2026-09-24)
+
+### Triệu chứng
+- Chart "Sentiment by Source" trên production chỉ hiện 1 cột "youtube" bất chấp corpus
+  708 docs gồm hackernews 400 + youtube 300 + crawl 8.
+
+### Root cause (đã verify, agent a1f8a6566)
+- `<SubredditChart comments={data?.comments || []}>` — feed từ WS-scoped comments
+  (latest-50 + REST 500 theo range hiện tại = default 1h) → 100% youtube.
+- `/api/stats?range=X` có `subreddits` map NHƯNG counts-only
+  (`subs[b["key"]] = doc_count`, realtime_server.py:211-213) — không có per-source
+  sentiment breakdown → không ai consume.
+
+### Fix (thiết kế)
+- Backend: terms agg 2 tầng trong `get_stats()` thay vì counts-only:
+  `subreddit.keyword` (size 20) → sub-terms `sentiment_label.keyword` (size 3);
+  mỗi bucket: `{POSITIVE: n, NEGATIVE: n, NEUTRAL: n}`.
+- Frontend: `<SubredditChart comments=... sources={displayStats?.subreddits} />` —
+  render 3-segment stacked bar theo source từ map (aggregated, không cap 500, khớp
+  chính xác tổng stats 1h/24h/all).
+
+### Verification (production, 2026-09-24)
+- **REST `/api/stats?range=24h`:** `{"total": 707, "subreddits": {"hackernews":
+  {"total": 399, "POSITIVE": 236, "NEGATIVE": 94, "NEUTRAL": 69}, "youtube": {"total":
+  300, "NEUTRAL": 138, "POSITIVE": 110, "NEGATIVE": 52}, "crawl_ai": {"total": 5, ...},
+  "crawl_news": {"total": 3, ...}}}` — 2-level agg hoạt động đúng, tổng theo source
+  khớp doc_count.
+- **REST `/api/stats?range=1h`:** 301 total (youtube 300 + hackernews 1) — window
+  filter đúng.
+- **Browser production:** chart "Sentiment by Source" hiện youtube+hackernews trên
+  1h; trên "Tất cả" hiện hackernews 399 + youtube 300 + crawl_ai 5 + crawl_news 3
+  (screenshot `phase39-source-chart-all.png`). Trục Y scale theo source lớn nhất.
+- **Tests:** `pytest tests/test_dashboard_server.py -k get_stats` → 3 passed;
+  full suite 44 passed.
+- **Console:** 2 CSP errors benign (Cloudflare beacon) — không lỗi mới sau range change.
+
+### Commit
+`feat(dashboard): range-aware sentiment by source from stats subreddits agg`
+(files: src/dashboard/realtime_server.py, tests/test_dashboard_server.py,
+src/dashboard/frontend/src/App.tsx,
+src/dashboard/frontend/src/components/charts/SubredditChart.tsx,
+src/dashboard/frontend/src/types/index.ts, src/dashboard/frontend/public/sw.js,
+.claude/deep-budget-plan.md, .claude/deep-budget.json)
+
+### Mở
+- **Count mismatch nhỏ:** `total` 707 vs sum labels per-source có thể chênh vài doc
+  (doc không có `sentiment_label.keyword` trong sub-agg) — frontend `?? 0` cover rồi;
+  nếu muốn exact có thể thêm `missing` bucket hoặc verify pipeline index mapping.
+- **WS-scoped slice vẫn là fallback:** khi `/api/stats` chưa load (conn đầu tiên),
+  chart render từ comments slice — đúng behavior cũ, không lỗi.
+- **Còn lại từ Phase 38:** `stage-20260924/`, `built/`, `built-assets/` dirs rác trong
+  container dashboard; Cloudflare edge cache /sw.js tối đa 4h (stamp cũ serve trong
+  cửa sổ này — bundle hashed không bị ảnh hưởng).
