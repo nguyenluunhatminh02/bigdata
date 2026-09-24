@@ -326,7 +326,8 @@ class TestNewsApiEdge:
 
 class TestRssEdge:
     def test_fetch_rss_cdata_and_fields(self, import_producer_module):
-        """CDATA stripped, dc:creator used, RFC-2822 pubDate parsed, link-based id."""
+        """CDATA stripped, HTML tags stripped, dc:creator used, RFC-2822
+        pubDate parsed, link-based id + url/collected_at passthrough."""
         mod = import_producer_module("rss_producer", env={"POLL_INTERVAL": "1"})
         with patch.object(mod, "urlopen", side_effect=lambda *a, **k: _FakeResp(SAMPLE_RSS)):
             items = mod._fetch_rss("test_feed", "https://example.com/feed")
@@ -336,13 +337,52 @@ class TestRssEdge:
         first = items[0]
         assert first["author"] == "alice"
         assert "rich" in first["body"]
+        # The <b> tag inside the CDATA description must be stripped, not leaked.
+        assert "<b>" not in first["body"]
+        assert ">" not in first["body"]
         # ElementTree strips the CDATA wrapper itself — no markers must remain.
         assert "<![CDATA[" not in first["body"]
         assert first["comment_id"].startswith("rss_")
         assert first["created_utc"] == 1719835200.0  # 2024-07-01T12:00:00Z
         assert first["subreddit"] == "rss_test_feed"
+        # Source URL + collection timestamp carried through build_record.
+        assert first["url"] == "https://example.com/1"
+        assert "collected_at" in first
         # description-only item still included (body from description)
         assert items[2]["body"].startswith(". Only description")
+
+    def test_fetch_rss_strips_inline_html(self, import_producer_module):
+        """VNExpress/Dân Trí-style <description> with inline <a>/<img> markup
+        must yield clean text — no leaked tags in the dashboard feed."""
+        mod = import_producer_module("rss_producer", env={"POLL_INTERVAL": "1"})
+        xml = b"""<?xml version="1.0" encoding="UTF-8"?><rss><channel><item>
+          <title>Sao dep nhat the gioi xin loi</title>
+          <link>https://vnexpress.net/sao-dep-nhat-5123773.html</link>
+          <description><![CDATA[<a href="https://vnexpress.net/x.html"><img src="https://i1.vnecdn.net/a.jpg" ></a>Noi dung tom tat that su cua bai bao nay.]]></description>
+        </item></channel></rss>"""
+        with patch.object(mod, "urlopen", side_effect=lambda *a, **k: _FakeResp(xml)):
+            items = mod._fetch_rss("VNExpress", "https://vnexpress.net/rss/tin-moi-nhat.rss")
+
+        assert len(items) == 1
+        body = items[0]["body"]
+        assert "<a href" not in body and "<img" not in body
+        assert "vnecdn.net" not in body  # the img URL went with the tag
+        assert "Noi dung tom tat that su" in body
+        assert items[0]["subreddit"] == "rss_vnexpress"
+        assert items[0]["url"] == "https://vnexpress.net/sao-dep-nhat-5123773.html"
+
+    def test_fetch_rss_no_link_omits_url_key(self, import_producer_module):
+        """An item with no <link> has no source URL — `url` must be absent
+        (build_record omits falsy url so the Kafka payload stays lean)."""
+        mod = import_producer_module("rss_producer", env={"POLL_INTERVAL": "1"})
+        xml = b"""<?xml version="1.0"?><rss><channel>
+          <item><title>A sufficiently long article title without link</title>
+          <description>Some detail body</description></item>
+        </channel></rss>"""
+        with patch.object(mod, "urlopen", side_effect=lambda *a, **k: _FakeResp(xml)):
+            items = mod._fetch_rss("d", "https://example.com/feed")
+        assert len(items) == 1
+        assert "url" not in items[0]
 
     def test_fetch_rss_missing_pubdate_falls_back(self, import_producer_module):
         """No pubDate → created_utc defaults to now (still valid item)."""
@@ -455,3 +495,12 @@ class TestRssEdge:
         with patch.object(mod, "_fetch_rss", side_effect=RuntimeError("boom")):
             mock_send = run_loop_once(mod)  # must not raise: feed error is logged, loop exits
         assert mock_send.call_count == 0
+
+    def test_run_bounded_seen(self, import_producer_module):
+        """_trim_seen caps the dedup set; the loop calls it after each batch."""
+        import src.producers.rss_producer as mod
+        assert mod._trim_seen({"a", "b"}, 5) == {"a", "b"}
+        trimmed = mod._trim_seen(set("abcdefgh"), 3)
+        assert len(trimmed) == 3
+        assert trimmed <= set("abcdefgh")
+

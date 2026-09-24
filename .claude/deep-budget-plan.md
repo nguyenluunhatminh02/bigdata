@@ -2437,3 +2437,31 @@ Dashboard image multi-stage (docker/Dockerfile.dashboard) build React frontend t
 
 ### Mở
 - Phase 47: tiếp tục theo .claude/deep-budget-plan.md (recon → research → design → implement → verify → review). Do not stop yet.
+
+## Phase 47: Containerize + supervise RSS producer (DONE 2026-09-24)
+
+### Triệu chứng
+- RSS producer chạy manual (python src/producers/rss_producer.py), không có restart policy → chết là mất nguồn ingest RSS vĩnh viễn.
+- `_fetch_rss` build raw body `f"{title}. {desc}"` → HTML leak (`<a href…><img…>` từ VNExpress/Dân Trí) vào dashboard feed.
+- Record thiếu URL passthrough (bài source → dashboard link) và body chưa strip markup.
+
+### Root cause
+- Chưa có Dockerfile/compose service cho rss_producer (chỉ hn-producer được supervise).
+- `_fetch_rss` xử lý body thủ công (replace CDATA), không qua `build_record` → thiếu `url` và không strip inline HTML.
+
+### Fix
+- `src/producers/rss_producer.py`: strip tags + collapse whitespace (`re.sub`), `<20` chars skip, item qua `build_record(..., url=link)` (url chỉ xuất hiện khi link có giá trị), author fallback `unknown`.
+- `MAX_SEEN` env (default 2000) + `_trim_seen()` — cắt in-memory dedup set theo cap (ES upsert idempotent, evicted id re-send harmless).
+- `docker/Dockerfile.rssproducer` (clone hnproducer, CMD rss_producer.py) + compose service `rss-producer` (restart unless-stopped, healthcheck `/proc/1` pattern, SASL env, memory 256M/cpu 0.25).
+
+### Verification
+- 545 passed, 8 skipped (28 RSS tests gồm HTML-strip, url omit, _trim_seen).
+- Container `running healthy restarts=0`; Stats: sent=88 errors=0 rate=4.0 msg/s.
+- ES: 88 docs `rss_*` (11 feeds × 8 bài), subreddit `rss_<name>`, body sạch HTML (`html_leak: False`), `url` + `collected_at` present.
+- Prod browser: source filter hiện 7 sources `rss_*`; feed hiển thị bài RSS với label sentiment + ↗ link "Mở bài viết gốc" trỏ bài gốc (tuoitre.vn…).
+
+### Commit
+`feat(producers): supervise RSS ingest — HTML-safe bodies, source URL passthrough, bounded dedup`
+
+### Mở
+- Phase 48: (1) Frontend feed filter cho RSS docs — `matchSources` chặn `rss_*` khỏi "Nguồn: Youtube" hardcoded; (2) verify EN model label-order trước khi deploy; (3) YouTubeAnalyzer total-snapshot trước ES write.

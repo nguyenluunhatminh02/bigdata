@@ -23,8 +23,11 @@ _src_root = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 if _src_root not in sys.path:
     sys.path.insert(0, _src_root)
 
+import re
+
 from src.producers.base_producer import (
     StatsTracker,
+    build_record,
     flush_all,
     get_logger,
     install_shutdown_hook,
@@ -39,6 +42,22 @@ KAFKA_BOOTSTRAP = os.getenv("KAFKA_SERVERS", "localhost:9092")
 KAFKA_TOPIC = os.getenv("KAFKA_TOPIC", "social-media-topic")
 POLL_INTERVAL = int(os.getenv("POLL_INTERVAL", "180"))
 MAX_PER_FEED = int(os.getenv("MAX_PER_FEED", "10"))
+# Recall cap for the in-memory dedup set (ids already pushed). ES upserts are
+# idempotent, so evicted ids may be re-sent harmlessly — this only bounds
+# memory for long supervised runs.
+MAX_SEEN = int(os.getenv("MAX_SEEN", "2000"))
+
+
+def _trim_seen(seen: set[str], max_seen: int) -> set[str]:
+    """Cap an in-memory dedup set to *max_seen* ids.
+
+    ES upserts are idempotent (``es.mapping.id=comment_id``), so dropping an
+    id here only means that article may be re-sent later — ES dedupes it.
+    The cap exists purely to bound memory over weeks of supervised runtime.
+    """
+    if len(seen) <= max_seen:
+        return seen
+    return set(list(seen)[:max_seen])
 
 DEFAULT_FEEDS = [
     ("BBC News",        "https://feeds.bbci.co.uk/news/rss.xml"),
@@ -101,8 +120,12 @@ def _fetch_rss(feed_name: str, url: str) -> list[dict]:
         if not title and not desc:
             continue
 
-        body = f"{title}. {desc}" if desc else title
-        body = body.replace("<![CDATA[", "").replace("]]>", "").strip()
+        # Many feeds (VNExpress, Dân Trí, …) inline raw HTML in <description> —
+        # <a href…><img src…></a> blocks. Strip tags (mirrors the crawler's
+        # snippet handling) and collapse whitespace, so the dashboard feed
+        # shows clean text instead of leaked markup.
+        body = re.sub(r"<[^>]+>", " ", f"{title}. {desc}")
+        body = re.sub(r"\s+", " ", body).strip()
         if len(body) < 20:
             continue
 
@@ -114,13 +137,16 @@ def _fetch_rss(feed_name: str, url: str) -> list[dict]:
                 pass
 
         item_id = "rss_" + hashlib.md5((link or title).encode()).hexdigest()[:16]
-        items.append({
-            "comment_id": item_id,
-            "author": creator[:50],
-            "body": body[:2000],
-            "created_utc": ts,
-            "subreddit": f"rss_{feed_name.lower().replace(' ','_')}",
-        })
+        items.append(
+            build_record(
+                comment_id=item_id,
+                body=body[:2000],
+                author=creator[:50],
+                subreddit=f"rss_{feed_name.lower().replace(' ','_')}",
+                created_utc=ts,
+                url=(link or None),
+            )
+        )
 
     return items[:MAX_PER_FEED]
 
@@ -144,6 +170,12 @@ def run():
                         if art["comment_id"] in seen:
                             continue
                         seen.add(art["comment_id"])
+                        # Bounded recall: keep only a bounded subset of ids —
+                        # ES upserts are idempotent (es.mapping.id=comment_id),
+                        # so an evicted id may be re-sent harmlessly (ES
+                        # dedupes it). Prevents unbounded set growth over
+                        # weeks of supervised runtime in a small container.
+                        seen = _trim_seen(seen, MAX_SEEN)
                         if send_to_kafka(producer, KAFKA_TOPIC, art, logger):
                             stats.ok()
                         else:
