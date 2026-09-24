@@ -1838,8 +1838,7 @@ back to default 5). Crawls that did run then stalled for minutes without pushing
   `_refresh_url_policy` chấp nhận npr/cnbc/economist, vẫn chặn evil.com.
 
 ### Commit
-`fix(crawl): Bing News RSS first + allowlist publishers for real article bodies` (b0a4e1d — xác
-nhận sau khi commit)
+`fix(crawl): Bing News RSS first + allowlist publishers for real article bodies` (fe296b1)
 
 ### Mở
 - ES index `reddit_sentiment_index` mapping **không có field `url`** — crawler push URL nhưng
