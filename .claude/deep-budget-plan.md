@@ -2391,3 +2391,49 @@ SSRF guard). Vì vậy KHÔNG thêm `_resolve_google_news_redirect` (đã viết
   format (dấu hiệu: 302 ra domain khác news.google.com).
 - `ielts-lms-web` (compose khác, không thuộc project này) đang crash-loop nginx
   `host not found in upstream "api"` — ngoài phạm vi, chỉ ghi chú.
+
+### Verification bổ sung (2026-09-24, prod browser — phát hiện lỗi thật)
+Playwright MCP trên https://sentiment.caphesuachua.blog/ (navigate → resize 1920×1080
+→ wait_for LIVE → snapshot): dashboard render đầy đủ (KPI, trend, by-source, Latest
+Comments 50, All Comments 500/726), console chỉ 2 lỗi CSP benign (Cloudflare beacon),
+nhưng **KPI cards đứng 0** (TOTAL 0 / 0.0% / AVG 0.00) dù REST trả total=3 (1h) và
+726 (all). Truy vết:
+- REST `/api/stats?range=1h` (local + public path) đều đúng 3 docs; trend/scores/
+  comments load = có data.
+- Browser network requests: trend/scores/comments/token fetch OK — **không có
+  `/api/stats` fetch nào**.
+- Live bundle `index-Cdobrwp_.js` (served) **không chứa `/api/stats`**; repo dist
+  `index-CLkLVuPC.js` có `stats?range=${s}`.
+- Container dashboard recreate lúc 14:01 +07 từ image `bigdata-boot-dashboard`
+  **13h tuổi** (build trước Phase 38) → frontend cũ (thiếu range-aware KPI stats
+  từ Phase 38). `displayStats` fallback `data?.stats` (WS, cửa sổ 1m, không doc
+  mới) → KPI 0.
+→ **Nguyên nhân: image dashboard cũ, chưa rebuild frontend mới.**
+→ Mở Phase 46: rebuild image + recreate + re-copy crawler + verify KPI > 0.
+
+## Phase 46: Fix deployed dashboard frontend stale bundle (KPI 0 bug) (DONE 2026-09-24)
+
+### Triệu chứng
+- Production https://sentiment.caphesuachua.blog/ KPIs = 0 (TOTAL/POSITIVE/NEGATIVE/NEUTRAL/AVG 0) dù REST `/api/stats?range=1h` trả total=3 và Latest Comments có data.
+- Browser network: trend/scores/comments/token được gọi, **không có `/api/stats`**.
+- Served bundle: `index-Cdobrwp_.js` (stale), repo dist: `index-CLkLVuPC.js` có `stats?range=${s}` (range-aware KPI từ Phase 38).
+- Container `dashboard` (recreated 14:01 +07) từ image `bigdata-boot-dashboard` 13h tuổi — frontend build trước Phase 38.
+
+### Root cause
+Dashboard image multi-stage (docker/Dockerfile.dashboard) build React frontend tại build-time từ `src/dashboard/frontend/` và copy vào runtime. Image cũ → served bundle thiếu `/api/stats` fetch; `rangeStats` null → fallback `data?.stats` (WS 1m window, ít docs) → KPI 0.
+
+### Fix
+- `docker compose -f docker-compose.boot.yml build dashboard` (rebuild với dist hiện tại — `index-DHBJ60y5.js` có `/api/stats`).
+- `docker compose -f docker-compose.boot.yml up -d --force-recreate dashboard` → container healthy, serves `index-DHBJ60y5.js`.
+- Verify crawler files + `CRAWL_ALLOWED_HOSTS` (có `news.google.com`) còn trong image/runtime (baked by `COPY src/ ./src/`).
+
+### Verification
+- Browser: navigate → resize 1920×1080 → wait_for LIVE → snapshot. KPI: TOTAL 4 (1h) sau load, đổi range "Tất cả" → TOTAL 732; `/api/stats?range=1h` và `range=all` 200 OK (network confirmed).
+- Crawl end-to-end: command `crawl openai 2 bài` → toast "✅ Đã crawl 2 bài về openai trong 4.4s. Đã push 2 bài vào pipeline."; ES có 2 docs (npr.org, msn.com) với bodies full + sentiment labels.
+- Console: chỉ 2 lỗi CSP benign (Cloudflare beacon), SW registered.
+
+### Commit
+`fix(dashboard): rebuild dashboard image with current frontend (range-aware /api/stats KPI)` (no code change; image/deploy verified)
+
+### Mở
+- Phase 47: tiếp tục theo .claude/deep-budget-plan.md (recon → research → design → implement → verify → review). Do not stop yet.
