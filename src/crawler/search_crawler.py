@@ -246,10 +246,21 @@ def _parse_rss(xml: str) -> list[dict[str, Any]]:
 
 
 def _extract_google_news_url(link: str) -> str | None:
-    """Extract the real article URL from a Google News redirect link."""
-    if "news.google.com" in link and "url=" in link:
-        from urllib.parse import parse_qs
+    """Extract the real article URL from a Google News redirect link.
 
+    Two flavours:
+      - old ``?url=<real>`` links: unwrap the param directly (no network).
+      - modern ``/rss/articles/GW…`` links: NOT resolvable server-side —
+        Google's interstitial bundle keeps the real URL client-side only
+        (a GET of the GW link 302s to the same host with a ``hl/gl/ceid``
+        query, never to the publisher). Resolving would require executing
+        Google's JS, which the SSRF-guarded crawler must not do; the GW
+        link is returned as-is and the SSRF policy decides whether the
+        host may be fetched at all (else None → caller keeps title+snippet).
+    """
+    from urllib.parse import parse_qs
+
+    if "news.google.com" in link and "url=" in link:
         parsed = urlparse(link)
         qs = parse_qs(parsed.query)
         return qs.get("url", [None])[0]

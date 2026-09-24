@@ -35,6 +35,8 @@ from unittest.mock import MagicMock, call, patch
 
 import pytest
 
+import httpx
+
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "src"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 
@@ -462,6 +464,11 @@ class TestParseRss:
 
 
 class TestExtractGoogleNewsUrl:
+    def _gw_policy(self):
+        """Allow news.google.com (the resolve source) for GW-link tests."""
+        os.environ["CRAWL_ALLOWED_HOSTS"] = "news.google.com"
+        ws._URL_POLICY_REFRESHED_AT = None
+
     def test_real_url_extracted(self):
         link = ("https://news.google.com/rss/articles/CBMi?oc=5"
                 "&url=https%3A%2F%2Freal.example.com%2Fa%3Fq%3D1")
@@ -472,6 +479,21 @@ class TestExtractGoogleNewsUrl:
 
     def test_non_http_returns_none(self):
         assert sc._extract_google_news_url("news.google.com") is None
+
+    # ── GW-link resolution (Phase 45) ─────────────────────────────────────
+    def test_gw_link_passthrough_unchanged(self):
+        """Modern GW links (no url= param) are passed through UNCHANGED: the
+        real publisher URL is client-side only (Google interstitial bundle),
+        so we never fake a resolution; the SSRF guard decides whether the
+        host may be fetched at all."""
+        gw = "https://news.google.com/rss/articles/CBMiB0FBQUFBQUJ?oc=5"
+        assert sc._extract_google_news_url(gw) == gw
+
+    def test_gw_link_with_url_param_still_unwraps(self):
+        """The old-style var (url= param) keeps unwrapping — no network."""
+        gw = ("https://news.google.com/rss/articles/CBMi?oc=5"
+              "&url=https%3A%2F%2Freal.example.com%2Fa%3Fq%3D1")
+        assert sc._extract_google_news_url(gw) == "https://real.example.com/a?q=1"
 
 
 class TestGuessSource:

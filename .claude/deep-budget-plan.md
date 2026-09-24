@@ -2290,3 +2290,104 @@ field không về). Doc có url (post-Phase-40) ưu tiên giữ nguyên, không 
 - comment_id `yt_text_0` (phân tích text dán) đúng là không có video — đã guard.
 - `video_id` chưa được index riêng trong ES — nếu cần filter theo video, phải thêm
   field vào schema spark + rebuild zip (defer).
+
+---
+
+## Phase 44: Xác minh empty-string sentiment_label bucket (DONE 2026-09-24)
+
+**Triệu chứng:** Sau Phase 42 (missing → NEUTRAL) còn "Mở" ghi: doc có
+`sentiment_label` = empty string (khác missing field) vẫn rơi vào bucket `""` và
+làm phá vỡ đồng nhất KPI. Cần kiểm tra thực tế có doc nào mang `""` không.
+
+**Root cause (nỗ lực probe):** probe đầu dùng `http://{user}:{pass}@elasticsearch:9200`
+kiểu URL-embed — urllib/http.client trả `req.host` là toàn bộ netloc (75 ký tự,
+`elastic:2cfec…@elasticsearch:9200`) và `http.client` chỉ strip userinfo trong vài
+điều kiện ký tự, không áp dụng ở đây → getaddrinfo nhận "label dài 75 ký tự" → IDNA
+`UnicodeError: label too long`. Đây cũng là lý do production realtime_server không
+bao giờ embed creds vào URL mà dùng `ES_URL` riêng + Authorization header
+(realtime_server.py:54, 132-134) — probe phải làm đúng cách đó.
+
+**Fix (probe theo đúng pattern production):** chạy trong dashboard container với
+`ES_URL` + `Authorization: Basic base64(user:pass)` header:
+
+```python
+req = urllib.request.Request(ES_URL + "/reddit_sentiment_index/_search", ...,
+    headers={"Content-Type": "application/json",
+             "Authorization": "Basic " + base64.b64encode(...)})
+r  = {size0 aggs terms sentiment_label.keyword size 20}
+r2 = {query bool must term sentiment_label.keyword:''}
+```
+
+**Verification:**
+- Label buckets: `['POSITIVE', 'NEUTRAL', 'NEGATIVE']` — không có bucket `""`.
+- Empty-string docs: **0** (đếm theo `term` chính xác).
+- Kết luận: Mở item Phase 42 không materialize; `missing:"NEUTRAL"` + 3 nhãn là
+  trọn vẹn, không cần `include`/normalization. Không có bug → không thay đổi mã.
+
+### Commit
+Không cần commit (không có đổi code); kết luận probe cho close Phase 42 "Mở".
+
+### Mở
+- Nếu sau này ingest pipeline sinh `sentiment_label: ""`, cần normalize tại
+  nguồn (spark) thay vì `include` ở read — không gấp.
+- Có thể gom "Mở" cross-phase để chọn hướng Phase 45.
+
+---
+
+## Phase 45: Google News GW-link resolution — khảo sát + kết luận (DONE 2026-09-24)
+
+**Triệu chứng:** crawl Google News qua dashboard tạo docs `crawl_*` body chỉ có
+title+snippet vì RSS trả link `news.google.com/rss/articles/CBMi…` (GW), không
+chứa `url=` param; `_extract_google_news_url` trả nguyên link; SSRF allowlist
+không gồm news.google.com nên `scrape_url` từ chối (host không hợp lệ) →
+`scrape_error: "Could not extract text"`. Ghi nhận là "Mở" từ Phase 35.
+
+**Khảo sát thực tế (recon + design đúng cách):**
+- Lấy feed live `google.com/rss/search?q=openai` → 202 link GW, 99 items parse.
+- `_extract_google_news_url` trên GW link trả nguyên link (không unwrap).
+- SSRF guard đúng: check từng hop + resolved-IP; không cho phép news.google.com
+  thì link GW bị chặn ngay.
+- Đã thử resolve: GW link GET → 302 **về chính news.google.com** (chỉ thêm
+  `hl/gl/ceid` query), sau đó 200 trả HTML interstitial. **Không có HTTP redirect
+  nào ra publisher.** Trang GW chỉ chứa JS bundle (Angular obfuscation) — URL đích
+  chỉ tồn tại client-side, không có server-side mapping để lấy bằng HTTP client
+  thuần.
+
+**Kết luận thiết kế (thay đổi so với bản DESIGN ban đầu):** Không thể resolve GW
+link → publisher URL bằng crawler HTTP thuần (cần chạy JS interstitial, cấm bởi
+SSRF guard). Vì vậy KHÔNG thêm `_resolve_google_news_redirect` (đã viết, đã test,
+đã witness không bao giờ escape google — revert khỏi source). Giữ hành vi đúng:
+
+- GW link (không `url=`) đi qua nguyên trạng → SSRF quyết định crawl được không;
+- target không hợp lệ → `None`, thể fallback title+snippet, không fabricate URL;
+- `?url=<real>` vẫn unwrap như cũ.
+
+**Thay đổi kèm theo:**
+- `.env` thêm `news.google.com` vào `CRAWL_ALLOWED_HOSTS` (chỉ để chi crawl được
+  chính trang interstitial nếu cần; đích publisher vẫn phải nằm allowlist — SSRF
+  guard không đổi; kèm comment giải thích).
+- Tests: 2 case mới chốt hành vi thật (GW passthrough unchanged + old-style
+  unwrap vẫn hoạt động); bỏ 4 test resolve mô phỏng sai ước lượng.
+- `search_crawler.py` đã cập nhật docstring giải thích bài toán GW; dashboard
+  container re-deploy file + restart.
+
+**Verification:**
+- Unit: test_crawler_modules 127 passed + full suite **542 passed, 8 skipped**
+  (~138s) — không regression.
+- Prod container: extractor behaviour đúng (GW passthrough / old-style unwrap);
+  `.env` đã có news.google.com trong allowlist dashboard container (verify bằng
+  echo env sau recreate).
+- Không đổi hành vi runtime đáng chú ý: pipeline vẫn không crawl GW-host
+  (news.google.com giờ allowlist nhưng title+snippet fallback giữ nguyên).
+
+### Commit
+`refactor(crawler): document GW-link reality + allow news.google.com resolve hop`
+(`src/crawler/search_crawler.py`, `tests/test_crawler_modules.py`, `.env`)
+
+### Mở
+- Muốn body đầy đủ cho news: dùng nguồn RSS đã có URL publisher trực tiếp (Bing
+  apiclick vẫn unwrap được — `_extract_bing_news_url` đã hoạt động) hoặc Google
+  News API trả URL đích (cần key, không phải free). Re-check GW khi Google đổi
+  format (dấu hiệu: 302 ra domain khác news.google.com).
+- `ielts-lms-web` (compose khác, không thuộc project này) đang crash-loop nginx
+  `host not found in upstream "api"` — ngoài phạm vi, chỉ ghi chú.
