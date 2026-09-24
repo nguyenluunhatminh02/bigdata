@@ -285,9 +285,17 @@ def build_record(
     author: str = "anonymous",
     subreddit: str = "general",
     created_utc: float | None = None,
+    url: str | None = None,
 ) -> dict:
-    """Build a standard social-media message dict."""
-    return {
+    """Build a standard social-media message dict.
+
+    ``url`` is the source article/thread URL when the record comes from a
+    crawl (crawler passes it through so the dashboard can link back); other
+    producers (HN, Reddit, simulator, ...) omit it and the key stays absent —
+    the Spark schema accepts both. Deliberately NOT included when None so the
+    Kafka payload stays lean for plain social posts.
+    """
+    record = {
         "comment_id": comment_id,
         "author": author,
         "body": body,
@@ -295,3 +303,6 @@ def build_record(
         "subreddit": subreddit,
         "collected_at": datetime.now(timezone.utc).isoformat(),
     }
+    if url:
+        record["url"] = url
+    return record

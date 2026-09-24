@@ -393,6 +393,19 @@ input {
   white-space: nowrap;
 }
 
+.comment-item .comment-source {
+  color: var(--accent);
+  text-decoration: none;
+  margin-left: 4px;
+  font-size: 0.85em;
+  opacity: 0.75;
+}
+
+.comment-item .comment-source:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
 .comment-item .text {
   color: var(--ink-2);
   overflow: hidden;

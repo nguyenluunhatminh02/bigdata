@@ -349,6 +349,7 @@ def crawl_and_push_keyword(
                 body=body[:2000],
                 subreddit=f"crawl_{keyword.lower().replace(' ', '_')}",
                 created_utc=art.get("published_ts", time.time()),
+                url=art.get("url") or None,
             )
 
             if send_to_kafka(producer, topic, record):

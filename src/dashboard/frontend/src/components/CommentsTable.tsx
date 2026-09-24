@@ -54,6 +54,17 @@ export default function CommentsTable({
               </span>
             )}
             <span className="author">{c.author || '?'}</span>
+            {typeof c.source === 'string' && c.source.startsWith('http') && (
+              <a
+                className="comment-source"
+                href={c.source}
+                target="_blank"
+                rel="noreferrer"
+                title={c.source}
+              >
+                ↗
+              </a>
+            )}
             <span className={variant === 'preview' ? 'text' : 'text text-full'}>
               {body}
             </span>

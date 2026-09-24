@@ -747,6 +747,24 @@ class TestCrawlAndPush:
         assert result["pushed"] == 0
         assert sk.call_count == 0
 
+    def test_build_record_receives_source_url(self):
+        """Phase 36: crawled article URL passes through to the Kafka record."""
+        from src.producers import base_producer as bp
+        item = {"url": "https://plain.example.com/b", "title": "A Real Headline",
+                "source": "S", "published": "2026-01-01T00:00:00+00:00",
+                "snippet": "Some snippet longer than twenty chars.",
+                "published_ts": 1735689600}
+        captured = {}
+        with patch.object(sc, "search_news", return_value=[item]):
+            with patch.object(sc, "scrape_url", return_value=None):
+                with patch.object(bp, "make_producer"), \
+                     patch.object(bp, "send_to_kafka", return_value=True), \
+                     patch.object(bp, "build_record",
+                                  side_effect=lambda **kw: captured.update(kw) or {"comment_id": "x"}):
+                    result = sc.crawl_and_push_keyword("ai")
+        assert result["pushed"] == 1
+        assert captured.get("url") == "https://plain.example.com/b"
+
 
 # ── crawler_service (command parsing) ───────────────────────────────────────
 

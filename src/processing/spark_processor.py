@@ -130,6 +130,9 @@ schema = StructType([
     StructField("created_utc", DoubleType(), True),
     StructField("subreddit",   StringType(), True),
     StructField("collected_at", StringType(), True),
+    # Optional source-article URL (crawl records only; plain social posts
+    # omit it → from_json yields null, ES mapping auto-creates the field).
+    StructField("url",         StringType(), True),
 ])
 
 # Schema of the scored output DataFrame (final_df + sentiment columns).

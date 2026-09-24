@@ -1848,3 +1848,64 @@ back to default 5). Crawls that did run then stalled for minutes without pushing
   Gizmodo/Politico/Inc/UCSC 401-403).
 - Bing anti-bot có window tạm thời trả XML rác → hybrid fallback Google đã cover; nếu Google
   thay đổi định dạng một lần nữa, title+snippet fallback vẫn giữ pipeline chạy.
+
+---
+
+## Phase 36: Article URL qua ingest chain — crawl → ES → dashboard → frontend (DONE 2026-09-24)
+
+### Triệu chứng
+- ES mapping của `reddit_sentiment_index` **không có field `url`** (xác minh: fields =
+  author/body/cleaned_body/collected_at/comment_id/created_utc/filtered_words/language/
+  raw_words/sentiment_label/sentiment_score/source/subreddit/timestamp/word_cloud_text).
+- Live crawl `crawl AI 2 bài` → docs `crawl_*` trong ES chỉ có body/sentiment,
+  URL article bị drop ngầm ở ingest — không trace-back được bài gốc.
+- Frontend `Comment.source?: string` đã tồn tại nhưng luôn undefined (REST không trả).
+
+### Root cause
+- `build_record` không nhận `url` → record gửi Kafka thiếu field.
+- Spark schema module thiếu `StructField("url", StringType(), True)` → `from_json` bỏ field.
+- ES connector được dynamic mapping (index.auto.create=true) nhưng field không tồn tại
+  trong DataFrame → không tạo.
+- Dashboard `get_comments` giới hạn `_source` list cũ + không map `url` → `source`.
+- Production chạy file **baked trong image** (dashboard container) + **zip app_deps**
+  (spark) — 2 cơ chế deploy khác nhau, cả 2 đều mang file cũ (không có Phase 36).
+
+### Fix
+- `base_producer.build_record`: keyword-only `url: str | None = None`, record thêm
+  `"url"` chỉ khi truthy (backwards compatible — callers cũ không đổi).
+- `search_crawler.crawl_and_push_keyword`: `build_record(..., url=art.get("url") or None)`.
+- `spark_processor`: schema module + `StructField("url", StringType(), True)` — nullable,
+  `_scored_schema` tự pass-through (StructType copy `[:]`, không mutate).
+- `realtime_server.get_comments`: `_source` list + `"url"`, map `src["url"]` → `src["source"]`.
+- Frontend `CommentsTable.tsx` + `CommentsFeed.tsx`: sau tên tác giả render
+  `<a className="comment-source" href target="_blank" rel="noreferrer" title>` với "↗".
+- `App.css`: `.comment-source` (accent, no-underline, opacity 0.75 → 1 hover, underline hover).
+- Deploy 2 tầng: (a) rebuild `docker/submit/app_deps.zip` + recreate spark-submit,
+  (b) docker cp crawler/producer/server/frontend-dist vào dashboard + restart.
+
+### Verification
+- **Unit tests:** 532 passed, 8 skipped (full suite) — gồm `test_build_record_receives_source_url`,
+  `test_get_comments_surfaces_source_url`, `test_get_comments_no_url_no_source`; tsc + vite build clean.
+- **Spark zip fix:** rebuild lần đầu từ full `src/` → vô tình shadow `nlp/` bằng `src/nlp` rỗng
+  → executor `ModuleNotFoundError: No module named 'nlp'` (2 query terminate tại 02:06).
+  Sửa: build từ git HEAD layout (78 entries, top-level `nlp/*` intact) + thay đúng 2 file.
+  Stream resume clean (query ID 1e9dc1f9), Batch 55-56: HDFS write OK + ES write OK, 0 executor errors.
+- **Live ES:** docs mới `crawl_763c5fb0b3d75b78` (MSN Trump AI oversight) + `crawl_0210dbdafe44b7e2`
+  (MSN tech leaders) có `url` thật; mapping auto-created `url` (type text).
+- **REST:** `GET /api/comments` trả `source` = URL article (2 docs MSN, author Associated
+  Press/Fortune on MSN) — docs cũ không có key `source` (đúng).
+- **Production frontend (browser thật):** sentiment.caphesuachua.blog serve bundle
+  `index-FoAckz-y.js` (chứa `comment-source`); snapshot a11y thấy link "↗ /url:" real
+  MSN URLs cạnh author trong cả Latest Comments lẫn All Comments.
+
+### Commit
+`feat(ingest): carry crawl article url → Kafka → schema → ES → dashboard source → frontend ↗`
+
+### Mở
+- Docs cũ `crawl_*` (trước Phase 36) vẫn thiếu `url` trong `_source` — cần re-crawl để
+  backfill; upsert theo `comment_id` hiện chưa ghi url cho doc cũ vì `_source` mới thiếu
+  field cũ — spark đã ghi `url: ""` rỗng cho 2 doc cũ khi upsert (empty string, không null).
+  Cân nhắc: ES update mapping nếu muốn field `url` type `keyword` cho aggregation.
+- HN/RSS producers không có URL (thread URL ko phải article) — `url` chỉ có trong crawl path.
+- `source` trường đã có sẵn trong ES từ trước ("Source thread/URL") — REST giờ map `url` →
+  `source`; nếu ES doc có cả 2, `url` thắng. Có thể cân nhắc tách field riêng nếu cần.

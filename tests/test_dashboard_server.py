@@ -280,6 +280,51 @@ class TestGetComments:
         else:
             assert query == {"match_all": {}}
 
+    def test_get_comments_surfaces_source_url(self, mock_es_resp):
+        """Phase 36: crawled docs carry `url`; it maps to the frontend `source`."""
+        es_data = {
+            "hits": {
+                "hits": [
+                    {
+                        "_source": {
+                            "author": "CNBC",
+                            "body": "Full article body...",
+                            "sentiment_label": "POSITIVE",
+                            "sentiment_score": 0.95,
+                            "timestamp": "2026-09-24T00:00:00",
+                            "subreddit": "crawl_ai",
+                            "url": "https://www.cnbc.com/2026/09/24/meta.html",
+                        }
+                    }
+                ]
+            }
+        }
+        with patch.object(rs, "urlopen", return_value=mock_es_resp(es_data)):
+            comments = rs.get_comments()
+        assert comments[0]["source"] == "https://www.cnbc.com/2026/09/24/meta.html"
+
+    def test_get_comments_no_url_no_source(self, mock_es_resp):
+        """Plain social posts (no url) must NOT gain a fake `source`."""
+        es_data = {
+            "hits": {
+                "hits": [
+                    {
+                        "_source": {
+                            "author": "user1",
+                            "body": "Plain comment",
+                            "sentiment_label": "NEUTRAL",
+                            "sentiment_score": 0.0,
+                            "timestamp": "2026-09-24T00:00:00",
+                            "subreddit": "hackernews",
+                        }
+                    }
+                ]
+            }
+        }
+        with patch.object(rs, "urlopen", return_value=mock_es_resp(es_data)):
+            comments = rs.get_comments()
+        assert "source" not in comments[0]
+
 
 # =============================================================================
 # 4. get_trend

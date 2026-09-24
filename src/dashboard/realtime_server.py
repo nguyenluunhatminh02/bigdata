@@ -233,9 +233,17 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Opti
     else:
         query["query"] = {"match_all": {}}
     query["sort"] = [{"timestamp": {"order": "desc"}}]
-    query["_source"] = ["author", "body", "sentiment_label", "sentiment_score", "timestamp", "subreddit"]
+    query["_source"] = ["author", "body", "sentiment_label", "sentiment_score", "timestamp", "subreddit", "url"]
     r = es_post(f"{INDEX}/_search", query)
-    return [h["_source"] for h in r.get("hits", {}).get("hits", [])]
+    out = []
+    for h in r.get("hits", {}).get("hits", []):
+        src = dict(h["_source"])
+        # Crawled articles carry their source URL — surface it as the
+        # frontend's existing `source` field so the feed can link back.
+        if src.get("url"):
+            src["source"] = src["url"]
+        out.append(src)
+    return out
 
 
 def get_total_comment_count() -> int:

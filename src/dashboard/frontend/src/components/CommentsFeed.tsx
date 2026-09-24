@@ -60,6 +60,17 @@ export default function CommentsFeed({ comments, total }: CommentsFeedProps) {
                 </span>
               )}
               <span className="author">{c.author || '?'}</span>
+              {typeof c.source === 'string' && c.source.startsWith('http') && (
+                <a
+                  className="comment-source"
+                  href={c.source}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={c.source}
+                >
+                  ↗
+                </a>
+              )}
               <span className="text">{body}</span>
             </div>
           );
