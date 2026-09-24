@@ -212,6 +212,34 @@ class TestGetStats:
         assert len(must) == 2
         assert must[1] == {"match": {"body": "AI"}}
 
+    def test_get_stats_missing_label_folds_to_neutral(self, mock_es_resp):
+        """Docs without sentiment_label.keyword must fold into NEUTRAL (Phase 42).
+
+        Without the ES `missing` override they disappear from the per-label
+        counts, so positive+negative+neutral ends up below `total` and the
+        KPI bars silently ignore part of the corpus.
+        """
+        with patch.object(rs, "urlopen", return_value=mock_es_resp(self.SIMPLE_STATS_ES)) as mk:
+            rs.get_stats()
+
+        body = json.loads(mk.call_args[0][0].data)
+        labels_agg = body["aggs"]["labels"]["terms"]
+        assert labels_agg["missing"] == "NEUTRAL"
+        # Per-source sub-agg folds the same way so the chart matches.
+        sentiments_agg = body["aggs"]["subreddits"]["aggs"]["sentiments"]["terms"]
+        assert sentiments_agg["missing"] == "NEUTRAL"
+
+    def test_get_trend_missing_label_folds_to_neutral(self, mock_es_resp):
+        """Trend histogram labels also fold missing labels into NEUTRAL."""
+        with patch.object(rs, "urlopen", return_value=mock_es_resp({
+            "aggregations": {"timeline": {"buckets": []}},
+        })) as mk:
+            rs.get_trend(range_key="1h")
+
+        body = json.loads(mk.call_args[0][0].data)
+        labels_agg = body["aggs"]["timeline"]["aggs"]["labels"]["terms"]
+        assert labels_agg["missing"] == "NEUTRAL"
+
 
 # =============================================================================
 # 3. get_comments

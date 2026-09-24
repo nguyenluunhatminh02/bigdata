@@ -2212,3 +2212,41 @@ types, index.html, App.css, sw.js, realtime_server.py; KHÔNG gồm 2 png eviden
   frontend `?? 0` đã cover.
 - Cloudflare edge cache /sw.js ≤4h — stamp cũ vẫn serve trong cửa sổ này cho
   browser đã cache (bundle hashed không bị ảnh hưởng).
+
+---
+
+## Phase 42: Sentiment label `missing` bucket — KPI/tổng khớp (DONE 2026-09-24)
+
+**Triệu chứng:** `total` (value_count trên sentiment_label.keyword) lớn hơn
+`positive+negative+neutral` và tổng per-source breakdown — vài doc không có
+`sentiment_label.keyword` bị loại khỏi mọi phép đếm theo nhãn, KPI bars + chart
+"Sentiment by Source" âm thầm bỏ sót phần corpus (mismatch để ngỏ từ Phase 39).
+
+**Root cause:** cả 3 terms agg `labels` (get_stats), `sentiments` (sub-agg subreddits)
+và `labels` (trend histogram) thiếu `missing` override nên doc không match giá trị
+nào rơi khỏi bucket, trong khi `total` đếm bằng `value_count` (bao gồm doc chưa
+gán nhãn).
+
+**Fix:** thêm `"missing": "NEUTRAL"` vào 3 terms agg trong `get_stats` +
+`get_trend` (`src/dashboard/realtime_server.py`) — doc chưa gán nhãn quy về
+NEUTRAL, tổng nhãn khớp `total`, chart align KPI. Response shape giữ nguyên
+(frontend không đổi).
+
+**Verification:**
+- Unit: 3 test mới trong tests/test_dashboard_server.py assert query body mang
+  `missing == "NEUTRAL"` cho cả 3 agg (get_stats labels, subreddits.sentiments,
+  get_trend labels); suite 46 passed.
+- Full suite: 460 passed / 3 skipped / 83 deselected (~143s) — không regression.
+- Prod: `GET /api/stats?range=1h` sau restart → `{total: 2, positive: 1,
+  negative: 0, neutral: 1}` — Σ labels == total; browser production: TOTAL 2 /
+  POSITIVE 50.0% / NEUTRAL 1; console chỉ 2 CSP benign.
+- Screenshot .playwright-mcp/phase42-missing-neutral.png (không commit).
+
+### Commit
+`fix(dashboard): fold missing sentiment_label into NEUTRAL so KPI/total sum exactly`
+(`src/dashboard/realtime_server.py`, `tests/test_dashboard_server.py`)
+
+### Mở
+- Doc `sentiment_label` = empty string (khác missing) vẫn rơi vào bucket "" — nếu
+  xuất hiện, `include` + normalization cần xử lý riêng (chưa thấy trong thực tế).
+- Avg_score bỏ qua doc thiếu `sentiment_score` — đúng ý (không bóp méo mean).

@@ -198,10 +198,15 @@ def get_stats(range_key: str = '1m', keyword: Optional[str] = None) -> dict:
         query["query"] = {"bool": {"must": query_filter}}
     query["aggs"] = {
             "total": {"value_count": {"field": "sentiment_label.keyword"}},
-            "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10}},
+            # `missing` folds docs with no sentiment_label.keyword into NEUTRAL —
+            # without it, per-label counts sum below `total` (the mismatch
+            # tracked since Phase 39) and the bars silently ignore documents.
+            "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10,
+                                 "missing": "NEUTRAL"}},
         "avg_score": {"avg": {"field": "sentiment_score"}},
             "subreddits": {"terms": {"field": "subreddit.keyword", "size": 20},
-                           "aggs": {"sentiments": {"terms": {"field": "sentiment_label.keyword", "size": 3}}}},
+                           "aggs": {"sentiments": {"terms": {"field": "sentiment_label.keyword", "size": 3,
+                                                             "missing": "NEUTRAL"}}}},
     }
     r = es_post(f"{INDEX}/_search", query)
     aggs = r.get("aggregations", {})
@@ -302,7 +307,10 @@ def get_trend(range_key: str = '1h') -> list:
                 "histogram": {"field": "timestamp", "interval": 30000},
                 "aggs": {
                     "avg_score": {"avg": {"field": "sentiment_score"}},
-                    "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10}},
+                    # missing → NEUTRAL stays consistent with get_stats so the
+                    # trend chart stack aligns with the KPI breakdown.
+                    "labels": {"terms": {"field": "sentiment_label.keyword", "size": 10,
+                                         "missing": "NEUTRAL"}},
                 },
             }
         },
