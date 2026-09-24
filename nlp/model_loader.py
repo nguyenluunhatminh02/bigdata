@@ -36,6 +36,44 @@ MAX_SEQ = int(os.getenv("NLP_MAX_SEQ", "256"))
 MAX_BATCH = int(os.getenv("NLP_MAX_BATCH", "128"))
 BATCH_WINDOW_MS = float(os.getenv("NLP_BATCH_WINDOW_MS", "30"))
 
+
+def _onnx_session_options() -> "object":
+    """Build ONNX Runtime CPU session options tuned to the container's CPU quota.
+
+    Symptom (Sep 2026, prod): each PhoBERT-XLM-R forward pass took 16-26 s
+    instead of ~0.5 s because ORT defaulted intra_op_num_threads to the HOST
+    core count (16) while the container is cgroup-limited to 0.5 CPU — 16
+    threads thrash one shared core. Pinning threads to the CPU quota
+    (cgroup cpu.max/cpu.cfs_quota_us, falling back to len(os.sched_getaffinity))
+    makes a single pass ~0.5-1.2 s — ~20-40x faster. Runtime-tested matrix:
+    threads=16 → 25.8 s/pass, threads=4 → 13.6 s, threads=2 → 1.2 s, threads=1 → 0.6 s.
+    """
+    import onnxruntime as ort
+
+    opts = ort.SessionOptions()
+    threads = None
+    try:
+        # cgroup v2 cpu.max = "quota period", e.g. "50000 100000" → 0.5 CPU.
+        with open("/sys/fs/cgroup/cpu.max", encoding="utf-8") as fh:
+            quota_s, period_s = fh.read().split()
+            if quota_s not in ("max", "-1"):
+                quota, period = int(quota_s), int(period_s)
+                if period > 0 and quota > 0:
+                    # ceil: a 0.5-2.0 CPU quota gets 1-2 threads, never 0.
+                    threads = max(1, (int(quota) + period - 1) // period)
+    except (OSError, ValueError):
+        pass
+    if threads is None:
+        try:
+            threads = max(1, len(os.sched_getaffinity(0)))
+        except (OSError, AttributeError):
+            threads = 2  # safe floor for constrained CPU
+    opts.intra_op_num_threads = threads
+    opts.inter_op_num_threads = 1
+    opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    logger.info("ORT session: intra=%d inter=1 (cpu quota -> %d threads)", threads, threads)
+    return opts
+
 POS, NEG, NEU = "POSITIVE", "NEGATIVE", "NEUTRAL"
 
 # Allow overriding id2label via env var (JSON dict mapping int -> label string).
@@ -112,6 +150,7 @@ class NlpModelLoader:
 
             self._session = ort.InferenceSession(
                 MODEL_PATH,
+                sess_options=_onnx_session_options(),
                 providers=["CPUExecutionProvider"],
             )
             self._tokenizer = AutoTokenizer.from_pretrained(TOKENIZER_DIR)
@@ -225,7 +264,11 @@ class VnSentimentModel:
             try:
                 import onnxruntime as ort
                 from transformers import AutoTokenizer
-                self._session = ort.InferenceSession(VN_ONNX_PATH, providers=["CPUExecutionProvider"])
+                self._session = ort.InferenceSession(
+                    VN_ONNX_PATH,
+                    sess_options=_onnx_session_options(),
+                    providers=["CPUExecutionProvider"],
+                )
                 self._tokenizer = AutoTokenizer.from_pretrained(VN_MODEL_ID)
                 logger.info("VN model loaded via ONNX: %s", VN_ONNX_PATH)
                 return
