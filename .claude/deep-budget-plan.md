@@ -1966,3 +1966,72 @@ back to default 5). Crawls that did run then stalled for minutes without pushing
 - Cân nhắc sớm: HN story `body` = title (2000 chars) — làm đồ thị Sentiment by Source
   thiên về story; tách field `kind: story|comment` nếu muốn phân tích theo loại record.
 - `seed` docs (nếu còn) không có url — nằm ngoài vòng đời; không cần động vào.
+
+---
+
+## Phase 38: Fix KPI /api/stats total:0 + SW cache-bust + corpus-growth auto-refresh (DONE 2026-09-24)
+
+### Triệu chứng
+- Thẻ KPI trên dashboard production (https://sentiment.caphesuachua.blog) hiện `{"total": 0}`
+  bất chấp corpus có 706+ comments — đúng "Known anomaly" cũ ở Phase 37 Mở.
+- Sau deploy, browser đã từng ghé thăm vẫn serve bundle CŨ mãi (cache-first cũ) và data
+  API cũ — chart không cập nhật dù code mới đã lên.
+- Sau một batch ingest (crawl/analyze), KPI + Score Distribution + Trend không tự đổi —
+  phải reload trang hoặc đổi range mới thấy.
+
+### Root cause
+1. **KPI sai window:** frontend hiển thị stats từ WS broadcast — `poll_loop` → `get_stats()`
+   default = cửa sổ last-minute (1m) → "Tất cả" hiện số của 1 phút cuối (thường = 0).
+2. **SW không bao giờ đổi cache:** cache name tĩnh `sentiment-dashboard-v1` — deploy mới
+   không drop cache cũ, browser cũ giữ bundle + API response cũ vĩnh viễn.
+3. **Không có auto-refresh:** effect fetch stats/trend/scores chỉ key theo range/connect —
+   ingest ~8s (Kafka→Spark→ES) xong không kéo lại.
+
+### Fix
+- `App.tsx` `fetchStats(range)` → `/api/stats?range=X` theo đúng window user chọn;
+  `displayStats` precedence: `searchResults.stats` → `rangeStats` → `data.stats` (fallback WS).
+- `sw.js`: `CACHE_DEPLOY = 'v2-20260924b'` — cache name mang stamp deploy; `activate()`
+  drop mọi `sentiment-dashboard-*` cũ; navigation network-first; static hashed cache-first;
+  `/api/*` network-first. **Bắt buộc bump stamp mỗi lần deploy frontend.**
+- Effects stats/trend/scores key thêm `totalComments` (từ WS payload `total`) → ingest
+  batch → WS total bump → tự refetch cả 3, không cần reload/đổi range.
+
+### Verification
+- **Range-aware KPI (prod):** 1h → 301, Tất cả → 708; phân bố pos/neg/neu 349/148/209 →
+  % 49.4/21.0/29.6, AVG ~0.18 — khớp aggregation API.
+- **Crawl live (WS `crawl AI 1 bài`, ack + crawl_update ~3.3s):** Kafka→Spark→ES ~8s,
+  ES count 708; WS total 707→708 → **KPI cards tự đổi live** không reload (corpus-growth
+  fix chứng minh trên production thật).
+- **SW cache-bust:** bundle mới `index-Cb_7HAIS.js` được mọi tab serve; bump stamp mới
+  thay cache cũ ngay khi SW mới activate (`clients.claim()`).
+- **Tất cả 4 charts + KPI + 2 comment lists verified với 1 link YouTube (dQw4w9WgXcQ):**
+  Trend 3 lines (5:35PM→10:44AM, 0-100%), Distribution pie 3 sectors, Score 7 bars
+  (very_neg→very_pos, y 0-220), Source 3 bars (1 source), Anomaly "No anomalies detected",
+  Latest 50 + All Comments (500/708 + expand). Console chỉ 2 CSP errors benign
+  (static.cloudflareinsights.com beacon).
+
+### Commit
+`fix(dashboard): range-aware KPI stats + SW cache-bust stamp + corpus-growth refetch`
+(files: src/dashboard/frontend/src/App.tsx, src/dashboard/frontend/public/sw.js,
+.claude/deep-budget-plan.md — theo convention; `.claude/deep-budget.json` còn tracked
+thì đưa cả vào để giữ đồng bộ, KHÔNG đụng `.env*`)
+
+### Mở
+- **Sentiment by Source chart (Phase 39 candidate):** chart feed từ `data?.comments`
+  (WS latest-50 + REST 500 range-scoped) — trên prod 100% youtube vì (a) REST default 1h
+  chỉ chứa 300 youtube, (b) WS latest-50 toàn youtube do hive đang ingest; subreddits map
+  từ `/api/stats?range=X` (counts-only, `subs[b["key"]]=doc_count`, realtime_server.py
+  :211-213) KHÔNG ai consume. Fix ưu tiên: extend terms agg 2 tầng
+  (`subreddit.keyword` → sub-terms `sentiment_label.keyword`) trong `get_stats()`, feed
+  map vào `<SubredditChart sources={...}>` — aggregated toàn range, không cap 500, khớp
+  exact tổng stats.
+- **Cloudflare edge cache serve /sw.js cũ (Finding A):** CF cache `/sw.js` với
+  `max-age=14400`, `cf-cache-status: HIT` — sau deploy prod có thể serve stamp cũ tới 4h;
+  bundle hashed không bao giờ stale (CF MISS → origin). Muốn purge ngay cần CF API token.
+- **Trap (Finding B):** query string trên `/sw.js` (`?cb=...`) bị SPA-fallback về
+  index.html (server Python websockets chỉ static-serve đúng path `/sw.js`) → không bao
+  giờ probe stamp sw.js bằng query params.
+- **Container dashboard còn dirs rác:** `stage-20260924/`, `built/`, `built-assets/`
+  không nằm trong webroot serve — tiện dọn khi có dịp.
+- **300 comments youtube share cùng 1 timestamp** (analyze batch) — test "newest-first"
+  phải dựa vào `totalComments`, không dựa vào sort theo first-comment.

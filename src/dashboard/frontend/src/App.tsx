@@ -83,6 +83,19 @@ async function fetchScores(range: TimeRange, keyword: string): Promise<Array<{ke
   }
 }
 
+async function fetchStats(range: TimeRange): Promise<Stats | null> {
+  // Range-aware KPI snapshot. The WS broadcast only carries last-minute 1m
+  // stats (poll_loop → get_stats() default) — the cards need the window the
+  // user picked, same as trend/scores/comments.
+  try {
+    const res = await apiFetch(`/api/stats?range=${range}`);
+    const json = await res.json();
+    return json.data || null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
   const wsHook = useWebSocket();
   const { data, isConnected, sendMessage: wsSend, onMessage: wsOnMessage } = wsHook;
@@ -97,6 +110,7 @@ export default function App() {
   const [searchKeyword, setSearchKeyword] = useState('');
   const [searchResults, setSearchResults] = useState<{stats: Stats; comments: Comment[]} | null>(null);
   const [scores, setScores] = useState<Array<{key: string; count: number}>>([]);
+  const [rangeStats, setRangeStats] = useState<Stats | null>(null);
   const [totalComments, setTotalComments] = useState<number>(0);
   const [feed, dispatchFeed] = useReducer(feedReducer, []);
   // Crawl state — replaces the chat state entirely.
@@ -137,9 +151,19 @@ export default function App() {
   // async /api/token completed, leaving charts stuck at "Waiting for data").
   useEffect(() => {
     if (!isConnected) return;
+    // Trend + Score Distribution charts are range/keyword based and must also
+    // refresh after an ingest grows the corpus, so key on totalComments too.
     fetchTrend(timeRange).then(setTrendHistory);
     fetchScores(timeRange, searchKeyword).then(setScores);
-  }, [isConnected, timeRange, searchKeyword]);
+  }, [isConnected, timeRange, searchKeyword, totalComments]);
+
+  // Range-aware KPI stats (see fetchStats). Refreshed on range change, every
+  // re-connect, and whenever the corpus grows (a crawl/analyze batch landing
+  // must update TOTAL etc. — otherwise the cards go stale right after ingest).
+  useEffect(() => {
+    if (!isConnected) return;
+    fetchStats(timeRange).then(setRangeStats);
+  }, [isConnected, timeRange, totalComments]);
 
   // Full-corpus comment count (from the WS payload — the 'total' field).
   useEffect(() => {
@@ -290,7 +314,10 @@ export default function App() {
     setAlerts((prev) => [data.anomaly!, ...prev].slice(0, 50));
   }, [data?.anomaly]);
 
-  const displayStats = searchResults ? searchResults.stats : data?.stats;
+  // Precedence: active search results (keyword-filtered) → range-aware REST
+  // stats (user's window) → live WS broadcast (last-minute, fallback while
+  // the REST snapshot is loading).
+  const displayStats = searchResults ? searchResults.stats : rangeStats ? rangeStats : data?.stats;
   const displayComments = useMemo(() => {
     const source = searchResults ? searchResults.comments : (data?.comments || []);
     return source.filter((c) => sentimentFilter.includes(c.sentiment_label));
