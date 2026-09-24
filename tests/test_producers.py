@@ -86,6 +86,86 @@ class TestHackerNewsProducer:
         result = _fetch_comments(kids, max_depth=1)
         assert isinstance(result, list)
 
+    def test_fetch_comments_carries_thread_url(self):
+        """Comments must carry the parent thread URL (Phase 37)."""
+        from unittest.mock import patch
+        import src.producers.hackernews_producer as mod
+        comment = {
+            "id": 123, "type": "comment", "by": "alice",
+            "text": "A real comment body", "time": 1790000000,
+        }
+        with patch.object(mod, "_json_get", return_value=comment):
+            from src.producers.hackernews_producer import _fetch_comments
+            result = _fetch_comments([123], max_depth=1,
+                                     thread_url="https://news.ycombinator.com/item?id=999")
+        assert len(result) == 1
+        assert result[0]["url"] == "https://news.ycombinator.com/item?id=999"
+        # body / author untouched
+        assert result[0]["body"] == "A real comment body"
+        assert result[0]["author"] == "alice"
+
+    def test_fetch_comments_recursion_passes_thread_url(self):
+        """Nested comments keep the same thread URL."""
+        from unittest.mock import patch
+        import src.producers.hackernews_producer as mod
+        child = {
+            "id": 2, "type": "comment", "by": "bob",
+            "text": "reply", "time": 1790000000,
+        }
+        parent = {
+            "id": 1, "type": "comment", "by": "alice",
+            "text": "root comment", "time": 1790000000, "kids": [2],
+        }
+        with patch.object(mod, "_json_get", side_effect=[parent, child]):
+            from src.producers.hackernews_producer import _fetch_comments
+            result = _fetch_comments([1], max_depth=2,
+                                     thread_url="https://news.ycombinator.com/item?id=555")
+        assert len(result) == 2
+        assert all(c["url"] == "https://news.ycombinator.com/item?id=555" for c in result)
+
+    def test_story_send_includes_article_url(self):
+        """Story payload carries story['url'] (or thread fallback)."""
+        import src.producers.hackernews_producer as mod
+        from unittest.mock import patch
+        sent = {}
+        def fake_send(producer, topic, data, logger=None):
+            sent.update(data)
+            return True
+        with patch.object(mod, "send_to_kafka", fake_send), \
+             patch.object(mod, "make_producer", return_value=object()), \
+             patch.object(mod, "_json_get") as jg:
+            jg.side_effect = [
+                [77],                          # topstories
+                {"id": 77, "type": "story", "title": "AI story",
+                 "url": "https://article.example/a", "by": "u",
+                 "time": 1790000000, "kids": []},
+            ]
+            mod.SEARCH_KEYWORD = ""  # no filter
+            mod.run()
+        assert sent["comment_id"] == "hn_story_77"
+        assert sent["url"] == "https://article.example/a"
+
+    def test_story_send_thread_fallback_when_no_article_url(self):
+        """Story without external url falls back to the HN thread link."""
+        import src.producers.hackernews_producer as mod
+        from unittest.mock import patch
+        sent = {}
+        def fake_send(producer, topic, data, logger=None):
+            sent.update(data)
+            return True
+        with patch.object(mod, "send_to_kafka", fake_send), \
+             patch.object(mod, "make_producer", return_value=object()), \
+             patch.object(mod, "_json_get") as jg:
+            jg.side_effect = [
+                [88],                          # topstories
+                {"id": 88, "type": "story", "title": "Discussion",
+                 "by": "u", "time": 1790000000, "kids": []},
+            ]
+            mod.SEARCH_KEYWORD = ""
+            mod.run()
+        assert sent["comment_id"] == "hn_story_88"
+        assert sent["url"] == "https://news.ycombinator.com/item?id=88"
+
 
 # =============================================================================
 # 3. NewsAPI Producer — helpers

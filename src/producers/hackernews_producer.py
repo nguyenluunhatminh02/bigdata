@@ -48,7 +48,13 @@ def _json_get(url: str) -> dict | list:
         return json.loads(r.read())
 
 
-def _fetch_comments(kids: list[int], max_depth: int = 2) -> list[dict]:
+def _fetch_comments(kids: list[int], max_depth: int = 2, thread_url: str = "") -> list[dict]:
+    """Fetch comments recursively; each carries the parent thread's URL.
+
+    thread_url is the HN thread link (news.ycombinator.com/item?id={story}) so
+    comments have a source they belong to even though the comment payload
+    itself has no article URL.
+    """
     results = []
     for kid_id in kids[:20]:
         item = _json_get(f"{HN_BASE}/item/{kid_id}.json")
@@ -63,9 +69,10 @@ def _fetch_comments(kids: list[int], max_depth: int = 2) -> list[dict]:
             "body": text,
             "created_utc": float(item.get("time", time.time())),
             "subreddit": "hackernews",
+            "url": thread_url,
         })
         if item.get("kids") and max_depth > 1:
-            results.extend(_fetch_comments(item["kids"], max_depth - 1))
+            results.extend(_fetch_comments(item["kids"], max_depth - 1, thread_url))
     return results
 
 
@@ -105,6 +112,11 @@ def run():
                 title = story.get("title", "") or ""
                 by = story.get("by", "anonymous")
                 ts = float(story.get("time", time.time()))
+                # Source URL: article link for external stories; the HN thread
+                # itself (news.ycombinator.com/item?id=) otherwise. Comments in
+                # the thread share this URL as their source.
+                story_url = story.get("url") or f"https://news.ycombinator.com/item?id={sid}"
+                thread_url = f"https://news.ycombinator.com/item?id={sid}"
 
                 # Send story
                 story_id = f"hn_story_{sid}"
@@ -116,6 +128,7 @@ def run():
                         "body": title[:2000],
                         "created_utc": ts,
                         "subreddit": "hackernews",
+                        "url": story_url,
                     }
                     if send_to_kafka(producer, KAFKA_TOPIC, data, logger):
                         stats.ok()
@@ -125,7 +138,7 @@ def run():
 
                 # Comments
                 if story.get("kids"):
-                    for c in _fetch_comments(story["kids"]):
+                    for c in _fetch_comments(story["kids"], thread_url=thread_url):
                         if c["comment_id"] in seen:
                             continue
                         seen.add(c["comment_id"])

@@ -1909,3 +1909,60 @@ back to default 5). Crawls that did run then stalled for minutes without pushing
 - HN/RSS producers không có URL (thread URL ko phải article) — `url` chỉ có trong crawl path.
 - `source` trường đã có sẵn trong ES từ trước ("Source thread/URL") — REST giờ map `url` →
   `source`; nếu ES doc có cả 2, `url` thắng. Có thể cân nhắc tách field riêng nếu cần.
+
+## Phase 37: Backfill url cho ES docs cũ + HN producer mang source URL thật (DONE 2026-09-24)
+
+### Triệu chứng
+- Docs HN ingest trước Phase 36 (10 docs cuối ~09-24 02:06) thiếu `url` trong `_source` —
+  frontend không render link "↗" cho chúng (checklist Phase 36 "Mở").
+- HN producer chỉ gửi thread URL cho comment ở mức "đúng là link HN" nhưng phân tích kỹ:
+  story payload chưa bao giờ mang `story["url"]` (article link thật, ví dụ qualcomm.com) —
+  mất thông tin nguồn gốc bài viết mà HN API cung cấp miễn phí.
+
+### Root cause
+- HN producer fetch comments không thread-through thread URL → record comment thiếu `url`.
+- Story payload dùng `body=title` nhưng không đính `story["url"]` → mất article URL thật.
+- ES docs cũ (trước Phase 36) không thể tự hồi phục URL article (chỉ có comment_id +
+  body) nhưng CÓ thể suy ra thread URL deterministic: `https://news.ycombinator.com/item?id={sid}`
+  từ `comment_id = hn_{kid}`.
+
+### Fix
+- `hackernews_producer._fetch_comments(..., thread_url)` — mọi comment (kể cả nested,
+  max_depth ≥ 2) mang `url=thread_url`; story mang `url=story["url"]` hoặc fallback
+  `https://news.ycombinator.com/item?id={sid}`.
+- One-shot ES backfill (`/tmp/backfill_urls.py`): regex `hn_(story_)?(\d+)` → thread URL
+  deterministic; partial update `POST /{index}/_update/{id}` `{"doc": {"url": ...}}` —
+  upsert-merge, body/fields khác không đụng.
+- Deploy: `docker/submit/app_deps.zip` rebuild incremental (git-HEAD layout + thay đúng
+  1 file, 78 entries, `nlp/*` real) + `docker cp` vào `hn-producer` container + restart
+  (spark-submit không cần recreate vì zip giữ nguyên chữ ký nội dung thêm field nullable).
+- Không cần mapping change: `url` mapping đã có sub-field keyword (ignore_above 256).
+
+### Verification
+- **Unit tests:** suite HN mới 7 passed (4 test Phase 37: `test_fetch_comments_carries_thread_url`,
+  `test_fetch_comments_recursion_passes_thread_url`, `test_story_send_includes_article_url`,
+  `test_story_send_thread_fallback_when_no_article_url`) — 120.82s; full suite exit code 0.
+- **Live HN API:** story Snapdragon X2 → `url` = qualcomm.com/article thật; 39 comments
+  mang `url` = `https://news.ycombinator.com/item?id=49823582` (thread).
+- **ES backfill:** 10 HN docs cũ cập nhật (url = item?id deterministic), 7 keep/skip;
+  body_len các doc KHÔNG đổi (partial update chỉ merge url). Tổng 58 docs / 54 có url.
+- **Spark:** Batch 61-62 stream qua doc mới `hn_49825554` → ES url = item?id=49823582,
+  HDFS + ES write OK, 0 executor errors.
+- **REST (127.0.0.1:8008):** `/api/comments` trả `"source": "https://news.ycombinator.com/item?id=49824686"`
+  cho doc HN; aggregation `url.keyword` chạy (13 buckets).
+- **Production frontend (browser thật):** sentiment.caphesuachua.blog — link "↗" xuất hiện
+  cạnh author MỌI comment HN trong cả Latest Comments (50) lẫn All Comments (270), với 5
+  thread URLs khác nhau (49824686 / 49824268 / 49820134 / 49823582 / 49825378) — phân bố
+  đúng theo từng thread bài.
+
+### Commit
+`feat(ingest): HN producer source urls + backfill url for pre-Phase-36 ES docs`
+
+### Mở
+- Docs `crawl_*` cũ (Google News link rác, trước Phase 36) không backfill được — URL
+  article không recoverable từ comment_id; cần re-crawl nếu muốn (đã note HL ở Phase 36).
+- `/api/stats` trên 8008 trả `{"total": 0}` bất chấp comments tồn tại — nghi ngờ cửa sổ
+  thống kê (1h/24h filter) hoặc stats dùng field khác; điều tra như follow-up.
+- Cân nhắc sớm: HN story `body` = title (2000 chars) — làm đồ thị Sentiment by Source
+  thiên về story; tách field `kind: story|comment` nếu muốn phân tích theo loại record.
+- `seed` docs (nếu còn) không có url — nằm ngoài vòng đời; không cần động vào.
