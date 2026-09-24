@@ -144,12 +144,18 @@ class TestAnalyzeBranches:
     @patch("scripts.analyze_youtube.video_id_from_url",
            return_value="dQw4w9WgXcQ")
     def test_youtube_ok_returns_analyze_shape(self, _vid, _gc, client):
+        captured: dict = {}
+
+        def _fake_index_docs(docs):
+            captured["docs"] = docs
+
         with patch.object(mod, "_score_texts",
                           return_value=[{"score": 0.9, "label": "POSITIVE",
                                          "language": "en"},
                                         {"score": -0.8, "label": "NEGATIVE",
                                          "language": "en"}]):
-            with patch.object(mod, "_index_docs", return_value=None):
+            with patch.object(mod, "_index_docs",
+                              side_effect=_fake_index_docs):
                 with patch.object(mod, "_es_total", return_value=42):
                     r = client.post(
                         "/api/analyze",
@@ -163,6 +169,13 @@ class TestAnalyzeBranches:
         assert body["analyzed"] == 2
         assert body["total"] == 42
         assert body["summary"] == {"positive": 1, "negative": 1, "neutral": 0}
+        # Phase 40: every youtube doc carries the canonical watch URL so the
+        # dashboard feed links ↗ back to the video.
+        assert captured["docs"][0]["url"] == \
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+        assert captured["docs"][0]["comment_id"] == "yt_dQw4w9WgXcQ_0"
+        assert captured["docs"][1]["url"] == \
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
 
     @patch("scripts.analyze_reddit.is_reddit_url", return_value=True)
     def test_reddit_fetch_error_returns_502(self, _is, client):

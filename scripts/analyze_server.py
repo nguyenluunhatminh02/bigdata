@@ -238,6 +238,13 @@ def _docs_from_comments(comments: list[dict], scored: list[dict],
     now_iso = _dt.datetime.now(_dt.timezone.utc).isoformat()
     docs = []
     for i, (c, s) in enumerate(zip(comments, scored)):
+        # YouTube records get a canonical watch URL so the dashboard's
+        # comments feed can link back (get_comments maps url → source).
+        url = c.get("url")
+        if not url:
+            vid = c.get("video_id")
+            if vid:
+                url = f"https://www.youtube.com/watch?v={vid}"
         docs.append({
             "comment_id": c.get("comment_id")
                           or f"yt_{c.get('video_id', '')}_{i}",
@@ -247,6 +254,7 @@ def _docs_from_comments(comments: list[dict], scored: list[dict],
             "sentiment_score": s["score"],
             "language": s["language"],
             "subreddit": subreddit,
+            "url": url,
             # timestamp is an epoch-millis long in the real mapping — the
             # dashboard's _time_range_query filters on long millis, so storing
             # ISO-8601 here would make the analyzed comments invisible.
@@ -358,6 +366,8 @@ async def analyze(payload: Request):
                  "video_id": vid}
                 for i, c in enumerate(fetched)
             ]
+            # Docs carry the canonical watch URL (Phase 40) — the feed then
+            # links each comment ↗ back to its video.
         elif text:
             comments = [{"author": "YouTube", "body": text, "comment_id": "text_0"}]
         else:
