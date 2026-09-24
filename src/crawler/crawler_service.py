@@ -91,18 +91,30 @@ class CrawlerService:
             count = int(m.group(2)) if m.group(2) else 10
             return cls._trigger_rss(source, count)
 
-        # ── crawl <keyword> <N> bài / crawl <keyword> ──────────────────
-        m = re.search(
-            r"crawl\s+(?:tin|news|bài|articles?\s+)?"
-            r"['\"]?(.+?)['\"]?"
-            r"(?:\s+(\d+)\s*(?:bài|tin|kết quả|results?|articles?))?\s*$",
-            msg,
+        # ── crawl <keyword> <N> bài / crawl [news|tin] <keyword> <N> bài ──
+        # Two-step parse so the count can't be swallowed by the keyword:
+        # 1) pull "<N> bài|tin|kết quả|results|articles" off the END first,
+        # 2) then read the keyword from the remainder.
+        count_m = re.search(
+            r"(\d+)\s*(?:bài|tin|kết quả|results?|articles?)\s*$", msg, re.I
+        )
+        if count_m:
+            max_results = min(int(count_m.group(1)), 20)  # cap
+            body = msg[: count_m.start()].rstrip()
+        else:
+            max_results = 5
+            body = msg
+
+        kw_m = re.search(
+            r"crawl\s+(?:(?:tin|news)\s+)?['\"]?(.+?)['\"]?\s*$",
+            body,
             re.I,
         )
-        if m:
-            keyword = m.group(1).strip()
-            max_results = int(m.group(2)) if m.group(2) else 5
-            max_results = min(max_results, 20)  # cap
+        if kw_m:
+            keyword = kw_m.group(1).strip()
+            if not keyword:
+                # "crawl news 3 bài" → generic news search
+                keyword = "news"
             return cls._crawl_keyword(keyword, max_results)
 
         # Not a crawl command

@@ -1718,3 +1718,65 @@ torch, which the container doesn't have (python:3.10-slim image has no torch; on
   in nlp/models/README).
 - `vn-phobert-int8.onnx` is a host-side artifact gitignored at `nlp/models/.gitignore`;
   a fresh clone must re-run `scripts/export_vn_onnx.py` (host torch) + docker cp.
+
+---
+
+## Phase 34: Fix crawl command parser — "<keyword> <N> bài" grammar + Kafka SASL in dashboard (DONE 2026-09-24)
+
+### Triệu chứng
+User tested dashboard crawl bar with the documented forms (`crawl news 3 bài`, `crawl AI 2 bài`,
+`crawl HN 5 bài`) and reported "thấy có sài được đâu nhỉ" — commands seemed unusable/no-op.
+Live WS probes on production showed the count was being swallowed by the keyword:
+reply `⏳ Đang crawl **3 bài** (5 bài)...` for `crawl news 3 bài` (keyword `3 bài`, max fell
+back to default 5). Crawls that did run then stalled for minutes without pushing to Kafka.
+
+### Root cause
+1. **Parser bug** (`src/crawler/crawler_service.py:95-106`): single non-greedy regex
+   `crawl\s+(?:tin|news|bài|articles?\s+)?['\"]?(.+?)['\"]?(?:\s+(\d+)\s*(?:bài|tin|kết quả|results?|articles?))?\s*$`
+   — the optional source-prefix group + non-greedy `(.+?)` let the keyword swallow the
+   count group entirely (`3 bài` → keyword, count group None → default 5). Quoted-spaces
+   keywords and `crawl news AI 3 bài` all misparsed the same way.
+2. **Dashboard Kafka auth missing** (crawl could never complete its push): the dashboard
+   service in `docker-compose.boot.yml` had `KAFKA_SERVERS=kafka:29092` but **no**
+   `KAFKA_SECURITY_PROTOCOL/KAFKA_SASL_MECHANISM/KAFKA_SASL_USERNAME/KAFKA_SASL_PASSWORD`,
+   while every other producer (hn-producer etc.) sets them. The broker listener is
+   `SASL_PLAINTEXT:29092` (SCRAM-SHA-512) → dashboard producer connected unauthenticated →
+   `Unable to determine broker version` / `KafkaTimeoutError: Failed to update metadata
+   after 60.0 secs` → each crawl ran ~60s+ in Kafka-wait limbo, never pushed.
+
+### Fix
+- **Two-step parse** (`crawler_service.py`): pull `(\d+)\s*(bài|tin|kết quả|results?|articles?)`
+  off the END first (capped at 20), then match the keyword from the remainder with an
+  optional `tin|news` prefix; empty keyword → `news` (generic). Fallthrough stays
+  `{"text": None}` (async signal contract, keeps `test_not_a_crawl_command` green).
+- **Compose SASL env** for `dashboard` service — the 4 auth vars with the same
+  `${VAR:-default}` pattern as hn-producer (`.env` provides `KAFKA_SASL_USERNAME`/
+  `KAFKA_SASL_PASSWORD`; mechanism/protocol fall back to SCRAM-SHA-512/SASL_PLAINTEXT).
+- Recreate dashboard to pick up env, then re-`docker cp` the patched
+  `crawler_service.py` (image bakes `src/` — recreate reverts docker-cp), restart.
+
+### Verification
+- `pytest tests/test_crawler.py -v` → **26 passed, 3 skipped** (new `TestCrawlCommandGrammar`,
+  14 parametrized cases: `crawl news 3 bài`→news/3, `crawl AI 2 bài`→ai/2, `crawl HN 5 bài`→hn/5,
+  `crawl tin AI 3 bài`→ai/3, `crawl "machine learning" 3 bài`→ml/3, cap 25→20, `crawl 3 bài`→not-a-cmd).
+  `pytest tests/test_crawler_modules.py -q` → **83 passed** (TestProcessCommand etc. intact).
+- In-container smoke: same 5 commands parse correctly from `/app/src`.
+- **Production WS probe (live, post-deploy):**
+  - `crawl news 3 bài` → `⏳ Đang crawl **news** (3 bài)...` (was `**3 bài** (5 bài)`)
+  - → `✅ Đã crawl **3 bài** về _news_ trong 1.3s. Đã push **3** bài vào pipeline.`
+  - `crawl status` → task `news` registered correctly.
+- **Pipeline end-to-end:** spark-submit consumed the batch → `Batch 51: 3 records |
+  ES write OK (3 rows)`; ES `reddit_sentiment_index` has 3 fresh `crawl_news` docs
+  (real titles from Google News RSS).
+- Rate limit (1 crawl/60s global) still guards bursts — later commands correctly
+  return the wait message.
+
+### Commit
+(to be added — `fix(crawl): two-step keyword/count parse + dashboard Kafka SASL env`)
+
+### Mở
+- `CRAWL_ALLOWED_HOSTS` stays empty in production → SSRF guard refuses per-article
+  scraping; crawled docs carry `title + snippet` fallback text (`scraped: 0`). Fill the
+  allowlist in `.env` to enable real article bodies.
+- The dashboard image still bakes `src/`; any `docker compose up --build`/recreate must
+  re-apply the docker-cp of `crawler_service.py` (or rebuild the image).

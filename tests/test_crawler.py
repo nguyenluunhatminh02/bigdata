@@ -150,5 +150,77 @@ class TestRssParser:
         assert items[0]["title"]
 
 
+class TestCrawlCommandGrammar:
+    """Regression tests for the crawl-command parser grammar.
+
+    The WS crawl bar sends text like "crawl news 3 bài"; the parser must
+    produce keyword="news", max_results=3 (count pulled off the END first)
+    instead of keyword="3 bài" with the 5-result fallback.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _isolate_tasks(self):
+        """Keep the class-level _tasks dict isolated per test."""
+        from crawler.crawler_service import CrawlerService
+
+        saved = CrawlerService._tasks
+        CrawlerService._tasks = {}
+        yield
+        CrawlerService._tasks = saved
+
+    @pytest.mark.parametrize(
+        "command, expected_keyword, expected_max",
+        [
+            ("crawl ai 3 bài", "ai", 3),
+            ("crawl AI 2 bài", "ai", 2),
+            ("crawl news 3 bài", "news", 3),
+            ("crawl HN 5 bài", "hn", 5),
+            ("crawl tin AI 3 bài", "ai", 3),
+            ("crawl news AI 3 bài", "ai", 3),
+            ('crawl "machine learning" 3 bài', "machine learning", 3),
+            ("crawl machine learning tips", "machine learning tips", 5),
+            ("crawl AI", "ai", 5),
+            ("crawl ai 3 kết quả", "ai", 3),
+            ("crawl ai 3 results", "ai", 3),
+            ("crawl ai 2 tin", "ai", 2),
+            ("crawl ai 25 bài", "ai", 20),  # capped at 20
+            ("crawl ai 0 bài", "ai", 0),
+        ],
+    )
+    def test_crawl_command_parses_keyword_and_count(
+        self, command, expected_keyword, expected_max
+    ):
+        from crawler.crawler_service import CrawlerService
+
+        out = CrawlerService.process_command(command)
+        assert out["type"] == "crawl_response"
+        assert out["_keyword"] == expected_keyword, f"keyword for {command!r}"
+        assert out["_max_results"] == expected_max, f"max_results for {command!r}"
+        assert out["text"] is None  # async signal
+
+    def test_count_without_keyword_is_not_a_crawl_command(self):
+        """'crawl 3 bài' leaves no keyword remainder → falls through, text=None."""
+        from crawler.crawler_service import CrawlerService
+
+        out = CrawlerService.process_command("crawl 3 bài")
+        assert out["type"] == "crawl_response"
+        assert out["text"] is None
+        assert "_keyword" not in out
+
+    def test_status_still_returns_text_reply(self):
+        from crawler.crawler_service import CrawlerService
+
+        out = CrawlerService.process_command("crawl status")
+        assert out["type"] == "crawl_response"
+        assert out["text"]
+
+    def test_stop_still_returns_text_reply(self):
+        from crawler.crawler_service import CrawlerService
+
+        out = CrawlerService.process_command("crawl stop crawl_x")
+        assert out["type"] == "crawl_response"
+        assert out["text"]
+
+
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
