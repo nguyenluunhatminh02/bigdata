@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { tokens } from '../theme/tokens';
 
 interface CrawlToastProps {
@@ -24,24 +24,28 @@ function toneOf(message: string): Tone {
   return 'ok';
 }
 
-/** Auto-dismissing toast showing the last crawl result or error. */
+/**
+ * Auto-dismissing toast showing the last crawl result or error. The dismiss
+ * timer lives in a ref (F6): a stale `onDismiss` closure can no longer leave
+ * a timer armed forever, and the effect cleanup clears the newest one.
+ */
 export default function CrawlToast({ message, busy, onDismiss }: CrawlToastProps) {
   const [visible, setVisible] = useState(false);
-  const [timer, setTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     if (!message) return;
     setVisible(true);
-    if (timer) clearTimeout(timer);
-    const t = setTimeout(() => {
+    if (timerRef.current) clearTimeout(timerRef.current);
+    timerRef.current = setTimeout(() => {
       setVisible(false);
       onDismiss();
     }, 6000);
-    setTimer(t);
     return () => {
-      if (timer) clearTimeout(timer);
+      if (timerRef.current) clearTimeout(timerRef.current);
+      timerRef.current = null;
     };
-  }, [message, onDismiss]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [message, onDismiss]);
 
   if (!visible || !message) return null;
 

@@ -17,7 +17,7 @@
  */
 
 const CACHE_PREFIX = 'sentiment-dashboard';
-const CACHE_DEPLOY = 'v2-20260924c'; // ← bump on every frontend deploy
+const CACHE_DEPLOY = 'v3-20260924'; // ← bump on every frontend deploy
 const CACHE_NAME = `${CACHE_PREFIX}-${CACHE_DEPLOY}`;
 const STATIC_ASSETS = [
   '/manifest.json',

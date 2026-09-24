@@ -2132,3 +2132,83 @@ capture docs qua side_effect mock, assert cả 2 docs mang url watch canonical v
   defer.
 - Đã dọn dirs rác (built/, built-assets/, stage-20260924/) trong container dashboard
   khi verify phase.
+
+---
+
+## Phase 41: Frontend hoàn thiện — 18 hạng mục cải tiến (DONE 2026-09-24)
+
+**Triệu chứng:** Dashboard functional nhưng còn nhiều khoảng trống hoàn thiện
+frontend: REST fetch không có banner lỗi; trend live bị slice chồng lên REST;
+crawl state kẹt khi WS disconnect giữa chừng; anomaly spam 50 bản copy mỗi spike;
+search thiếu ✕ clear + input desync; feed không có phân trang "Tải thêm"; feed
+thiếu filter nguồn/sentiment, timestamp từng comment, nút copy; KPI thiếu delta
+theo poll; score chart vẫn dùng recharts; thiếu skip-link, lang=vi, aria-labels,
+focus-visible; touch target dưới 44px; thẻ comment dùng key theo index.
+
+**Root cause:** Frontend lớn dần qua 40 phase nhưng chưa có pass "hoàn thiện" gom
+các anti-pattern UX/a11y/robustness còn sót: không có cơ chế báo lỗi REST nền,
+race giữa live-trend và REST-trend không có quy ước, cleanup thiếu ref-based timer,
+dedup chỉ theo timestamp (thay đổi mỗi poll ⇒ spam), locator inline / key theo index
+dễ vỡ.
+
+**Fix (18 hạng mục F1–F18):**
+- F1: banner `restError` một-lần-đầu (only-first-wins) + `lastFeedTotalRef` chỉ
+  advance khi thành công (failed fetch re-run ở thay đổi kế tiếp).
+- F2: live-trend tách khỏi REST — REST giữ nguyên toàn bộ, idle tick skip bằng
+  signature so sánh, downsample chỉ khi >600 điểm (step sampling).
+- F3: crawl busy auto-reset khi WS disconnect + 30s ack timeout (ref-based, không
+  timer leak).
+- F4: anomaly dedup key `${message}|${type}` + dismissal re-arm theo render window.
+- F5: search sequence counter chống race response cũ đè mới.
+- F6: CrawlToast timer trong ref + onDismiss memoized.
+- F7: comments pagination (COMMENTS_PAGE=500 + offset; server /api/comments range+
+  offset 0..9900).
+- F8: feed sentiment filter + source select + per-comment timestamp + copy button
+  (clipboard + ✓ flash) + aria-labels.
+- F9: search tôn trọng `timeRange` (passthrough `range_key`).
+- F10: search ✕ clear + input sync khi clear/reset + xóa nhánh 'search' variant chết.
+- F11: ↻ refresh button — bump refreshTick ⇒ re-run toàn bộ REST loads, readout
+  `REST @ HH:MM:SS`.
+- F12: analyzer per-comment breakdown + 10-run history (`<details>`), aria-label,
+  err `role="alert"`.
+- F13: lang=vi, skip link, các aria-label trên link ↗/author/time, http→https gate
+  cho URL nguồn, heading order đúng (#main + h2/section).
+- F14: stable row keys identity `${author}|${subreddit}|${timestamp}|${body[:80]}`,
+  memoized SubredditChart + displayComments.
+- F16: `score-bar` thuần CSS thay recharts + distinct empty states ("Chưa có dữ
+  liệu" vs "Waiting for data…").
+- F17: bỏ `outline:none` (giữ :focus-visible), 44px touch targets
+  (`@media (pointer: coarse)`), `viewport-fit=cover` (bỏ user-scalable=no),
+  `prefers-reduced-motion`.
+- F18: KPI delta vs poll trước ("trong cửa sổ" / "▲ +N lần poll trước" / "▼ N").
+
+**Verification:**
+- `node scripts-build-static.mjs` green: tsc + vite, bundle
+  index-DHBJ60y5.js / index-BOc9O4GS.css, bundle-marker checks pass (auth client,
+  /api/token bootstrap, legacy esc markers).
+- CACHE_DEPLOY bump `v2-20260924c → v3-20260924` trong public/sw.js.
+- Deploy fix: dist phải vào container path `/app/src/dashboard/frontend/dist`
+  (server đọc `FRONTEND_DIST = __file__.parent/frontend/dist`), KHÔNG phải /app/dist
+  (đã chứng minh bằng grep + hash 5822418b0c…); dọn orphan /app/dist + assets cũ.
+- Production https://sentiment.caphesuachua.blog: 3 port (8090/8008/8009) serve
+  index-DHBJ60y5.js; browser verify đủ marker mới: option "7 ngày", `REST @
+  12:52:55 PM`, ↻ "Làm mới dữ liệu", search ✕ xuất hiện khi gõ + clear trả feed,
+  feed "(500 / 718)" + select Nguồn (crawl_news/hackernews/youtube) lọc đúng 264
+  youtube / 0 HN, 200 copy buttons + ✓ flash, comment-time 12:26 PM, skip-link,
+  7 score bars, aria-labels author/source. Console chỉ 2 CSP errors benign
+  (Cloudflare Insights beacon — `script-src 'self'` chủ ý).
+- Screenshot phase41-production-top.png + phase41-production-feed.png (KHÔNG commit).
+
+### Commit
+`feat(dashboard): Phase 41 frontend hoàn thiện — REST banner, pagination, filters, a11y`
+(gồm App.tsx, auth.ts, Header, CommentsFeed, CommentsTable, KPICards, CrawlToast,
+SubredditChart, ScoreDistributionChart, AnomalyAlerts, YouTubeAnalyzer, useNow.ts,
+types, index.html, App.css, sw.js, realtime_server.py; KHÔNG gồm 2 png evidence)
+
+### Mở
+- F15 (server hardening) chưa làm cùng phase này — nested comments/URL limit đã an
+  toàn mặc định; có thể tách phase riêng nếu cần chặn deep-batch xử lý.
+- `total 707 vs sum labels` chênh nhẹ do doc thiếu `sentiment_label.keyword` —
+  frontend `?? 0` đã cover.
+- Cloudflare edge cache /sw.js ≤4h — stamp cũ vẫn serve trong cửa sổ này cho
+  browser đã cache (bundle hashed không bị ảnh hưởng).

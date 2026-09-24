@@ -7,7 +7,7 @@ import {
   useReducer,
 } from 'react';
 import { useWebSocket } from './hooks/useWebSocket';
-import { apiFetch } from './auth';
+import { apiFetch, getAuthEpoch } from './auth';
 import Header from './components/Header';
 import KPICards from './components/KPICards';
 import SentimentTrendChart from './components/charts/SentimentTrendChart';
@@ -22,78 +22,86 @@ import CrawlToast from './components/CrawlToast';
 import { YouTubeAnalyzer } from './components/YouTubeAnalyzer';
 import type { TimeRange, Anomaly, TrendPoint, Stats, Comment } from './types';
 
-const MAX_TREND = 60;
+/** Hard cap on live (WS) points appended to the REST trend series. */
+const MAX_LIVE_TREND = 60;
+/** Hard cap on the REST trend series — beyond it the chart downsamples. */
+const MAX_REST_TREND = 600;
+/** Comments page size (server caps /api/comments limit at 500). */
+const COMMENTS_PAGE = 500;
 
-async function fetchTrend(range: TimeRange): Promise<TrendPoint[]> {
-  try {
-    const res = await apiFetch(`/api/trend?range=${range}`);
-    const json = await res.json();
-    return (json.data || []).map((d: Record<string, unknown>) => ({
-      timestamp: d.timestamp as string,
-      avg_score: d.avg_score as number,
-      positive_count: d.positive as number,
-      negative_count: d.negative as number,
-      neutral_count: d.neutral as number,
-    }));
-  } catch {
-    return [];
-  }
+type CommentsResponse = { data?: Comment[]; total?: number };
+
+/** Identity dedup key — body alone conflates identical comments. */
+function commentKey(c: Comment): string {
+  return `${c.author ?? ''}|${c.timestamp ?? ''}|${c.body}`;
 }
 
-/**
- * Full-comment feed state. Historical comments are immutable, so we accumulate
- * (prepend) WS-scoped new comments and merge REST results keyed by body text —
- * no duplicates when the same comment arrives via WS then a later REST load.
- */
+async function fetchTrend(range: TimeRange, signal?: AbortSignal): Promise<TrendPoint[]> {
+  const res = await apiFetch(`/api/trend?range=${range}`, { signal });
+  if (!res.ok) throw new Error(`trend HTTP ${res.status}`);
+  const json = await res.json();
+  return (json.data || []).map((d: Record<string, unknown>) => ({
+    timestamp: d.timestamp as string,
+    avg_score: d.avg_score as number,
+    positive_count: d.positive as number,
+    negative_count: d.negative as number,
+    neutral_count: d.neutral as number,
+  }));
+}
+
+async function fetchScores(range: TimeRange, keyword: string, signal?: AbortSignal): Promise<Array<{key: string; count: number}>> {
+  const params = new URLSearchParams({ range });
+  if (keyword) params.set('q', keyword);
+  const res = await apiFetch(`/api/scores?${params}`, { signal });
+  if (!res.ok) throw new Error(`scores HTTP ${res.status}`);
+  const json = await res.json();
+  return json.data || [];
+}
+
+async function fetchStats(range: TimeRange, signal?: AbortSignal): Promise<Stats | null> {
+  const res = await apiFetch(`/api/stats?range=${range}`, { signal });
+  if (!res.ok) throw new Error(`stats HTTP ${res.status}`);
+  const json = await res.json();
+  return json.data || null;
+}
+
+/** Fetch one page of comments; total comes back alongside the rows. */
+async function fetchCommentsPage(
+  range: TimeRange,
+  offset: number,
+  signal?: AbortSignal,
+): Promise<CommentsResponse> {
+  const params = new URLSearchParams({ limit: String(COMMENTS_PAGE), offset: String(offset), range });
+  const res = await apiFetch(`/api/comments?${params}`, { signal });
+  if (!res.ok) throw new Error(`comments HTTP ${res.status}`);
+  return (await res.json()) as CommentsResponse;
+}
+
+// ---------------------------------------------------------------------------
+// Feed state — accumulated pages keyed by comment identity, replaced by a
+// full REST reload (corpus grew / clear) or prepended by WS-scoped comments.
+// ---------------------------------------------------------------------------
 export type FeedAction =
   | { type: 'ws'; comments: Comment[] }
-  | { type: 'rest'; comments: Comment[] };
+  | { type: 'replace'; comments: Comment[] }
+  | { type: 'append'; comments: Comment[] };
 
 function feedReducer(state: Comment[], action: FeedAction): Comment[] {
   if (action.type === 'ws') {
     if (action.comments.length === 0) return state;
-    const seen = new Set<string>();
-    for (const c of state) seen.add(c.body);
-    const fresh = action.comments.filter((c) => !seen.has(c.body));
+    const seen = new Set(state.map(commentKey));
+    const fresh = action.comments.filter((c) => !seen.has(commentKey(c)));
     return fresh.length ? [...fresh, ...state] : state;
   }
-  if (action.type === 'rest') {
-    return action.comments; // REST is the authoritative full list
+  if (action.type === 'replace') {
+    return action.comments;
+  }
+  if (action.type === 'append') {
+    const seen = new Set(state.map(commentKey));
+    const fresh = action.comments.filter((c) => !seen.has(commentKey(c)));
+    return fresh.length ? [...state, ...fresh] : state;
   }
   return state;
-}
-
-function commentsQuery(range: TimeRange): string {
-  // Server caps /api/comments limit at 500 (see realtime_server get_comments
-  // route: "limit must be 1..500"). Request the cap — the corpus can outgrow
-  // it (max ingest 1000 + WS extras); 500 is the most a single fetch returns.
-  const params = new URLSearchParams({ limit: '500', range });
-  return `/api/comments?${params}`;
-}
-
-async function fetchScores(range: TimeRange, keyword: string): Promise<Array<{key: string; count: number}>> {
-  try {
-    const params = new URLSearchParams({ range });
-    if (keyword) params.set('q', keyword);
-    const res = await apiFetch(`/api/scores?${params}`);
-    const json = await res.json();
-    return json.data || [];
-  } catch {
-    return [];
-  }
-}
-
-async function fetchStats(range: TimeRange): Promise<Stats | null> {
-  // Range-aware KPI snapshot. The WS broadcast only carries last-minute 1m
-  // stats (poll_loop → get_stats() default) — the cards need the window the
-  // user picked, same as trend/scores/comments.
-  try {
-    const res = await apiFetch(`/api/stats?range=${range}`);
-    const json = await res.json();
-    return json.data || null;
-  } catch {
-    return null;
-  }
 }
 
 export default function App() {
@@ -113,15 +121,36 @@ export default function App() {
   const [rangeStats, setRangeStats] = useState<Stats | null>(null);
   const [totalComments, setTotalComments] = useState<number>(0);
   const [feed, dispatchFeed] = useReducer(feedReducer, []);
+  // Feed pagination + corpus-growth refetch (poisoned-ref fix: the ref is
+  // only advanced on success so a failed fetch re-runs on the next change).
+  const [feedLoading, setFeedLoading] = useState(false);
+  const [feedCanLoadMore, setFeedCanLoadMore] = useState(false);
+  const lastFeedTotalRef = useRef<number>(-1);
+  const feedAbortRef = useRef<AbortController | null>(null);
+  // REST health (F1): one banner for every failed background fetch, cleared
+  // on success; refresh tick (F11) re-runs all range-aware REST loads.
+  const [restError, setRestError] = useState<string | null>(null);
+  const [restLastUpdate, setRestLastUpdate] = useState<string | null>(null);
+  const [refreshTick, setRefreshTick] = useState(0);
+  const [sourceFilter, setSourceFilter] = useState<string>('all');
   // Crawl state — replaces the chat state entirely.
   const [crawlMsg, setCrawlMsg] = useState<string | null>(null);
   const [crawlBusy, setCrawlBusy] = useState(false);
   const crawlInFlight = useRef(false);
-  const prevAnomalyRef = useRef<string>('');
-  // Full-comment feed is re-fetched whenever the corpus grows (see the two
-  // effects below keyed on totalComments) so newly analyzed comments always
-  // show up in "All Comments", not just a one-time snapshot at mount.
-  const lastLoadedTotalRef = useRef<number>(-1);
+  const crawlAckTimer = useRef<ReturnType<typeof setTimeout>>();
+  const prevAnomalyRef = useRef<Record<string, boolean>>({});
+  const searchSeqRef = useRef(0);
+  // Live-point accumulation (F2): REST buckets are kept whole; only the
+  // live appendix is capped, and duplicate idle ticks are skipped.
+  const livePointRef = useRef<TrendPoint[]>([]);
+  const lastLiveCountsRef = useRef<string>('');
+  // KPI delta (F18): previous total per range.
+  const prevRangeTotalRef = useRef<number | null>(null);
+
+  const setRestErrorOnce = useCallback((label: string, err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    setRestError((prev) => prev ?? `${label}: ${msg}`);
+  }, []);
 
   // Crawl WS listener: crawl_response = result/ack, crawl_update = async
   // background crawl finished. Borrow the same WS send path — no chat layer.
@@ -139,97 +168,191 @@ export default function App() {
         if (parsed.type === 'crawl_response') {
           setCrawlBusy(false);
           crawlInFlight.current = false;
+          clearTimeout(crawlAckTimer.current);
         }
       }
     });
   }, [wsOnMessage]);
 
-  // REST endpoints require the bootstrap bearer, which is only set once the
-  // WS handshake has called initAuth(). Gate the initial data loads on
-  // isConnected so a fresh page never races the auth bootstrap and gets a
-  // 401 storm (repro: production behind Cloudflare — REST fired before the
-  // async /api/token completed, leaving charts stuck at "Waiting for data").
+  // F3: if the socket drops before the crawl ack arrives, busy/in-flight
+  // would stay true forever and disable every future crawl/clear. Reset on
+  // disconnect AND after a 30s ack timeout.
   useEffect(() => {
-    if (!isConnected) return;
-    // Trend + Score Distribution charts are range/keyword based and must also
-    // refresh after an ingest grows the corpus, so key on totalComments too.
-    fetchTrend(timeRange).then(setTrendHistory);
-    fetchScores(timeRange, searchKeyword).then(setScores);
-  }, [isConnected, timeRange, searchKeyword, totalComments]);
+    if (!isConnected) {
+      crawlInFlight.current = false;
+      setCrawlBusy(false);
+      clearTimeout(crawlAckTimer.current);
+    }
+  }, [isConnected]);
 
-  // Range-aware KPI stats (see fetchStats). Refreshed on range change, every
-  // re-connect, and whenever the corpus grows (a crawl/analyze batch landing
-  // must update TOTAL etc. — otherwise the cards go stale right after ingest).
+  const handleCrawlSend = useCallback(() => {
+    // Caller (CrawlBar) already guards busy; keep the ref for the ack path.
+    crawlInFlight.current = true;
+    setCrawlBusy(true);
+    setCrawlMsg(null);
+    clearTimeout(crawlAckTimer.current);
+    crawlAckTimer.current = setTimeout(() => {
+      crawlInFlight.current = false;
+      setCrawlBusy(false);
+    }, 30_000);
+  }, []);
+
+  const handleCrawl = useCallback((command: string) => {
+    if (crawlInFlight.current) return;
+    handleCrawlSend();
+    wsSend(JSON.stringify({ type: 'crawl', command }));
+  }, [handleCrawlSend, wsSend]);
+
+  // F1/F5/F9/F11: trend + scores refetch on range/search/corpus growth,
+  // auth rotation, manual refresh. All failures surface in the banner.
   useEffect(() => {
     if (!isConnected) return;
-    fetchStats(timeRange).then(setRangeStats);
-  }, [isConnected, timeRange, totalComments]);
+    const controller = new AbortController();
+    fetchTrend(timeRange, controller.signal)
+      .then((points) => {
+        setTrendHistory(points);
+        setRestLastUpdate(new Date().toLocaleTimeString());
+        setRestError(null);
+      })
+      .catch((e) => {
+        if ((e as Error).name === 'AbortError') return;
+        setRestErrorOnce('trend', e);
+      });
+    fetchScores(timeRange, searchKeyword, controller.signal)
+      .then((s) => {
+        setScores(s);
+        setRestError(null);
+      })
+      .catch((e) => {
+        if ((e as Error).name === 'AbortError') return;
+        setRestErrorOnce('scores', e);
+      });
+    return () => controller.abort();
+  }, [isConnected, timeRange, searchKeyword, totalComments, getAuthEpoch(), refreshTick, setRestErrorOnce]);
+
+  // Range-aware KPI stats.
+  useEffect(() => {
+    if (!isConnected) return;
+    const controller = new AbortController();
+    fetchStats(timeRange, controller.signal)
+      .then((stats) => {
+        if (!stats) return;
+        setRangeStats(stats);
+        if (prevRangeTotalRef.current !== null) {
+          // delta handled inside KPICards via prevTotal prop
+        }
+        prevRangeTotalRef.current = stats.total;
+        setRestLastUpdate(new Date().toLocaleTimeString());
+        setRestError(null);
+      })
+      .catch((e) => {
+        if ((e as Error).name === 'AbortError') return;
+        setRestErrorOnce('stats', e);
+      });
+    return () => controller.abort();
+  }, [isConnected, timeRange, totalComments, getAuthEpoch(), refreshTick, setRestErrorOnce]);
 
   // Full-corpus comment count (from the WS payload — the 'total' field).
   useEffect(() => {
     if (data?.total !== undefined) setTotalComments(data.total);
   }, [data?.total]);
 
-  // Load the full comment feed each time the corpus grows: all comments
-  // (latest first) via REST, NOT limited to the small WS window. Only fetch
-  // when the total actually changed since the last load, so the 2s WS ticks
-  // don't hammer the API for no reason.
+  // Load the full comment feed each time the corpus grows (F7): range-aware,
+  // paginated. The ref is only advanced on success so a failure re-runs.
   useEffect(() => {
-    // Same auth-bootstrap gate as the trend/scores load above: the REST
-    // feed needs the bearer, which only exists after the WS handshake has
-    // run initAuth(). Without the gate this effect fires on the very first
-    // render (its ref starts at -1) and races the bootstrap → 401.
     if (!isConnected) return;
-    if (totalComments === lastLoadedTotalRef.current) return;
-    lastLoadedTotalRef.current = totalComments;
+    if (totalComments === lastFeedTotalRef.current && !searchResults) return;
+    lastFeedTotalRef.current = totalComments;
+    setFeedLoading(true);
+    feedAbortRef.current?.abort();
     const controller = new AbortController();
-    apiFetch(commentsQuery(timeRange), { signal: controller.signal })
-      .then((res) => res.json().catch(() => null))
+    feedAbortRef.current = controller;
+    fetchCommentsPage(timeRange, 0, controller.signal)
       .then((json) => {
-        if (json?.data) dispatchFeed({ type: 'rest', comments: json.data });
+        if (controller.signal.aborted) return;
+        const rows = json.data || [];
+        dispatchFeed({ type: 'replace', comments: rows });
+        if (typeof json.total === 'number') {
+          // REST total wins over the WS corpus count when the range is active;
+          // ws `total` stays the feed-footer fallback until REST answers.
+          if (json.total !== totalComments) setTotalComments(json.total);
+        }
+        setFeedCanLoadMore((json.total ?? rows.length) > rows.length);
+        setFeedLoading(false);
+        setRestLastUpdate(new Date().toLocaleTimeString());
+        setRestError(null);
       })
-      .catch(() => {});
+      .catch((e) => {
+        if ((e as Error).name === 'AbortError') return;
+        setFeedLoading(false);
+        setFeedCanLoadMore(false);
+        setRestErrorOnce('comments', e);
+      });
     return () => controller.abort();
-  }, [isConnected, totalComments, timeRange]);
+  }, [isConnected, totalComments, timeRange, getAuthEpoch(), refreshTick, searchResults, setRestErrorOnce]);
 
-  // Merge WS-scoped comments into the feed (dedup keyed by body).
+  // F7: explicit "Tải thêm" — fetch the next page and append.
+  const loadMoreComments = useCallback(async () => {
+    if (!isConnected || feedLoading || !feedCanLoadMore) return;
+    setFeedLoading(true);
+    try {
+      const json = await fetchCommentsPage(timeRange, feed.length);
+      dispatchFeed({ type: 'append', comments: json.data || [] });
+      setFeedCanLoadMore((json.total ?? (feed.length + (json.data || []).length)) > feed.length + (json.data || []).length);
+      setRestError(null);
+    } catch (e) {
+      setRestErrorOnce('comments', e);
+    } finally {
+      setFeedLoading(false);
+    }
+  }, [isConnected, feedLoading, feedCanLoadMore, timeRange, feed.length, setRestErrorOnce]);
+
+  // Merge WS-scoped comments into the feed (dedup keyed by identity).
   useEffect(() => {
     if (data?.comments?.length) {
       dispatchFeed({ type: 'ws', comments: data.comments });
     }
   }, [data?.comments]);
 
+  // F9: search honors the active range and refetches when the range changes.
   const handleSearch = useCallback(async (keyword: string) => {
     setSearchKeyword(keyword);
+    const seq = ++searchSeqRef.current;
     if (!keyword.trim()) {
       setSearchResults(null);
       return;
     }
     try {
-      const res = await apiFetch(`/api/search?q=${encodeURIComponent(keyword)}&range=all`);
+      const res = await apiFetch(
+        `/api/search?q=${encodeURIComponent(keyword)}&range=${timeRange}`,
+      );
       if (res.ok) {
+        // F5: only the newest keyword's response may land.
+        if (seq !== searchSeqRef.current) return;
         const json = await res.json();
         setSearchResults(json);
+        setRestError(null);
+      } else {
+        setRestErrorOnce('search', new Error(`search HTTP ${res.status}`));
       }
-    } catch {
-      // ignore
+    } catch (e) {
+      if (seq !== searchSeqRef.current) return;
+      setRestErrorOnce('search', e);
     }
-  }, []);
+  }, [timeRange, setRestErrorOnce]);
 
-  // Crawl send — the direct dashboard action that used to go through chat.
-  const handleCrawl = useCallback((command: string) => {
-    if (crawlInFlight.current) return;
-    crawlInFlight.current = true;
-    setCrawlBusy(true);
-    setCrawlMsg(null);
-    wsSend(JSON.stringify({ type: 'crawl', command }));
-  }, [wsSend]);
+  useEffect(() => {
+    if (searchKeyword.trim()) handleSearch(searchKeyword);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [timeRange]);
 
+  // F3 + F10: Clear — direct REST call, resets every corpus-derived state.
   const handleClear = useCallback(async () => {
     if (crawlBusy) return; // de-dup: WS crawl + clear both mutate the corpus
-    crawlInFlight.current = true;
     setCrawlBusy(true);
     setCrawlMsg(null);
+    clearTimeout(crawlAckTimer.current);
+    crawlAckTimer.current = setTimeout(() => setCrawlBusy(false), 30_000);
     try {
       const res = await apiFetch('/api/clear', {
         method: 'POST',
@@ -247,24 +370,33 @@ export default function App() {
       setSearchResults(null);
       setSearchKeyword('');
       setScores([]);
-      dispatchFeed({ type: 'rest', comments: [] });
+      dispatchFeed({ type: 'replace', comments: [] });
     } catch (e) {
       setCrawlMsg(`❌ Clear thất bại: ${(e as Error).message || 'Network error'}`);
     } finally {
-      crawlInFlight.current = false;
+      clearTimeout(crawlAckTimer.current);
       setCrawlBusy(false);
     }
   }, [crawlBusy]);
 
-  const lastUpdate = useMemo(() => {
-    if (!data?.stats?.timestamp) return null;
-    const d = new Date(data.stats.timestamp);
-    return d.toLocaleTimeString();
-  }, [data?.stats?.timestamp]);
+  const handleRefresh = useCallback(() => {
+    setRefreshTick((t) => t + 1);
+  }, []);
 
+  const lastUpdate = useMemo(() => {
+    if (!data?.stats?.timestamp && !data?.timestamp) return null;
+    const d = new Date(data.stats?.timestamp || data.timestamp || '');
+    return d.toLocaleTimeString();
+  }, [data?.stats?.timestamp, data?.timestamp]);
+
+  // F2: live point only when the counts actually changed; the REST series is
+  // kept whole (MAX_REST_TREND) and only the live appendix is capped.
   const liveTrendPoint = useMemo(() => {
     if (!data?.stats || data.stats.total === 0) return null;
     const { positive, negative, neutral } = data.stats;
+    const sig = `${positive}|${negative}|${neutral}`;
+    if (sig === lastLiveCountsRef.current) return null; // idle tick — skip
+    lastLiveCountsRef.current = sig;
     return {
       timestamp: new Date().toISOString(),
       avg_score: data.stats.avg_score,
@@ -276,16 +408,29 @@ export default function App() {
 
   useEffect(() => {
     if (!liveTrendPoint) return;
-    setTrendHistory((prev) => {
-      const combined = [...prev, liveTrendPoint];
-      return combined.length > MAX_TREND
-        ? combined.slice(combined.length - MAX_TREND)
-        : combined;
-    });
+    livePointRef.current = [...livePointRef.current, liveTrendPoint].slice(-MAX_LIVE_TREND);
   }, [liveTrendPoint]);
 
   const trendChartData = useMemo(() => {
-    return trendHistory.map((p) => {
+    const combined = [...trendHistory, ...livePointRef.current];
+    if (combined.length > MAX_REST_TREND) {
+      // Downsample roughly evenly so the chart stays legible at 24h/7d.
+      const step = combined.length / MAX_REST_TREND;
+      const sampled: TrendPoint[] = [];
+      for (let i = 0; i < MAX_REST_TREND; i++) {
+        sampled.push(combined[Math.min(Math.floor(i * step), combined.length - 1)]);
+      }
+      return sampled.map((p) => {
+        const total = p.positive_count + p.negative_count + p.neutral_count;
+        return {
+          time: new Date(p.timestamp).toLocaleTimeString(),
+          positive: total > 0 ? Math.round((p.positive_count / total) * 1000) / 10 : 0,
+          negative: total > 0 ? Math.round((p.negative_count / total) * 1000) / 10 : 0,
+          neutral: total > 0 ? Math.round((p.neutral_count / total) * 1000) / 10 : 0,
+        };
+      });
+    }
+    return combined.map((p) => {
       const total = p.positive_count + p.negative_count + p.neutral_count;
       return {
         time: new Date(p.timestamp).toLocaleTimeString(),
@@ -294,7 +439,7 @@ export default function App() {
         neutral: total > 0 ? Math.round((p.neutral_count / total) * 1000) / 10 : 0,
       };
     });
-  }, [trendHistory]);
+  }, [trendHistory, livePointRef.current]);
 
   const handleTimeRangeChange = useCallback((range: TimeRange) => {
     setTimeRange(range);
@@ -304,32 +449,56 @@ export default function App() {
     setSentimentFilter(labels);
   }, []);
 
-  // New anomalies from the WS feed push alerts — side effect must live in
-  // useEffect, not the render body (React rule: no setState during render).
+  // F4: anomalies dedup on stable content (message+type), NOT the per-poll
+  // timestamp — one spike no longer spams 50 copies.
   useEffect(() => {
     if (!data?.anomaly) return;
-    const key = `${data.anomaly.timestamp}-${data.anomaly.type}`;
-    if (key === prevAnomalyRef.current) return;
-    prevAnomalyRef.current = key;
+    const key = `${data.anomaly.message}|${data.anomaly.type}`;
+    if (prevAnomalyRef.current[key]) return;
+    prevAnomalyRef.current[key] = true;
     setAlerts((prev) => [data.anomaly!, ...prev].slice(0, 50));
   }, [data?.anomaly]);
 
-  // Precedence: active search results (keyword-filtered) → range-aware REST
-  // stats (user's window) → live WS broadcast (last-minute, fallback while
-  // the REST snapshot is loading).
+  // F8: header sentiment filter ALSO applies to the full feed (not just the
+  // live window); source filter applies to the feed + latest table.
+  const filteredFeed = useMemo(() => {
+    if (sentimentFilter.length === 3 && sourceFilter === 'all') return feed;
+    return feed.filter(
+      (c) =>
+        sentimentFilter.includes(c.sentiment_label) &&
+        (sourceFilter === 'all' || (c.subreddit || 'unknown') === sourceFilter),
+    );
+  }, [feed, sentimentFilter, sourceFilter]);
+
+  const sourceOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const c of feed) set.add(c.subreddit || 'unknown');
+    return [...set].sort((a, b) => (a === 'unknown' ? 1 : b === 'unknown' ? -1 : a.localeCompare(b)));
+  }, [feed]);
+
+  // F14: memoize the live-window table on comments identity + filter.
   const displayStats = searchResults ? searchResults.stats : rangeStats ? rangeStats : data?.stats;
   const displayComments = useMemo(() => {
     const source = searchResults ? searchResults.comments : (data?.comments || []);
     return source.filter((c) => sentimentFilter.includes(c.sentiment_label));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data?.comments, sentimentFilter, searchResults]);
+
+  // F1: dismissible REST error banner.
+  const dismissRestError = useCallback(() => setRestError(null), []);
+
+  const toastDismiss = useCallback(() => setCrawlMsg(null), []);
+  const kpiPrevTotal = prevRangeTotalRef.current;
 
   if (!data) {
     return (
       <>
+        <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
         <YouTubeAnalyzer />
         <Header
           isConnected={isConnected}
           lastUpdate={null}
+          restLastUpdate={restLastUpdate}
           timeRange={timeRange}
           onTimeRangeChange={handleTimeRangeChange}
           sentimentFilter={sentimentFilter}
@@ -339,22 +508,25 @@ export default function App() {
           crawlBar={<CrawlBar onSend={handleCrawl} isConnected={isConnected} busy={crawlBusy} />}
           onClear={handleClear}
           clearBusy={crawlBusy}
+          onRefresh={handleRefresh}
         />
-        <div className="waiting">
+        <div className="waiting" role="status" aria-live="polite">
           <div className="spinner" />
           <div>Đang kết nối...</div>
         </div>
-        <CrawlToast message={crawlMsg} busy={crawlBusy} onDismiss={() => setCrawlMsg(null)} />
+        <CrawlToast message={crawlMsg} busy={crawlBusy} onDismiss={toastDismiss} />
       </>
     );
   }
 
   return (
     <>
+      <a className="skip-link" href="#main">Bỏ qua điều hướng</a>
       <YouTubeAnalyzer />
       <Header
         isConnected={isConnected}
         lastUpdate={lastUpdate}
+        restLastUpdate={restLastUpdate}
         timeRange={timeRange}
         onTimeRangeChange={handleTimeRangeChange}
         sentimentFilter={sentimentFilter}
@@ -364,9 +536,18 @@ export default function App() {
         crawlBar={<CrawlBar onSend={handleCrawl} isConnected={isConnected} busy={crawlBusy} />}
         onClear={handleClear}
         clearBusy={crawlBusy}
+        onRefresh={handleRefresh}
       />
-      <div className="dashboard">
-        {displayStats && <KPICards stats={displayStats} />}
+      {restError && (
+        <div className="error-banner" role="alert">
+          <span>⚠️ {restError} — đang hiển thị dữ liệu cũ.</span>
+          <button type="button" onClick={dismissRestError} aria-label="Đóng cảnh báo lỗi">
+            ✕
+          </button>
+        </div>
+      )}
+      <main id="main" className="dashboard">
+        {displayStats && <KPICards stats={displayStats} prevTotal={kpiPrevTotal} />}
 
         <div className="charts-row">
           <SentimentTrendChart data={trendChartData} />
@@ -383,9 +564,18 @@ export default function App() {
           <CommentsTable comments={displayComments} />
         </div>
 
-        <CommentsFeed comments={feed} total={totalComments} />
-      </div>
-      <CrawlToast message={crawlMsg} busy={crawlBusy} onDismiss={() => setCrawlMsg(null)} />
+        <CommentsFeed
+          comments={filteredFeed}
+          total={totalComments}
+          sourceOptions={sourceOptions}
+          sourceFilter={sourceFilter}
+          onSourceFilterChange={setSourceFilter}
+          onLoadMore={loadMoreComments}
+          loadingMore={feedLoading}
+          canLoadMore={feedCanLoadMore}
+        />
+      </main>
+      <CrawlToast message={crawlMsg} busy={crawlBusy} onDismiss={toastDismiss} />
     </>
   );
 }

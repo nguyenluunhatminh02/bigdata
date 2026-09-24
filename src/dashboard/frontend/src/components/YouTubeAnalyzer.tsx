@@ -1,13 +1,20 @@
 import { useState, useCallback } from 'react';
 import { apiFetch } from '../auth';
 
+interface AnalyzeComment {
+  text: string;
+  label: string;
+  score: number;
+  lang?: string;
+}
+
 interface AnalyzeResult {
   video?: { id?: string; url?: string; fetched?: number } | null;
   analyzed: number;
   total: number;
   summary?: { positive: number; negative: number; neutral: number };
   error?: string;
-  comments?: Array<{ text: string; label: string; score: number; lang?: string }>;
+  comments?: AnalyzeComment[];
 }
 
 /**
@@ -29,6 +36,9 @@ export function YouTubeAnalyzer() {
   const [result, setResult] = useState<AnalyzeResult | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [maxComments, setMaxComments] = useState<number>(300);
+  // F12: last ~10 runs kept so the breakdown survives a re-analyze.
+  const [history, setHistory] = useState<AnalyzeResult[]>([]);
+  const [showBreakdown, setShowBreakdown] = useState(false);
 
   const analyze = useCallback(async (body: unknown) => {
     setLoading(true);
@@ -46,6 +56,8 @@ export function YouTubeAnalyzer() {
         return;
       }
       setResult(json);
+      setHistory((prev) => [json, ...prev].slice(0, 10));
+      setShowBreakdown(false);
     } catch (e) {
       setErr((e as Error).message || 'Network error');
     } finally {
@@ -70,8 +82,11 @@ export function YouTubeAnalyzer() {
     analyze({ ...base, max_comments: maxComments });
   }, [analyze, input, isUrl, redditBlocked, maxComments]);
 
+  const labelClass = (label: string) =>
+    label === 'POSITIVE' ? 'sum-pos' : label === 'NEGATIVE' ? 'sum-neg' : 'sum-neu';
+
   return (
-    <div className={`yt-analyzer ${err ? 'yt-error' : ''}`}>
+    <div className={`yt-analyzer ${err ? 'yt-error' : ''}`} aria-label="Trình phân tích nguồn">
       <div className="yt-row">
         <input
           value={input}
@@ -98,7 +113,7 @@ export function YouTubeAnalyzer() {
         </button>
       </div>
 
-      {err && <div className="yt-error-msg">{err}</div>}
+      {err && <div className="yt-error-msg" role="alert">{err}</div>}
 
       {result && !err && (
         <div className="yt-result">
@@ -115,7 +130,49 @@ export function YouTubeAnalyzer() {
             {result.analyzed} comments → tổng {result.total}
             {result.video?.fetched ? ` (fetched ${result.video.fetched})` : ''}
           </span>
+          {Array.isArray(result.comments) && result.comments.length > 0 && (
+            <button
+              type="button"
+              className="yt-breakdown-toggle"
+              onClick={() => setShowBreakdown((v) => !v)}
+              aria-expanded={showBreakdown}
+            >
+              {showBreakdown ? 'Ẩn chi tiết' : 'Chi tiết từng comment'}
+            </button>
+          )}
         </div>
+      )}
+
+      {!err && showBreakdown && result?.comments && result.comments.length > 0 && (
+        <ul className="yt-breakdown" aria-label="Chi tiết từng comment">
+          {result.comments.slice(0, 500).map((cm, i) => (
+            <li key={`${cm.label}-${i}`} className="yt-breakdown-item">
+              <span className={`tag ${labelClass(cm.label)}`}>{cm.label}</span>
+              <span className="yt-breakdown-score mono">{cm.score.toFixed(2)}</span>
+              <span className="yt-breakdown-text">{cm.text}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {history.length > 1 && (
+        <details className="yt-history" open={false}>
+          <summary>Lịch sử phân tích ({history.length})</summary>
+          <ul>
+            {history.map((h, i) => (
+              <li key={i} className="yt-history-item">
+                <span className="yt-summary">
+                  <span className="sum-pos">{h.summary?.positive ?? 0} pos</span>
+                  {' · '}
+                  <span className="sum-neu">{h.summary?.neutral ?? 0} neu</span>
+                  {' · '}
+                  <span className="sum-neg">{h.summary?.negative ?? 0} neg</span>
+                </span>
+                <span className="yt-count">— {h.analyzed} comments phân tích</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );

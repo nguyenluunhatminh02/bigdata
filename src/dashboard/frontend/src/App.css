@@ -57,6 +57,262 @@ input {
   font-family: inherit;
 }
 
+/* F17: interactive controls must show keyboard focus. The previous
+   outline:none (removed) hid the ring; keep the border-state change but
+   never suppress the focus indicator itself. */
+.controls input[type='text']:focus,
+.controls select:focus,
+.yt-row input:focus,
+.crawl-bar input:focus {
+  border-color: var(--accent);
+}
+
+/* Skip link (F13): first tab stop, visually hidden until focused. */
+.skip-link {
+  position: absolute;
+  top: -40px;
+  left: 16px;
+  z-index: 2000;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  color: var(--ink);
+  padding: 8px 14px;
+  border-radius: 4px;
+  font-size: 13px;
+  text-decoration: none;
+  transition: top 0.15s;
+}
+
+.skip-link:focus {
+  top: 8px;
+}
+
+/* Screen-reader-only text (F13) — invisible but stay in the a11y tree. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* REST error banner (F1) — dismissible, distinct from the crawl toast. */
+.error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: 1680px;
+  margin: 12px auto 0;
+  padding: 8px 14px;
+  background: rgba(248, 113, 113, 0.08);
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  border-radius: 4px;
+  color: var(--neg);
+  font-size: 12.5px;
+}
+
+.error-banner button {
+  background: transparent;
+  border: 0;
+  color: var(--neg);
+  cursor: pointer;
+  font-size: 14px;
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+
+.error-banner button:hover {
+  background: rgba(248, 113, 113, 0.15);
+}
+
+/* Search box with inline ✕ (F10). */
+.search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.search-box .search-clear {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  background: transparent;
+  border: 0;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 2px 4px;
+  border-radius: 2px;
+}
+
+.search-box .search-clear:hover {
+  color: var(--ink);
+}
+
+.search-box input[type='text'] {
+  padding-right: 26px;
+}
+
+/* Header refresh button (F11). */
+.refresh-btn {
+  height: 30px;
+  width: 30px;
+  background: transparent;
+  color: var(--ink-3);
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 0.12s, border-color 0.12s, transform 0.2s;
+}
+
+.refresh-btn:hover {
+  color: var(--accent);
+  border-color: var(--hairline-strong);
+  transform: rotate(90deg);
+}
+
+/* Feed header row: title + source filter (F8). */
+.feed-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.feed-head h3 {
+  margin-bottom: 0;
+}
+
+.source-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-3);
+}
+
+.source-filter select {
+  height: 26px;
+  background: var(--panel-2);
+  color: var(--ink);
+  border: 1px solid var(--hairline);
+  border-radius: 3px;
+  padding: 0 6px;
+  font-size: 11px;
+}
+
+.comment-item .comment-time {
+  font-size: 10.5px;
+  /* keep the shared comment-time color/nowrap from the meta clock */
+}
+
+.copy-btn {
+  background: transparent;
+  border: 0;
+  color: var(--ink-3);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+  line-height: 1;
+}
+
+.copy-btn:hover {
+  color: var(--ink);
+}
+
+.comment-item .copy-btn {
+  margin-left: auto;
+}
+
+/* Distinct chart empty-state (F16). */
+.empty-hint {
+  height: 100%;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+  font-size: 13px;
+}
+
+/* Score bars (F16) */
+.score-chart .bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.score-bar-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.score-bar-label {
+  color: var(--ink-2);
+  min-width: 56px;
+  white-space: nowrap;
+}
+
+.score-bar-track {
+  flex: 1;
+  height: 10px;
+  background: var(--panel-2);
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.score-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 2px;
+}
+
+.score-bar-count {
+  color: var(--ink-3);
+  min-width: 34px;
+  text-align: right;
+}
+
+/* Touch targets (F17): at least 44px on coarse pointers. */
+@media (pointer: coarse) {
+  .controls input[type='text'],
+  .controls select,
+  .segment button,
+  .controls .clear-btn,
+  .refresh-btn,
+  .crawl-bar input,
+  .btn-crawl,
+  .feed-toggle,
+  .copy-btn {
+    min-height: 44px;
+  }
+  .search-box .search-clear {
+    min-height: 32px;
+    min-width: 32px;
+  }
+}
+
+/* Motion safety (F17). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 :focus-visible {
   outline: 1px solid var(--accent);
   outline-offset: 1px;
@@ -115,8 +371,7 @@ input {
 
 .controls input[type='text']:focus,
 .controls select:focus {
-  border-color: var(--hairline-strong);
-  outline: none;
+  border-color: var(--accent);
 }
 
 .controls input::placeholder {
@@ -367,6 +622,10 @@ input {
   overflow-y: auto;
 }
 
+/* ---------- Comment row ---------- */
+/* Rows must wrap — a comment body long enough to exceed one line
+   previously clipped (white-space: nowrap) and pushed the copy button
+   out of view on narrower columns. The time/copy cluster is baseline-aligned. */
 .comment-item {
   display: flex;
   align-items: baseline;
@@ -375,6 +634,16 @@ input {
   padding-left: calc(var(--depth, 0) * 14px + 4px);
   border-bottom: 1px solid var(--hairline);
   font-size: 13px;
+}
+
+.comment-item .comment-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--ink-3);
+  white-space: nowrap;
 }
 
 /* Reply indent: depth drives padding via the --depth custom property (set in
@@ -469,7 +738,6 @@ input {
 .crawl-bar input {
   background: transparent;
   border: 0;
-  outline: none;
   color: var(--ink);
   font-size: 12px;
   min-width: 190px;
@@ -527,7 +795,6 @@ input {
 
 .yt-row input:focus {
   border-color: var(--accent);
-  outline: none;
 }
 
 .yt-row input::placeholder {
@@ -574,6 +841,99 @@ input {
 .yt-error-msg {
   font-size: 13px;
   color: var(--neg);
+}
+
+/* YouTube analyzer breakdown (F12) + history */
+.yt-breakdown-toggle {
+  margin-left: 8px;
+  background: transparent;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 2px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.yt-breakdown-toggle:hover {
+  background: var(--accent-dim);
+}
+
+.yt-breakdown {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  max-height: 260px;
+  overflow-y: auto;
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+}
+
+.yt-breakdown-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--hairline);
+  font-size: 12px;
+}
+
+.yt-breakdown-item:last-child {
+  border-bottom: 0;
+}
+
+.yt-breakdown-score {
+  min-width: 42px;
+  color: var(--ink-2);
+}
+
+.yt-breakdown-text {
+  flex: 1;
+  color: var(--ink-2);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.yt-history {
+  margin-top: 10px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 8px;
+}
+
+.yt-history summary {
+  cursor: pointer;
+  color: var(--ink-3);
+  font-size: 12px;
+  list-style: none;
+}
+
+.yt-history summary::-webkit-details-marker {
+  display: none;
+}
+
+.yt-history summary::before {
+  content: '▸ ';
+  display: inline-block;
+  transition: transform 0.15s;
+}
+
+.yt-history[open] summary::before {
+  transform: rotate(90deg);
+}
+
+.yt-history ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+
+.yt-history-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 0;
+  font-size: 11.5px;
 }
 
 .yt-result {

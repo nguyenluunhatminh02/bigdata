@@ -1,4 +1,5 @@
 import { Bar, BarChart, CartesianGrid, Legend, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { useMemo } from 'react';
 import type { CSSProperties } from 'react';
 import { tokens } from '../../theme/tokens';
 import ChartCard, { tooltipStyle } from './ChartCard';
@@ -32,31 +33,35 @@ export default function SubredditChart({ comments, sources }: SubredditChartProp
     NEUTRAL: c.sentiment.neutral,
   };
 
-  // Phase 39: the range-aware stats aggregate wins when available — the
-  // comment slice only sees the latest-N window (on prod, 100% youtube), so
-  // the map is what makes hackernews/crawl_* appear on 24h/Tất cả.
-  const chartData = (sources
-    ? Object.entries(sources).map(([subreddit, s]) => ({
-        subreddit,
-        POSITIVE: s.POSITIVE ?? 0,
-        NEGATIVE: s.NEGATIVE ?? 0,
-        NEUTRAL: s.NEUTRAL ?? 0,
-      }))
-    : (() => {
-        const subData: Record<string, Record<SentimentLabel, number>> = {};
-        for (const cm of comments) {
-          const sub = cm.subreddit || 'unknown';
-          if (!subData[sub]) {
-            subData[sub] = { POSITIVE: 0, NEGATIVE: 0, NEUTRAL: 0 };
-          }
-          subData[sub][cm.sentiment_label] = (subData[sub][cm.sentiment_label] || 0) + 1;
-        }
-        return Object.entries(subData).map(([subreddit, counts]) => ({ subreddit, ...counts }));
-      })())
-    .sort(
-      (a, b) =>
-        b.POSITIVE + b.NEGATIVE + b.NEUTRAL - (a.POSITIVE + a.NEGATIVE + a.NEUTRAL),
-    );
+  // F10/F14: prefer the range-aware per-source aggregate when present and
+  // memoize the fallback derivation so a WS tick doesn't re-aggregate the
+  // whole comment window every second.
+  const chartData = useMemo(
+    () =>
+      (sources
+        ? Object.entries(sources).map(([subreddit, s]) => ({
+            subreddit,
+            POSITIVE: s.POSITIVE ?? 0,
+            NEGATIVE: s.NEGATIVE ?? 0,
+            NEUTRAL: s.NEUTRAL ?? 0,
+          }))
+        : (() => {
+            const subData: Record<string, Record<SentimentLabel, number>> = {};
+            for (const cm of comments) {
+              const sub = cm.subreddit || 'unknown';
+              if (!subData[sub]) {
+                subData[sub] = { POSITIVE: 0, NEGATIVE: 0, NEUTRAL: 0 };
+              }
+              subData[sub][cm.sentiment_label] = (subData[sub][cm.sentiment_label] || 0) + 1;
+            }
+            return Object.entries(subData).map(([subreddit, counts]) => ({ subreddit, ...counts }));
+          })())
+        .sort(
+          (a, b) =>
+            b.POSITIVE + b.NEGATIVE + b.NEUTRAL - (a.POSITIVE + a.NEGATIVE + a.NEUTRAL),
+        ),
+    [sources, comments],
+  );
 
   return (
     <ChartCard title="Sentiment by Source" subtitle="Cảm xúc theo từng nguồn dữ liệu">

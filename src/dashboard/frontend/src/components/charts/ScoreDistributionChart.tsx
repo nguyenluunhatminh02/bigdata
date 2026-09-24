@@ -1,88 +1,44 @@
-import { Bar, BarChart, CartesianGrid, Cell, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
-import type { CSSProperties } from 'react';
-import { tokens } from '../../theme/tokens';
-import ChartCard, { tooltipStyle } from './ChartCard';
-
-export interface ScoreBucket {
-  key: string;
-  count: number;
-}
+import { useMemo } from 'react';
 
 interface ScoreDistributionChartProps {
-  data: ScoreBucket[];
+  /** Raw score-count buckets from /api/scores. */
+  data: Array<{ key: string; count: number }>;
+  /** Optional empty-state message when the corpus has zero analyzed docs. */
+  emptyHint?: string;
 }
 
-type RampKey = keyof typeof tokens.colors.scoreRamp;
-
 /**
- * Score histogram. The /api/scores response is 4 fixed buckets with range keys;
- * colors come from a diverging ramp anchored at 0 (negative red, positive teal).
- * Unknown keys fall back to grey so the chart never breaks on a schema change.
+ * Horizontal score-band distribution. Sorted by band lower bound, with a
+ * tooltip per bar. Reveals a plain "no data" state that is distinct from
+ * the live "waiting for data" spinner other charts show.
  */
-export default function ScoreDistributionChart({ data }: ScoreDistributionChartProps) {
-  const c = tokens.colors;
+export default function ScoreDistributionChart({ data, emptyHint }: ScoreDistributionChartProps) {
+  const source = useMemo(() => data ?? [], [data]);
+  const max = Math.max(1, ...source.map((d) => d.count));
 
-  const chartData = data.map((d) => ({
-    label: d.key,
-    count: d.count,
-    fill:
-      d.key in c.scoreRamp ? c.scoreRamp[d.key as RampKey] : c.scoreFallback,
-  }));
+  if (source.length === 0) {
+    return (
+      <div className="chart-card score-chart">
+        <h3>Điểm trung bình theo nhóm</h3>
+        <div className="empty-hint">{emptyHint || 'Chưa có dữ liệu'}</div>
+      </div>
+    );
+  }
 
   return (
-    <ChartCard title="Score Distribution" subtitle="Phân phối điểm sentiment (−1 … +1)">
-      <div className="chart-wrapper" style={{ height: tokens.layout.chartHeight }}>
-        {chartData.length === 0 ? (
-          <div
-            style={{
-              height: '100%',
-              display: 'grid',
-              placeItems: 'center',
-              color: c.text.muted,
-              fontSize: tokens.font.size.body,
-            }}
-          >
-            Waiting for data...
+    <div className="chart-card score-chart">
+      <h3>Điểm trung bình theo nhóm</h3>
+      <div className="bar-list" role="img" aria-label="Phân bố điểm trung bình theo nhóm">
+        {source.map((d) => (
+          <div key={d.key} className="score-bar-row">
+            <span className="score-bar-label mono">{d.key}</span>
+            <div className="score-bar-track" title={`${d.key}: ${d.count}`}>
+              <div className="score-bar-fill" style={{ width: `${(d.count / max) * 100}%` }} />
+            </div>
+            <span className="score-bar-count mono">{d.count}</span>
           </div>
-        ) : (
-          <ResponsiveContainer width="100%" height="100%">
-            <BarChart data={chartData} margin={{ top: 8, right: 8, bottom: 0, left: 0 }}>
-              <CartesianGrid vertical={false} stroke={c.surface.gridline} />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={{ stroke: c.surface.gridline }}
-                tick={{
-                  fill: c.text.axisTick,
-                  fontSize: tokens.font.size.axisTick,
-                }}
-                interval={0}
-                tickMargin={8}
-              />
-              <YAxis
-                tickFormatter={(v: number) =>
-                  v >= 1000 ? `${(v / 1000).toFixed(1)}k` : String(v)
-                }
-                tickLine={false}
-                axisLine={false}
-                allowDecimals={false}
-                width={40}
-                tick={{ fill: c.text.axisTick, fontSize: tokens.font.size.axisTick }}
-              />
-              <Tooltip
-                contentStyle={tooltipStyle as CSSProperties}
-                formatter={(value: number | string) => [Number(value).toLocaleString(), 'comments']}
-                cursor={{ fill: 'rgba(148,163,184,0.08)' }}
-              />
-              <Bar dataKey="count" radius={[6, 6, 0, 0]} maxBarSize={40} isAnimationActive={false}>
-                {chartData.map((b, i) => (
-                  <Cell key={b.label || i} fill={b.fill} />
-                ))}
-              </Bar>
-            </BarChart>
-          </ResponsiveContainer>
-        )}
+        ))}
       </div>
-    </ChartCard>
+    </div>
   );
 }

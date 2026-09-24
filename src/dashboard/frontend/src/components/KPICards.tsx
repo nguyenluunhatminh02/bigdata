@@ -2,14 +2,20 @@ import type { Stats } from '../types';
 
 interface KPICardsProps {
   stats: Stats;
+  /** Previous poll's total for this range — renders Δ when it moved. */
+  prevTotal?: number | null;
 }
 
 /**
  * Readout strip — five flat mono cells divided by hairlines.
  * No cards, no emoji, no gradients. Values are monospaced + tabular.
+ * The TOTAL cell shows the delta vs the previous poll when it changed
+ * (F18) — a live "this tick" cue next to the range-aware total.
  */
-export default function KPICards({ stats }: KPICardsProps) {
+export default function KPICards({ stats, prevTotal }: KPICardsProps) {
   const total = stats.total;
+  const delta =
+    prevTotal === null || prevTotal === undefined ? null : total - prevTotal;
 
   const cells: Array<{
     label: string;
@@ -22,7 +28,12 @@ export default function KPICards({ stats }: KPICardsProps) {
     label: 'TOTAL',
     value: stats.total.toLocaleString(),
     cls: 'is-total',
-    sub: 'mentions trong cửa sổ',
+    sub:
+      delta === null || delta === 0
+        ? 'trong cửa sổ'
+        : delta > 0
+          ? `▲ +${delta} lần poll trước`
+          : `▼ ${delta} lần poll trước`,
   });
   cells.push({
     label: 'POSITIVE',

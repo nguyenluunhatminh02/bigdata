@@ -176,7 +176,7 @@ def _time_range_query(range_key: str) -> Optional[dict]:
     """
     if range_key == 'all':
         return None
-    minutes_map = {'1m': 1, '5m': 5, '15m': 15, '1h': 60, '24h': 1440}
+    minutes_map = {'1m': 1, '5m': 5, '15m': 15, '1h': 60, '24h': 1440, '7d': 10080}
     mins = minutes_map.get(range_key)
     if mins is None:
         return None
@@ -227,9 +227,15 @@ def get_stats(range_key: str = '1m', keyword: Optional[str] = None) -> dict:
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
 
-def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Optional[str] = None) -> list:
-    query = {"size": limit}
+def get_comments(limit: int = 10, sentiment: Optional[str] = None,
+                 keyword: Optional[str] = None,
+                 range_key: Optional[str] = None,
+                 offset: int = 0) -> list:
+    query = {"size": limit, "from": offset}
     must = []
+    range_q = _time_range_query(range_key) if range_key else None
+    if range_q:
+        must.append(range_q)
     if sentiment and sentiment != 'all':
         must.append({"term": {"sentiment_label.keyword": sentiment}})
     if keyword:
@@ -239,7 +245,8 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Opti
     else:
         query["query"] = {"match_all": {}}
     query["sort"] = [{"timestamp": {"order": "desc"}}]
-    query["_source"] = ["author", "body", "sentiment_label", "sentiment_score", "timestamp", "subreddit", "url"]
+    query["_source"] = ["author", "body", "sentiment_label", "sentiment_score", "timestamp",
+                        "created_utc", "subreddit", "url", "score", "depth"]
     r = es_post(f"{INDEX}/_search", query)
     out = []
     for h in r.get("hits", {}).get("hits", []):
@@ -248,18 +255,31 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None, keyword: Opti
         # frontend's existing `source` field so the feed can link back.
         if src.get("url"):
             src["source"] = src["url"]
+        # Normalize the long epoch-millis into the ISO `timestamp` string the
+        # frontend renders (older docs may only have created_utc float s).
+        if src.get("timestamp") is None and src.get("created_utc") is not None:
+            try:
+                src["timestamp"] = datetime.fromtimestamp(
+                    float(src["created_utc"]), tz=timezone.utc).isoformat()
+            except (TypeError, ValueError, OSError):
+                pass
         out.append(src)
     return out
 
 
-def get_total_comment_count() -> int:
-    """Total docs in the index (all ranges/time) — drives the 'all comments' feed.
+def get_total_comment_count(range_key: str = 'all') -> int:
+    """Total docs matching the range (all ranges when 'all') — drives the
+    'all comments' feed + truncation notice.
 
     The WS payload pushes a windowed slice of comments; this count tells the
     frontend how many comments exist in total so the feed footer is honest.
     """
     try:
-        r = es_post(f"{INDEX}/_search", {"size": 0})
+        query: dict = {"size": 0}
+        range_q = _time_range_query(range_key) if range_key else None
+        if range_q:
+            query["query"] = range_q
+        r = es_post(f"{INDEX}/_search", query)
         return int(r.get("hits", {}).get("total", {}).get("value", 0))
     except Exception:
         return 0
@@ -442,6 +462,9 @@ def make_payload(stats, comments, anomaly):
         "comments": comments,
         "total": get_total_comment_count(),  # full corpus count, not the windowed push
         "anomaly": anomaly,
+        # Server wall clock — the client renders relative timestamps and the
+        # 'last {t}' readout without importing the stats block.
+        "timestamp": datetime.now(timezone.utc).isoformat(),
     }, default=str)
 
 async def poll_loop():
@@ -897,6 +920,8 @@ async def http_handler(path, request_headers):
         limit = 10
         sentiment = "all"
         keyword = None
+        range_key = None
+        offset = 0
         if "?" in path:
             qs = path.split("?")[1]
             for part in qs.split("&"):
@@ -918,7 +943,18 @@ async def http_handler(path, request_headers):
                         sentiment = v
                     elif k == "q":
                         keyword = v
-        body = json.dumps({"data": get_comments(limit, sentiment, keyword)}).encode()
+                    elif k == "range":
+                        range_key = v
+                    elif k == "offset":
+                        try:
+                            offset = int(v)
+                        except ValueError:
+                            return (400, [("Content-Type", "application/json"), *_CORS_HEADERS],
+                                    json.dumps({"error": "offset must be an integer"}).encode())
+                        if offset < 0 or offset > 9900:
+                            return (400, [("Content-Type", "application/json"), *_CORS_HEADERS],
+                                    json.dumps({"error": "offset must be 0..9900"}).encode())
+        body = json.dumps({"data": get_comments(limit, sentiment, keyword, range_key, offset)}).encode()
         return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 
     if path.startswith("/api/scores"):
@@ -955,7 +991,7 @@ async def http_handler(path, request_headers):
         if not keyword:
             return (400, [("Content-Type", "application/json"), *_CORS_HEADERS], json.dumps({"error": "missing q param"}).encode())
         stats = get_stats(range_key, keyword)
-        comments = get_comments(50, keyword=keyword)
+        comments = get_comments(50, keyword=keyword, range_key=range_key)
         body = json.dumps({"stats": stats, "comments": comments}).encode()
         return (200, [("Content-Type", "application/json"), *_CORS_HEADERS], body)
 

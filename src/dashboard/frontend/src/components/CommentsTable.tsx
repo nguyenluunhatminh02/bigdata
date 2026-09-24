@@ -3,7 +3,6 @@ import type { Comment, SentimentLabel } from '../types';
 interface CommentsTableProps {
   comments: Comment[];
   title?: string;
-  variant?: 'preview' | 'search' | 'full';
 }
 
 const TAG_CLASS: Record<SentimentLabel, string> = {
@@ -14,11 +13,12 @@ const TAG_CLASS: Record<SentimentLabel, string> = {
 
 const MAX_TEXT = 70;
 
-export default function CommentsTable({
-  comments,
-  title = 'Latest Comments',
-  variant = 'preview',
-}: CommentsTableProps) {
+/** Stable per-row key — identity-based, not array index (F14). */
+function rowKey(c: Comment): string {
+  return `${c.author ?? ''}|${c.subreddit ?? ''}|${c.timestamp ?? ''}|${c.body.slice(0, 80)}`;
+}
+
+export default function CommentsTable({ comments, title = 'Latest Comments' }: CommentsTableProps) {
   if (comments.length === 0) {
     return (
       <div className="comments-card">
@@ -33,15 +33,17 @@ export default function CommentsTable({
       <h3>
         {title} <span className="comment-count">{comments.length}</span>
       </h3>
-      {comments.map((c, i) => {
+      {comments.map((c) => {
         const depth = c.depth ?? 0;
-        const body =
-          variant === 'preview' && (c.body || '').length > MAX_TEXT
-            ? c.body.slice(0, MAX_TEXT) + '...'
-            : c.body || '';
+        const body = (c.body || '').length > MAX_TEXT ? c.body.slice(0, MAX_TEXT) + '...' : c.body || '';
+        const source = c.source;
+        const safeUrl =
+          typeof source === 'string' && /^https?:\/\//i.test(source)
+            ? source.replace(/^http:\/\//i, 'https://')
+            : null;
         return (
           <div
-            key={i}
+            key={rowKey(c)}
             className={`comment-item${depth > 0 ? ' comment-item--child' : ''}`}
             style={{ ['--depth' as string]: Math.min(depth, 8) }}
           >
@@ -54,20 +56,20 @@ export default function CommentsTable({
               </span>
             )}
             <span className="author">{c.author || '?'}</span>
-            {typeof c.source === 'string' && c.source.startsWith('http') && (
+            {safeUrl && (
               <a
                 className="comment-source"
-                href={c.source}
+                href={safeUrl}
                 target="_blank"
                 rel="noreferrer"
-                title={c.source}
+                title={source}
+                aria-label={`Mở bài viết gốc ${safeUrl}`}
               >
-                ↗
+                <span aria-hidden>↗</span>
+                <span className="sr-only">mở bài viết gốc</span>
               </a>
             )}
-            <span className={variant === 'preview' ? 'text' : 'text text-full'}>
-              {body}
-            </span>
+            <span className="text">{body}</span>
           </div>
         );
       })}

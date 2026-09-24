@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import type { ReactNode } from 'react';
 import type { TimeRange } from '../types';
 import { TIME_RANGE_LABELS } from '../types';
@@ -6,6 +6,8 @@ import { TIME_RANGE_LABELS } from '../types';
 interface HeaderProps {
   isConnected: boolean;
   lastUpdate: string | null;
+  /** REST load timestamp — shown instead of the WS tick when fresher. */
+  restLastUpdate?: string | null;
   timeRange: TimeRange;
   onTimeRangeChange: (range: TimeRange) => void;
   sentimentFilter: string[];
@@ -17,6 +19,8 @@ interface HeaderProps {
   onClear?: () => void;
   /** Đang có request Clear chạy (disable nút + confirm). */
   clearBusy?: boolean;
+  /** Manual refresh of every range-aware REST dataset (F11). */
+  onRefresh?: () => void;
 }
 
 const SEG_CLASS: Record<string, string> = {
@@ -28,6 +32,7 @@ const SEG_CLASS: Record<string, string> = {
 export default function Header({
   isConnected,
   lastUpdate,
+  restLastUpdate,
   timeRange,
   onTimeRangeChange,
   sentimentFilter,
@@ -37,16 +42,29 @@ export default function Header({
   crawlBar,
   onClear,
   clearBusy,
+  onRefresh,
 }: HeaderProps) {
   const [input, setInput] = useState(searchKeyword);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const [confirming, setConfirming] = useState(false);
   const confirmTimer = useRef<ReturnType<typeof setTimeout>>();
 
+  // F10: when the search keyword is cleared or reset externally (Clear /
+  // debounce cancel), the input must follow — otherwise the ✕ shows nothing.
+  useEffect(() => {
+    setInput(searchKeyword);
+  }, [searchKeyword]);
+
   const handleChange = useCallback((value: string) => {
     setInput(value);
     clearTimeout(timer.current);
     timer.current = setTimeout(() => onSearch(value), 400);
+  }, [onSearch]);
+
+  const handleClearSearch = useCallback(() => {
+    setInput('');
+    clearTimeout(timer.current);
+    onSearch('');
   }, [onSearch]);
 
   const toggleSentiment = (label: string) => {
@@ -75,13 +93,26 @@ export default function Header({
         Real-Time Sentiment <span className="mono">Monitor</span>
       </h1>
       <div className="controls">
-        <input
-          type="text"
-          placeholder="Tìm kiếm keyword..."
-          value={input}
-          onChange={(e) => handleChange(e.target.value)}
-          aria-label="Search keyword"
-        />
+        <div className="search-box">
+          <input
+            type="text"
+            placeholder="Tìm kiếm keyword..."
+            value={input}
+            onChange={(e) => handleChange(e.target.value)}
+            aria-label="Search keyword"
+          />
+          {input && (
+            <button
+              type="button"
+              className="search-clear"
+              onClick={handleClearSearch}
+              aria-label="Xóa tìm kiếm"
+              title="Xóa tìm kiếm"
+            >
+              ✕
+            </button>
+          )}
+        </div>
 
         <div className="segment" role="group" aria-label="Lọc theo cảm xúc">
           {['POSITIVE', 'NEGATIVE', 'NEUTRAL'].map((label) => (
@@ -110,7 +141,25 @@ export default function Header({
           {isConnected ? 'LIVE' : 'LOOKING'}
         </span>
 
-        <span className="last-update">{lastUpdate ? `last ${lastUpdate}` : '—'}</span>
+        <span className="last-update" role="status">
+          {restLastUpdate
+            ? `REST @ ${restLastUpdate}`
+            : lastUpdate
+              ? `last ${lastUpdate}`
+              : '—'}
+        </span>
+
+        {onRefresh && (
+          <button
+            type="button"
+            className="refresh-btn"
+            onClick={onRefresh}
+            aria-label="Làm mới dữ liệu"
+            title="Tải lại dữ liệu REST"
+          >
+            ↻
+          </button>
+        )}
 
         {onClear && (
           <button
