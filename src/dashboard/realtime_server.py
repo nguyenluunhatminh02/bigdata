@@ -251,7 +251,7 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None,
         query["query"] = {"match_all": {}}
     query["sort"] = [{"timestamp": {"order": "desc"}}]
     query["_source"] = ["author", "body", "sentiment_label", "sentiment_score", "timestamp",
-                        "created_utc", "subreddit", "url", "score", "depth"]
+                        "created_utc", "subreddit", "url", "comment_id", "score", "depth"]
     r = es_post(f"{INDEX}/_search", query)
     out = []
     for h in r.get("hits", {}).get("hits", []):
@@ -260,6 +260,15 @@ def get_comments(limit: int = 10, sentiment: Optional[str] = None,
         # frontend's existing `source` field so the feed can link back.
         if src.get("url"):
             src["source"] = src["url"]
+        # Legacy YouTube docs (pre-Phase-40) carry no url field but their
+        # comment_id is deterministic yt_<video_id>_<n> — recover the watch
+        # URL so every youtube comment links back, not just re-analyzed ones.
+        elif src.get("comment_id", "").startswith("yt_"):
+            vid = src["comment_id"].split("_")[1] if "_" in src["comment_id"] else ""
+            # Real video ids are 8–16 base64-ish chars; refuse junk like
+            # yt_text_0 (pasted-text analysis) so we never fabricate a link.
+            if len(vid) >= 8 and vid.isalnum():
+                src["source"] = f"https://www.youtube.com/watch?v={vid}"
         # Normalize the long epoch-millis into the ISO `timestamp` string the
         # frontend renders (older docs may only have created_utc float s).
         if src.get("timestamp") is None and src.get("created_utc") is not None:

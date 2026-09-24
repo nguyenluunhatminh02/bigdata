@@ -343,6 +343,52 @@ class TestGetComments:
             comments = rs.get_comments()
         assert comments[0]["source"] == "https://www.cnbc.com/2026/09/24/meta.html"
 
+    def test_get_comments_derives_youtube_watch_url_from_comment_id(self, mock_es_resp):
+        """Phase 43: legacy youtube docs (no url field) recover their watch URL
+        from the deterministic yt_<video_id>_<n> comment_id, so every youtube
+        comment links back — not just ones re-analyzed after Phase 40."""
+        es_data = {
+            "hits": {
+                "hits": [
+                    {
+                        "_source": {
+                            "author": "YouTube",
+                            "body": "Legacy comment without url",
+                            "sentiment_label": "NEUTRAL",
+                            "sentiment_score": 0.0,
+                            "timestamp": "2026-09-20T00:00:00",
+                            "subreddit": "youtube",
+                            "comment_id": "yt_dQw4w9WgXcQ_3",
+                        }
+                    }
+                ]
+            }
+        }
+        with patch.object(rs, "urlopen", return_value=mock_es_resp(es_data)):
+            comments = rs.get_comments()
+        assert comments[0]["source"] == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+
+    def test_get_comments_does_not_fabricate_source_without_vid(self, mock_es_resp):
+        """yt_-prefixed ids without a parseable video id must stay sourceless
+        (never emit a broken link)."""
+        es_data = {
+            "hits": {
+                "hits": [
+                    {
+                        "_source": {
+                            "author": "YouTube",
+                            "body": "Broken id",
+                            "sentiment_label": "NEUTRAL",
+                            "comment_id": "yt_text_0",  # analysis of pasted text
+                        }
+                    }
+                ]
+            }
+        }
+        with patch.object(rs, "urlopen", return_value=mock_es_resp(es_data)):
+            comments = rs.get_comments()
+        assert "source" not in comments[0]
+
     def test_get_comments_no_url_no_source(self, mock_es_resp):
         """Plain social posts (no url) must NOT gain a fake `source`."""
         es_data = {

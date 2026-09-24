@@ -2250,3 +2250,43 @@ NEUTRAL, tổng nhãn khớp `total`, chart align KPI. Response shape giữ nguy
 - Doc `sentiment_label` = empty string (khác missing) vẫn rơi vào bucket "" — nếu
   xuất hiện, `include` + normalization cần xử lý riêng (chưa thấy trong thực tế).
 - Avg_score bỏ qua doc thiếu `sentiment_score` — đúng ý (không bóp méo mean).
+
+---
+
+## Phase 43: YouTube link-back cho legacy docs — derive watch URL từ comment_id (DONE 2026-09-24)
+
+**Triệu chứng:** Youtube comments chưa được re-analyze sau Phase 40 vẫn thiếu url
+trong ES ⇒ feed không render link "↗" về video (chỉ ~số comment được analyze lại
+mang source). Phase 40 ghi nhận là "Mở": chỉ docs ES đã index trước deploy thiếu
+url.
+
+**Root cause:** `get_comments` trong realtime_server chỉ map `url → source`; youtube
+docs chưa có url (dù build_record đã thêm url từ Phase 36) — nhưng comment_id của
+chúng là deterministic `yt_<video_id>_<n>` (analyze_server `_docs_from_comments`),
+video_id không nằm trong schema spark (không index riêng), nên bị mất khi về ES.
+
+**Fix:** trong `get_comments`, khi doc không có `url` nhưng `comment_id` bắt đầu
+`yt_`, derive watch URL `https://www.youtube.com/watch?v=<vid>` từ phần tử thứ 2
+(split "_") với guard `len(vid) >= 8 && isalnum()` (loại `yt_text_0` phân tích text
+dán). Thêm `comment_id` vào `_source` include list (đang là allowlist — thiếu thì
+field không về). Doc có url (post-Phase-40) ưu tiên giữ nguyên, không đè.
+
+**Verification:**
+- Unit: 2 test mới (derive từ yt_ id + không fabricate khi id rác) → 48 passed
+  (suite test_dashboard_server).
+- Prod: GET /api/comments range=all → tất cả youtube comments mang source
+  `https://www.youtube.com/watch?v=dQw4w9WgXcQ` (trước 0 link).
+- Browser production: 70/70 youtube comments trong feed hiển thị link ↗; click
+  link mở tab mới đúng video (title "Rick Astley - Never Gonna Give You Up…").
+- Console chỉ 2 CSP benign.
+
+### Commit
+`fix(dashboard): derive youtube watch url from yt_ comment_id for legacy docs`
+(`src/dashboard/realtime_server.py`, `tests/test_dashboard_server.py`)
+
+### Mở
+- `subreddit="crawl_*"` docs vẫn có thể thiếu url (Bing RSS redirect) — như đã ghi
+  Phase 40, best-effort; nếu muốn có thể re-crawl.
+- comment_id `yt_text_0` (phân tích text dán) đúng là không có video — đã guard.
+- `video_id` chưa được index riêng trong ES — nếu cần filter theo video, phải thêm
+  field vào schema spark + rebuild zip (defer).
