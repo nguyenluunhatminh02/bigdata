@@ -2089,3 +2089,46 @@ src/dashboard/frontend/src/types/index.ts, src/dashboard/frontend/public/sw.js,
 - **Còn lại từ Phase 38:** `stage-20260924/`, `built/`, `built-assets/` dirs rác trong
   container dashboard; Cloudflare edge cache /sw.js tối đa 4h (stamp cũ serve trong
   cửa sổ này — bundle hashed không bị ảnh hưởng).
+
+---
+
+## Phase 40: YouTube URL traceback (DONE 2026-09-24)
+
+**Triệu chứng:** 300+ youtube comment docs trong ES thiếu field `url` ⇒ dashboard
+comments feed không render được link "↗" trỏ về video (CommentsTable chỉ render link
+khi `c.source` là http URL; realtime_server `get_comments` map `url → source`).
+
+**Root cause:** `_docs_from_comments` trong `scripts/analyze_server.py` không chuyển
+`url` vào doc; nhánh youtube comments chỉ giữ `video_id` (không có url field) nên
+mọi youtube doc thiếu url.
+
+**Fix:** Trong `_docs_from_comments`, khi comment không có `url` nhưng có `video_id`
+thì derive `https://www.youtube.com/watch?v=<vid>`. Test
+`test_youtube_ok_returns_analyze_shape` (tests/test_analyze_server.py) mở rộng:
+capture docs qua side_effect mock, assert cả 2 docs mang url watch canonical và
+`comment_id == "yt_dQw4w9WgXcQ_0"`.
+
+**Verification:**
+- Unit: 16 tests trong tests/test_analyze_server.py pass; full suite 536 passed /
+  8 skipped (~140s).
+- Prod qua Caddy (https://sentiment.caphesuachua.blog): POST /api/analyze youtube
+  dQw4w9WgXcQ → 200, `analyzed: 3`, total giữ nguyên 709 (idempotent bulk
+  `_id` = comment_id).
+- ES docs kiểm tra trực tiếp: `url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"`.
+- REST GET /api/comments: comment mang `source` = watch URL.
+- Browser production: 6 link "↗" render trên comments youtube (latest + all feed);
+  click link mở tab mới đúng video (title "Rick Astley - Never Gonna Give You Up
+  (Official Video) (4K Remaster) - YouTube"); console chỉ 2 CSP warnings benign.
+- Screenshot phase40-youtube-url-traceback.png đã lưu (KHÔNG commit — gitignored).
+
+### Commit
+`feat(analyze): youtube comments carry canonical watch url for dashboard link-back`
+(5643873)
+
+### Mở
+- Docs ES đã index trước deploy vẫn source=None — re-analyze lại source đó để
+  backfill url.
+- crawl_news 3 docs thiếu url do Bing RSS redirect không expose link — best-effort,
+  defer.
+- Đã dọn dirs rác (built/, built-assets/, stage-20260924/) trong container dashboard
+  khi verify phase.
