@@ -1775,8 +1775,19 @@ back to default 5). Crawls that did run then stalled for minutes without pushing
 (to be added — `fix(crawl): two-step keyword/count parse + dashboard Kafka SASL env`)
 
 ### Mở
-- `CRAWL_ALLOWED_HOSTS` stays empty in production → SSRF guard refuses per-article
-  scraping; crawled docs carry `title + snippet` fallback text (`scraped: 0`). Fill the
-  allowlist in `.env` to enable real article bodies.
+- `CRAWL_ALLOWED_HOSTS` in production is **`[youtube.com, www.youtube.com,
+  m.youtube.com, reddit.com, www.reddit.com, old.reddit.com]`** — NOT empty (corrected
+  2026-09-24; v1 said "stays empty", wrong). The SSRF guard refuses per-article scraping
+  because the returned links are **Google News redirect URLs** (`news.google.com/rss/
+  articles/CBMi...`) and `news.google.com` is not in the allowlist
+  (`host 'news.google.com' not in CRAWL_ALLOWED_HOSTS`). Crawled docs carry
+  `title + snippet` fallback text (`scraped: 0`).
+- Two stacked causes keep article bodies at title+snippet: (1) `_extract_google_news_url`
+  in `src/crawler/search_crawler.py:118-126` only resolves URLs when the link contains
+  `url=` param — Google's current RSS returns `/rss/articles/CBMi...` redirect links, which
+  it returns as-is → SSRF refuse; (2) even adding `news.google.com` to the allowlist does
+  not unlock publisher domains downstream of Google's redirect (per-hop SSRF re-check in
+  `web_scraper._fetch` re-validates every redirect hop), so real body extraction needs
+  either resolving the redirect chain first or an explicit allowlist of target publishers.
 - The dashboard image still bakes `src/`; any `docker compose up --build`/recreate must
   re-apply the docker-cp of `crawler_service.py` (or rebuild the image).
