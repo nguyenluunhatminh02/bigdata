@@ -1791,3 +1791,61 @@ back to default 5). Crawls that did run then stalled for minutes without pushing
   either resolving the redirect chain first or an explicit allowlist of target publishers.
 - The dashboard image still bakes `src/`; any `docker compose up --build`/recreate must
   re-apply the docker-cp of `crawler_service.py` (or rebuild the image).
+
+## Phase 35: Bing News RSS + publisher allowlist — real article bodies (DONE 2026-09-24)
+
+### Triệu chứng
+- Crawl "có thật" nhưng docs trong ES chỉ mang `title + snippet` fallback (~380 chars,
+  chứa `<a href="https://news.google.com/rss/articles/CBMi...">` junk HTML), `scraped: 0`
+  trong status — article body chưa bao giờ được lấy.
+- `search_news` chỉ gọi Google News RSS; link trả về là redirect `/rss/articles/CBMi...`
+  không thể unwrap, SSRF guard từ chối `news.google.com`.
+
+### Root cause
+- Google News RSS đổi định dạng link (không còn `url=` param) → `_extract_google_news_url`
+  pass-through → SSRF refuse per-hop → fallback `f"{title}. {snippet}"` với raw HTML.
+- 2 bug tiềm ẩn: article dict thiếu key `snippet` (luôn rỗng khi push) và thiếu
+  `published_ts` (created_utc luôn = time.time(), không phải thời điểm đăng bài).
+- Bing News RSS trả link publisher trực tiếp qua `url=` param — kiểm chứng live 100% items
+  có `url=`, nhưng anti-bot thỉnh thoảng trả XML rác (ParseError).
+
+### Fix
+- `search_crawler.py`: thêm `BING_NEWS_RSS`, `search_bing_news` (Bing-first), `_parse_bing_rss`
+  (Source namespaced, pubDate, snippet plain-text 300 chars, ParseError→[]), `_find_namespaced`,
+  `_extract_bing_news_url` (unwrap `apiclick.aspx?...&url=`), fix bug article dict
+  (thêm `snippet` + `published_ts`), strip HTML khỏi snippet khi fallback.
+- Hybrid: Bing-first (URL thật → scrape được body), Google fallback (ổn định, title+snippet).
+  Bing không honor `language:` → không append (setlang/cc scope market).
+- `.env` `CRAWL_ALLOWED_HOSTS`: mở rộng từ 7 → 20 host — chỉ các publisher đã test 200 +
+  extract được text (Reuters 401 / AP/Gizmodo/Politico 403 bị bot-block, KHÔNG list).
+- Sửa DeprecationWarning Python 3.12: `item.find("Source") or _find_namespaced(...)` →
+  if/None (truth-test trên Element sẽ throw ở version tương lai).
+
+### Verification
+- **Unit tests:** 124 passed, 3 skipped (suite cũ 26 + 83 + 15 Bing/hybrid mới: extract-bing-url,
+  plain passthrough, apiclick-no-url→None, parse RSS bỏ item thiếu url, pubDate parse,
+  ParseError→[], source namespaced, search caps, http-fail→[], không có `language:` trong URL,
+  hybrid bing-preferred / google-fallback / bing+google rỗng).
+- **Production WS probe (live):** `crawl AI 2 bài` → `⏳ Đang crawl **ai** (2 bài)` →
+  `✅ Đã crawl **2 bài** trong 2.0s. Đã push **2** bài`.
+- **ES (live):** `crawl_ai` docs mới với body 2000 chars (CNBC — bài Meta VR Glasses/Muse AI,
+  sentiment POSITIVE 0.9518; MSN/Sanders AI-ban, NEGATIVE -0.5423), `created_utc` = thời điểm
+  đăng bài thật (1790182800 không phải thời crawl), KHÔNG còn `<a href>` junk.
+  So với trước: body 2000 chars vs ~380 (13x), sentiment tính trên text thật.
+- Deploy: `docker compose -f docker-compose.boot.yml up -d dashboard` (recreate, project
+  `bigdata-boot`) + re-docker-cp 3 crawler files + `docker restart dashboard` —
+  MD5 search_crawler.py khớp repo (248c7382), allowlist 20 host trong process env,
+  `_refresh_url_policy` chấp nhận npr/cnbc/economist, vẫn chặn evil.com.
+
+### Commit
+`fix(crawl): Bing News RSS first + allowlist publishers for real article bodies` (b0a4e1d — xác
+nhận sau khi commit)
+
+### Mở
+- ES index `reddit_sentiment_index` mapping **không có field `url`** — crawler push URL nhưng
+  ingest drop (dynamic mapping không tạo). Nên thêm `url` vào mapping + spark_processor nếu
+  cần trace-back article. (HN simulator cũng không có URL — gap có sẵn, không phải Phase 35.)
+- Thêm publisher mới phải test 200 + extract được trước — bot-block phổ biến (Reuters/AP/
+  Gizmodo/Politico/Inc/UCSC 401-403).
+- Bing anti-bot có window tạm thời trả XML rác → hybrid fallback Google đã cover; nếu Google
+  thay đổi định dạng một lần nữa, title+snippet fallback vẫn giữ pipeline chạy.

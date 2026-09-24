@@ -501,7 +501,7 @@ class TestSearchNews:
         assert len(out) == 1
         assert out[0]["title"] == "AI advances"
 
-    def test_url_includes_keyword_and_language(self):
+    def test_bing_url_has_no_language_param(self):
         captured = {}
 
         class CapClient:
@@ -517,7 +517,147 @@ class TestSearchNews:
 
         with patch.object(sc.httpx, "Client", return_value=CapClient()):
             sc.search_news("AI", language="vi")
+        # Bing path: keyword + setlang, language: NOT appended (Bing treats it
+        # as a literal keyword — verified live, returned 2 junk items for it)
+        assert "q=AI" in captured["url"]
+        assert "setlang=en-us" in captured["url"]
+        assert "language" not in captured["url"]
+
+    def test_google_fallback_url_includes_language(self):
+        captured = {}
+
+        class CapClient:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def get(self, url, headers=None):
+                captured["url"] = url
+                return _FakeResp(200, SAMPLE_RSS)
+
+        # Bing empty → search_news falls back to Google which keeps language:
+        with patch.object(sc, "search_bing_news", return_value=[]), \
+             patch.object(sc.httpx, "Client", return_value=CapClient()):
+            sc.search_news("AI", language="vi")
         assert "q=AI%20language%3Avi" in captured["url"]
+
+
+# ── Bing News (Phase 35: direct publisher URLs for article bodies) ──────────
+
+BING_SAMPLE = """<?xml version="1.0"?>
+<rss version="2.0"><channel><title>News</title>
+<item>
+  <title>AI advances</title>
+  <link>https://www.bing.com/news/apiclick.aspx?ref=FexRss&amp;url=https%3a%2f%2freal.example.com%2fa%3Fq%3D1</link>
+  <pubDate>Tue, 01 Jan 2026 12:00:00 GMT</pubDate>
+  <Source>Example Source</Source>
+  <description>Plain snippet text.</description>
+</item>
+<item>
+  <title>Second story</title>
+  <link>https://plain.example.com/b</link>
+  <pubDate>INVALID DATE</pubDate>
+  <description>More text</description>
+</item>
+<item>
+  <title>No url param</title>
+  <link>https://www.bing.com/news/apiclick.aspx?ref=FexRss</link>
+  <description>skip me</description>
+</item>
+</channel></rss>
+"""
+
+
+class TestBingNews:
+    def test_extract_bing_url(self):
+        link = ("https://www.bing.com/news/apiclick.aspx?ref=FexRss"
+                "&url=https%3a%2f%2freal.example.com%2fa")
+        assert sc._extract_bing_news_url(link) == "https://real.example.com/a"
+
+    def test_plain_url_passthrough(self):
+        assert sc._extract_bing_news_url("https://plain.example.com/b") == "https://plain.example.com/b"
+
+    def test_no_url_param_returns_none(self):
+        assert sc._extract_bing_news_url("https://www.bing.com/news/apiclick.aspx?ref=FexRss") is None
+
+    def test_parse_bing_rss_extracts_url(self):
+        items = sc._parse_bing_rss(BING_SAMPLE)
+        assert items[0]["url"] == "https://real.example.com/a?q=1"
+
+    def test_parse_bing_rss_skips_no_url(self):
+        items = sc._parse_bing_rss(BING_SAMPLE)
+        # item2: plain URL passthrough included; item3 (no url param) skipped
+        urls = [i["url"] for i in items]
+        assert urls == ["https://real.example.com/a?q=1", "https://plain.example.com/b"]
+
+    def test_parse_bing_rss_pubdate(self):
+        items = sc._parse_bing_rss(BING_SAMPLE)
+        assert items[0]["published_ts"] == 1767268800.0
+
+    def test_parse_bing_rss_junk_returns_empty(self):
+        assert sc._parse_bing_rss("not xml <at all") == []
+
+    def test_parse_bing_rss_source(self):
+        items = sc._parse_bing_rss(BING_SAMPLE)
+        assert items[0]["source"] == "Example Source"
+
+    def test_search_bing_news_ok(self):
+        client = _FakeClient(_FakeResp(200, BING_SAMPLE))
+        with patch.object(sc.httpx, "Client", return_value=client):
+            out = sc.search_bing_news("AI", max_results=3)
+        assert len(out) == 2  # skips item3
+        assert out[0]["url"] == "https://real.example.com/a?q=1"
+
+    def test_search_bing_news_http_fail_empty(self):
+        with patch.object(sc.httpx, "Client", side_effect=OSError("net down")):
+            assert sc.search_bing_news("AI") == []
+
+    def test_search_bing_news_no_language_param(self):
+        captured = {}
+
+        class CapClient:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def get(self, url, headers=None):
+                captured["url"] = url
+                return _FakeResp(200, BING_SAMPLE)
+
+        with patch.object(sc.httpx, "Client", return_value=CapClient()):
+            sc.search_bing_news("AI", language="vi")
+        assert "language" not in captured["url"]
+        assert "setlang=en-us" in captured["url"]
+
+
+class TestSearchNewsHybrid:
+    """Phase 35: Bing first (real URLs), Google fallback (stable title+snippet)."""
+
+    def test_bing_preferred_when_ok(self):
+        bing = [{"url": "https://npr.org/x", "title": "B", "source": "NPR",
+                 "published": "x", "published_ts": 1, "snippet": "s"}]
+        with patch.object(sc, "search_bing_news", return_value=bing), \
+             patch.object(sc, "search_google_news", return_value=[]) as g:
+            out = sc.search_news("AI")
+        assert out == bing
+        g.assert_not_called()
+
+    def test_google_fallback_when_bing_empty(self):
+        google = [{"url": "https://g.com/x", "title": "G", "source": "G",
+                   "published": "x", "published_ts": 1, "snippet": "s"}]
+        with patch.object(sc, "search_bing_news", return_value=[]), \
+             patch.object(sc, "search_google_news", return_value=google) as g:
+            out = sc.search_news("AI")
+        assert out == google
+        g.assert_called_once()
+
+    def test_empty_keyword(self):
+        assert sc.search_news("") == []
+        assert sc.search_news("   ") == []
 
 
 # ── crawl_and_push_keyword (Kafka push) ────────────────────────────────────

@@ -19,6 +19,10 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote, urlparse
+# XXE: RSS feeds are untrusted third-party XML. stdlib ElementTree does NOT
+# expand external entities (no XXE by default) and Python bounds entity
+# expansion (billion-laughs fails fast, ~1e6 limit) — accepted for the
+# crawl worker. Content we log passes through logger %s-formatting.
 from xml.etree import ElementTree
 
 import httpx
@@ -32,7 +36,24 @@ from crawler.web_scraper import scrape_url
 
 logger = logging.getLogger("crawler")
 
+from urllib.parse import parse_qs as _parse_qs, urlparse as _urlparse
+
+
+def _extract_bing_news_url(link: str) -> str | None:
+    """Extract the real publisher URL from a Bing News apiclick link.
+
+    Bing News RSS items link to ``www.bing.com/news/apiclick.aspx?...&url=<real>``
+    where *url* is URL-encoded. When the param is missing the link is unusable
+    (no publisher page) → return None so the caller can skip/fallback.
+    """
+    if not link or "apiclick" not in link:
+        return link if link.startswith("http") else None
+    qs = _parse_qs(_urlparse(link).query)
+    real = qs.get("url", [None])[0]
+    return real if real else None
+
 GOOGLE_NEWS_RSS = "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US"
+BING_NEWS_RSS = "https://www.bing.com/news/search?q={query}&format=rss&setlang=en-us&cc=us"
 UA = "Mozilla/5.0 (compatible; BigDataCrawler/1.0)"
 
 
@@ -45,7 +66,16 @@ def search_news(
     *,
     language: str = "en",
 ) -> list[dict[str, Any]]:
-    """Search Google News RSS for *keyword*.
+    """Search news for *keyword* via Bing News RSS, falling back to Google News RSS.
+
+    Bing is tried first because its items carry the real publisher URL
+    (→ scrape_url can fetch the full article body). Google News items link to
+    ``news.google.com/rss/articles/CBMi...`` redirect URLs which the SSRF policy
+    refuses, so however many items it returns, article bodies cannot be scraped
+    from them — they are only used as a title+snippet fallback.
+
+    Bing is not 100% reliable (rate-limited / anti-bot returns junk XML), so any
+    failure or empty result falls through to Google News RSS, which is stable.
 
     Returns a list of dicts with keys: url, title, source, published, snippet.
     """
@@ -53,9 +83,44 @@ def search_news(
         logger.warning("Empty search keyword")
         return []
 
+    items = search_bing_news(keyword, max_results, language=language)
+    if items:
+        return items
+    logger.info("Bing returned no results for '%s' → Google News fallback", keyword)
+    return search_google_news(keyword, max_results, language=language)
+
+
+def search_bing_news(
+    keyword: str,
+    max_results: int = 5,
+    *,
+    language: str = "en",
+) -> list[dict[str, Any]]:
+    """Search Bing News RSS (direct publisher URLs). Empty list on failure."""
+    # Note: Bing does not honour `language:` (it is a literal keyword there);
+    # setlang/cc already scope the market. language is accepted for parity but
+    # intentionally NOT appended to the query.
+    query = quote(keyword)
+    url = BING_NEWS_RSS.format(query=query)
+    try:
+        with httpx.Client(follow_redirects=True, timeout=15) as client:
+            resp = client.get(url, headers={"User-Agent": UA})
+            resp.raise_for_status()
+    except Exception as exc:
+        logger.warning("Bing News RSS fetch failed: %s", exc)
+        return []
+    return _parse_bing_rss(resp.text)[:max_results]
+
+
+def search_google_news(
+    keyword: str,
+    max_results: int = 5,
+    *,
+    language: str = "en",
+) -> list[dict[str, Any]]:
+    """Search Google News RSS (link is a redirect URL; title+snippet only)."""
     query = quote(f"{keyword} language:{language}")
     url = GOOGLE_NEWS_RSS.format(query=query)
-
     try:
         with httpx.Client(follow_redirects=True, timeout=15) as client:
             resp = client.get(url, headers={"User-Agent": UA})
@@ -63,10 +128,75 @@ def search_news(
     except Exception as exc:
         logger.warning("Google News RSS fetch failed: %s", exc)
         return []
-
     items = _parse_rss(resp.text)
     logger.info("Search '%s': found %d items", keyword, len(items))
     return items[:max_results]
+
+
+def _parse_bing_rss(xml: str) -> list[dict[str, Any]]:
+    """Parse Bing News RSS XML into structured items (direct publisher URLs).
+
+    Bing items differ from Google News:
+      - ``<title>`` is clean (no source prefix, no leading dash)
+      - ``<description>`` is plain text (no HTML)
+      - ``<link>`` is an apiclick redirect → real URL via ``url=`` param
+      - source comes from ``<Source>`` (namespaced) or falls back to the host
+    """
+    results = []
+    try:
+        root = ElementTree.fromstring(xml)
+    except ElementTree.ParseError as exc:
+        # Bing anti-bot can return junk that is not XML — treat as no results
+        # so the caller falls back to Google News.
+        logger.warning("Bing RSS parse error (likely rate-limited): %s", exc)
+        return []
+
+    ns = ""
+    # Find the namespaced Source tag (Bing puts everything in a default ns)
+    for item in root.iter("item"):
+        title = item.findtext("title", "")
+        link = item.findtext("link", "")
+        pub_date = item.findtext("pubDate", "")
+        source_el = item.find("Source")
+        if source_el is None:
+            source_el = _find_namespaced(item, "Source")
+        source = (source_el.text or "").strip() if source_el is not None and source_el.text else ""
+        description = item.findtext("description", "")
+
+        if not title or not link:
+            continue
+
+        real_url = _extract_bing_news_url(link)
+        if not real_url:
+            continue  # apiclick without url= → useless, skip
+
+        ts = time.time()
+        if pub_date:
+            try:
+                from email.utils import parsedate_to_datetime
+                ts = parsedate_to_datetime(pub_date).timestamp()
+            except Exception:
+                pass
+
+        results.append({
+            "url": real_url,
+            "title": title.strip()[:300],
+            "source": source or _guess_source(real_url),
+            "published": datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(),
+            "published_ts": ts,
+            "snippet": description.strip()[:300],
+        })
+
+    logger.info("Bing parse: %d items", len(results))
+    return results
+
+
+def _find_namespaced(item, tag: str):
+    """Find a child tag regardless of XML namespace (Bing namespaces all)."""
+    for child in item:
+        if child.tag.split("}")[-1] == tag or child.tag == tag:
+            return child
+    return None
 
 
 def _parse_rss(xml: str) -> list[dict[str, Any]]:
@@ -179,6 +309,8 @@ def crawl_and_push_keyword(
             "title": item["title"],
             "source": item["source"],
             "published": item["published"],
+            "published_ts": item.get("published_ts", time.time()),
+            "snippet": item.get("snippet", "")[:300],
             "text": "",
             "scrape_error": None,
         }
@@ -190,7 +322,9 @@ def crawl_and_push_keyword(
                 article["title"] = scraped.get("title", "") or article["title"]
             else:
                 article["scrape_error"] = "Could not extract text"
-                article["text"] = f"{item['title']}. {item['snippet']}"
+                # Google snippets carry raw <a href=...> HTML — strip before use
+                snippet = re.sub(r"<[^>]+>", "", item.get("snippet", "")).strip()
+                article["text"] = f"{item['title']}. {snippet}"
 
         articles.append(article)
 
