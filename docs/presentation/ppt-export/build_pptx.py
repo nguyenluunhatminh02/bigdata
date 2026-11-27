@@ -38,7 +38,7 @@ SLIDES = [
     ),
     (
         "Kiến trúc Lambda — Speed + Batch trên 1 VM",
-        "19 service (17 mặc định + 2 profile). Ingestion: 7 producers → Kafka. Speed: Spark Streaming 3.3.0 micro-batch 5s + "
+        "20 service (18 mặc định + 2 profile). Ingestion: 7 producers → Kafka. Speed: Spark Streaming 3.3.0 micro-batch 5s + "
         "NLP batch mapInPandas. Batch: Parquet → HDFS + ml_train_pipeline. Serving: ES 8.12, React :8008 WS push 2s. "
         "Hợp đồng at-least-once + sink idempotent — KHÔNG phải exactly-once.",
     ),
@@ -50,8 +50,8 @@ SLIDES = [
     ),
     (
         "Tiền xử lý tiếng Việt — 4 bước",
-        "1. Làm sạch/chuẩn hóa (18 emoji, bỏ URL/@/#, Unicode-safe, giữ dấu). 2. Dò ngôn ngữ (fastText + heuristic, NFD chỉ cho cache). "
-        "3. Tách từ (Spark Tokenizer, subword — không cần word-segmentation). 4. Loại stopword (~130 từ EN, chưa có VN — nêu thẳng). "
+        "1. Làm sạch/chuẩn hóa (19 emoji, bỏ URL/@/#, Unicode-safe, giữ dấu). 2. Dò ngôn ngữ (fastText + heuristic, NFD chỉ cho cache). "
+        "3. Tách từ (Spark Tokenizer, subword — không cần word-segmentation). 4. Loại stopword (181 từ EN của Spark, chưa có VN — nêu thẳng). "
         "VN: PhoBERT · EN: XLM-R ONNX int8 fallback VADER · Khác: NEUTRAL.",
     ),
     (
@@ -61,11 +61,11 @@ SLIDES = [
         "Chưa có số accuracy/F1 đo thực được commit.",
     ),
     (
-        "Hệ sinh thái công nghệ — 19 service",
+        "Hệ sinh thái công nghệ — 20 service",
         "Kafka stack 7.3.0 (zookeeper/kafka SCRAM/schema-registry) · Spark 3.3.0 (master/worker 2GB 2 cores) · HDFS 3.2.1 · "
-        "Elastic 8.12.0 (auth bật, kibana, es-provision) · Monitoring (Prometheus v2.51 11 scrape jobs — exporter vắng node/zookeeper/Kafka JMX, "
+        "Elastic 8.12.0 (auth bật, kibana, es-provision) · Monitoring (Prometheus v2.51 6 scrape job đang bật (kafka/node/spark-master/zookeeper đã comment trong prometheus.yml), "
         "Grafana 10.4, Alertmanager, cadvisor) · sentiment-service FastAPI :8000 PhoBERT/XLM-R/VADER · alerting :9101 · "
-        "React dashboard :8008 bind 127.0.0.1 auth bearer. 7 named volumes, network bigdata_network.",
+        "React dashboard :8008 bind 127.0.0.1 auth bearer. 9 named volumes, network bigdata_net.",
     ),
     (
         "Huấn luyện mô hình",
@@ -90,13 +90,13 @@ SLIDES = [
         "Kết quả thực nghiệm",
         "Reddit 50/50 thread · 1.218 bình luận · phân bố nhãn 45,8/9,3/45,0 POS/NEG/NEU (2.000 comment YouTube, 76% VN — không phải accuracy) · "
         "72 bình luận E2E xuyên pipeline · 483 tests/475 passed. Coverage 83% (--cov=src, đo lại 22/09). Integration 15/15, "
-        "security 44/44, bundle 586→33,5 kB, 24/25 claims đối chiếu được.",
+        "security 44/44, bundle 586→35,4 kB, 24/25 claims đối chiếu được.",
     ),
     (
         "Dashboard — WebSocket 2 giây",
-        "React :8008 WS push 2s (KPI, biểu đồ, bình luận), recharts, bundle 33,5 kB. Bảo mật: bind 127.0.0.1, auth bearer mặc định. "
+        "React :8008 WS push 2s (KPI, biểu đồ, bình luận), recharts, bundle 35,4 kB. Bảo mật: bind 127.0.0.1, auth bearer theo compose, fail-closed khi thiếu token. "
         "Anomaly: Z-score 30 mẫu, |z|>2,5 (negative_spike/positive_surge). Alerting :9101 ngưỡng 30% negative/15 phút. "
-        "Observability: Prometheus 11 scrape jobs, Grafana provisioning, 9 alert rules (7 inactive + 2 firing).",
+        "Observability: Prometheus 6 scrape job đang bật, Grafana provisioning, 9 alert rules (trạng thái runtime — kiểm tại /alerts).",
     ),
     (
         "Giá trị thực tiễn",

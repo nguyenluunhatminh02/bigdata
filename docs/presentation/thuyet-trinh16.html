@@ -399,12 +399,12 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
     <div class="slider-inner">
       <div class="kicker"><span class="dot"></span>05 · Thiết kế hệ thống</div>
       <h2 class="slide-title">Kiến trúc Lambda: <span style="color:var(--brand)">Speed + Batch layer trên 1 VM</span></h2>
-      <p class="cap">"Phân tán" ở đây là phân tán theo <b>thành phần kiến trúc</b> (Kafka / Spark / HDFS) — vận hành trên <b>1 VM duy nhất</b> qua docker-compose, 19 service (17 chạy mặc định + 2 theo profile).</p>
+      <p class="cap">"Phân tán" ở đây là phân tán theo <b>thành phần kiến trúc</b> (Kafka / Spark / HDFS) — vận hành trên <b>1 VM duy nhất</b> qua docker-compose, 20 service (18 chạy mặc định + 2 theo profile).</p>
       <div class="arch">
         <div class="arch-row">
           <div class="band-label">Ingestion</div>
           <div class="arch-band">
-            <div class="a-item"><div class="at">7 Producers</div><div class="ad">script Python ngoài compose → topic <code>social-media-topic</code></div></div>
+            <div class="a-item"><div class="at">7 Producers</div><div class="ad">2 container (hn/rss, supervised) + 5 script ngoài compose → topic <code>social-media-topic</code></div></div>
             <div class="a-item brand"><div class="at">Kafka Broker 7.3</div><div class="ad">SCRAM-SHA-512 · 3 partitions · DLQ</div></div>
           </div>
         </div>
@@ -464,7 +464,7 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
           </ul>
         </div>
       </div>
-      <div class="callout"><b>Ghi chú thiết kế:</b> skeleton ban đầu đề xuất HBase — dự án không sử dụng; lưu trữ 2 cấp HDFS + ES đủ cho cả batch lẫn serving, với đúng 7 named volumes trong compose.</div>
+      <div class="callout"><b>Ghi chú thiết kế:</b> skeleton ban đầu đề xuất HBase — dự án không sử dụng; lưu trữ 2 cấp HDFS + ES đủ cho cả batch lẫn serving, với đúng 9 named volumes trong compose.</div>
     </div>
   </section>
 
@@ -478,7 +478,7 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
           <div class="tl-ball">1</div>
           <div class="tl-t">Làm sạch & chuẩn hóa</div>
           <div class="tl-lib">nlp/preprocess.py</div>
-          <div class="tl-d">18 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase</div>
+          <div class="tl-d">19 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase</div>
         </div>
         <div class="tl-step done">
           <div class="tl-ball">2</div>
@@ -496,7 +496,7 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
           <div class="tl-ball">4</div>
           <div class="tl-t">Loại stopword</div>
           <div class="tl-lib">StopWordsRemover</div>
-          <div class="tl-d">~130 từ ASCII tiếng Anh (kể cả http/com/reddit) · <b>chưa có danh sách stopword tiếng Việt</b> — hạn chế thực tế, nêu thẳng</div>
+          <div class="tl-d">181 từ ASCII tiếng Anh của Spark (KHÔNG kể cả http/com/reddit) · <b>chưa có danh sách stopword tiếng Việt</b> — hạn chế thực tế, nêu thẳng</div>
         </div>
       </div>
       <div class="flow" style="margin-top:18px">
@@ -547,18 +547,18 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
   <section class="slider">
     <div class="slider-inner">
       <div class="kicker"><span class="dot"></span>09 · Hệ sinh thái công nghệ</div>
-      <h2 class="slide-title">19 service trên 1 VM: <span style="color:var(--brand)">toàn bộ hệ sinh thái big data</span></h2>
+      <h2 class="slide-title">20 service trên 1 VM: <span style="color:var(--brand)">toàn bộ hệ sinh thái big data</span></h2>
       <div class="tiles">
         <div class="tile o"><div class="ti">🔁</div><div class="tn">Kafka stack 7.3.0</div><div class="td">zookeeper · kafka (SCRAM-SHA-512) · schema-registry</div></div>
         <div class="tile o"><div class="ti">⚡</div><div class="tn">Spark 3.3.0</div><div class="td">master :8080/7077 · worker 2GB/2 cores · submit [profile]</div></div>
         <div class="tile g"><div class="ti">🗄️</div><div class="tn">HDFS 3.2.1</div><div class="td">namenode :9870/9000 · datanode :9864 · 2 volumes</div></div>
         <div class="tile a"><div class="ti">🔎</div><div class="tn">Elastic 8.12.0</div><div class="td">elasticsearch (auth bật) · kibana · es-provision [profile]</div></div>
-        <div class="tile t"><div class="ti">📈</div><div class="tn">Monitoring</div><div class="td">Prometheus v2.51 (11 scrape jobs — exporter vắng: node-exporter/zookeeper/Kafka JMX) · Grafana 10.4 · Alertmanager · cadvisor <span style="color:var(--amber)">· 22/09: 6/11 target UP</span></div></div>
+        <div class="tile t"><div class="ti">📈</div><div class="tn">Monitoring</div><div class="td">Prometheus v2.51 (6 scrape job đang bật · 4 job_name đã comment: kafka/node/spark-master/zookeeper) · Grafana 10.4 · Alertmanager · cadvisor <span style="color:var(--ok)">· 6/6 target UP — đủ hết, không nợ gì</span></div></div>
         <div class="tile o"><div class="ti">🧠</div><div class="tn">sentiment-service</div><div class="td">FastAPI :8000 — PhoBERT / XLM-R ONNX / VADER <span style="color:var(--amber)">· 22/09: fallback NLP</span></div></div>
         <div class="tile r"><div class="ti">🚨</div><div class="tn">alerting-service</div><div class="td">:9101 — ngưỡng sentiment âm, webhook Slack/Discord/Telegram</div></div>
-        <div class="tile t"><div class="ti">📊</div><div class="tn">React dashboard</div><div class="td">:8008 — bind 127.0.0.1 · auth bearer mặc định bật</div></div>
+        <div class="tile t"><div class="ti">📊</div><div class="tn">React dashboard</div><div class="td">:8008 — bind 127.0.0.1 · auth bearer theo compose, fail-closed khi thiếu token</div></div>
       </div>
-      <div class="callout" style="margin-top:16px"><b>Vận hành:</b> 7 named volumes duy nhất · network <code>bigdata_network</code> · prod overlay: spark-worker replicas 3, restart always; 7 producers là <b>script Python ngoài compose</b>, không phải container. <b style="color:var(--neg)">Observability đang nợ (22/09):</b> node-exporter · zookeeper-exporter · kafka-jmx chưa vào compose → 6/11 target UP (đo live), mục tiêu 11/11.</div>
+      <div class="callout" style="margin-top:16px"><b>Vận hành:</b> 9 named volumes duy nhất · network <code>bigdata_net</code> · prod overlay: spark-worker replicas 3, restart always; 7 producer script: <b>hn-producer</b> + <b>rss-producer</b> đã thành container có <code>restart: unless-stopped</code> + healthcheck trong <code>docker-compose.boot.yml</code>; 5 script còn lại (reddit · youtube · newsapi · simulated · data_bot) vẫn chạy ngoài compose. <b style="color:var(--ok)">Observability (22/09):</b> 6/6 scrape job đang bật đều UP. node-exporter · zookeeper-exporter · kafka-jmx chưa vào compose nên job của chúng <b>đã comment</b> trong prometheus.yml — nên việc scrape 3 exporter đó là nợ <i>tương lai</i>, không phải target đang hỏng.</div>
     </div>
   </section>
 
@@ -594,7 +594,7 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
         <b style="color:var(--amber)">Trạng thái thật — đo live 22/09 (nợ kỹ thuật):</b>
         <ul class="plain" style="margin:6px 0 0; padding:0">
           <li><span class="bullet">▸</span><span><b>Model file:</b> <span class="desc"><code>nlp/models/</code> chỉ có README + <code>finetuned/</code> rỗng — <code>xlmr-int8.onnx</code> CHƯA có trong repo → serving = <b>fallback VADER/underthesea</b>, <code>model_available:false</code> (:8002/health).</span></span></li>
-          <li><span class="bullet">▸</span><span><b>Alerts (Prometheus):</b> <span class="desc">2 firing <code>NlpModelUnavailable</code> + <code>NlpFallbackHigh</code> (fallback &gt; 50%) — hậu quả của model chưa export, không phải lỗi rule.</span></span></li>
+          <li><span class="bullet">▸</span><span><b>Alerts (Prometheus):</b> <span class="desc">9 rule tĩnh trong <code>prometheus_alerts.yml</code> (group <code>pipeline_alerts</code>); số rule đang firing là trạng thái runtime, thay đổi theo model — kiểm tại <code>/alerts</code>.</span></span></li>
         </ul>
         <div style="margin-top:8px; color:var(--ink-faint); font-size:clamp(12px,.95vw,13.5px)">Số trên slide là mục tiêu thiết kế; serve hiện tại = fallback. Con số 22/09 là thời điểm đo — sẽ đổi khi export ONNX / fine-tune Colab.</div>
       </div>
@@ -706,7 +706,7 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
           <ul class="plain">
             <li><span class="bullet">✓</span><span><b>Coverage 83%</b> — <span class="desc">thật trên <code>--cov=src</code> (22/09/2026 đo lại: 475 passed/483 collected); STATUS.md 20/09 ghi 469/453/74% — ghi kèm ngày đo</span></span></li>
             <li><span class="bullet">✓</span><span><b>Integration 15/15</b> — <span class="desc">live dashboard → fake ES + WS round-trip; security regression <b>44/44</b></span></span></li>
-            <li><span class="bullet">✓</span><span><b>Frontend tối ưu:</b> <span class="desc">bundle entry 586 kB → 33,5 kB</span></span></li>
+            <li><span class="bullet">✓</span><span><b>Frontend tối ưu:</b> <span class="desc">bundle entry 586 kB → 35,4 kB</span></span></li>
           </ul>
         </div>
         <div class="card tint-t">
@@ -731,8 +731,8 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
           <div class="card">
             <h3 class="block-title">Thiết kế</h3>
             <ul class="plain">
-              <li><span class="bullet">▸</span><span><b>React :8008</b> — <span class="desc">WS push 2s (KPI, biểu đồ, bình luận) không cần refresh; recharts, bundle 33,5 kB</span></span></li>
-              <li><span class="bullet">▸</span><span><b>Bảo mật:</b> <span class="desc">bind 127.0.0.1, auth bearer mặc định bật</span></span></li>
+              <li><span class="bullet">▸</span><span><b>React :8008</b> — <span class="desc">WS push 2s (KPI, biểu đồ, bình luận) không cần refresh; recharts, bundle 35,4 kB</span></span></li>
+              <li><span class="bullet">▸</span><span><b>Bảo mật:</b> <span class="desc">bind 127.0.0.1, auth bearer theo compose, fail-closed khi thiếu token</span></span></li>
               <li><span class="bullet">▸</span><span><b>Anomaly:</b> <span class="desc">Z-score rolling window 30 mẫu, cảnh báo |z| &gt; 2,5 (negative_spike / positive_surge)</span></span></li>
             </ul>
           </div>
@@ -741,13 +741,13 @@ table.cmptable{width:100%; border-collapse:collapse; font-size:13px}
             <ul class="plain">
               <li><span class="bullet">▸</span><span><b>alerting-service :9101</b> — <span class="desc">ngưỡng 30% negative trong cửa sổ 15 phút (cấu hình compose: ALERT_WINDOW=900, NEG_THRESHOLD_PCT=30; mặc định code 25%/120s)</span></span></li>
               <li><span class="bullet">▸</span><span><b>Webhook</b> Slack / Discord / Telegram · check 60s</span></li>
-              <li><span class="bullet">▸</span><span><b>Observability:</b> <span class="desc">Prometheus 11 scrape jobs (config) · Grafana provisioning · 9 alert rules (7 inactive + 2 firing = mirror của model fallback NLP)</span></span></li>
+              <li><span class="bullet">▸</span><span><b>Observability:</b> <span class="desc">Prometheus 6 scrape job đang bật (+4 job_name đã comment) · Grafana provisioning · 9 alert rules (trạng thái runtime thay đổi — mirror của model fallback NLP, kiểm tại /alerts)</span></span></li>
             </ul>
           </div>
         </div>
         <div>
           <div class="shotwrap" style="margin-top:0">
-            <img src="dashboard-bds-thread.png" alt="Dashboard phân tích cảm xúc — chụp sau demo 3 thread Reddit thật (chủ đề bất động sản)">
+            <div class="shot-cap"><b>Ảnh demo (đã gỡ):</b> dashboard sau demo 3 thread Reddit thật (chủ đề bất động sản)</div>
             <div class="shot-cap"><b>Bằng chứng render thật:</b> ảnh chụp dashboard sau demo 3 thread Reddit thật (chủ đề bất động sản, r/TroChuyenLinhTinh) — KPI, biểu đồ, bảng bình luận, panel anomaly.</div>
           </div>
         </div>

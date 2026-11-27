@@ -310,7 +310,7 @@ pre{font-family:var(--mono); font-size:12.6px; line-height:1.75; background:var(
         <div class="arch-row">
           <div class="band-label">Ingestion</div>
           <div class="arch-band">
-            <div class="a-item"><div class="at">7 Producers</div><div class="ad">Simulator · Reddit · YouTube · NewsAPI · HN · RSS · Data Bot</div></div>
+            <div class="a-item"><div class="at">7 Producers</div><div class="ad">Simulator · Reddit · YouTube · NewsAPI · Data Bot (script) + HN · RSS (container supervised)</div></div>
             <div class="a-item brand"><div class="at">Kafka Broker 7.3</div><div class="ad">SCRAM-SHA-512 · <code>social-media-topic</code> · DLQ</div></div>
           </div>
         </div>
@@ -476,7 +476,7 @@ pre{font-family:var(--mono); font-size:12.6px; line-height:1.75; background:var(
             <li><span class="bullet">▸</span><span><b>WebSocket push 2s</b> — <span class="desc">KPI, biểu đồ, bình luận cập nhật không cần refresh</span></span></li>
             <li><span class="bullet">▸</span><span><b>WS subprotocol auth</b> — <span class="desc"><code>dashboard-auth.&lt;rng&gt;</code>, token cũ thu hồi khi đổi secret</span></span></li>
             <li><span class="bullet">▸</span><span><b>Crawl bar + SSRF guard</b> — <span class="desc"><code>CRAWL_ALLOWED_HOSTS</code> trống mặc định = chặn mọi host</span></span></li>
-            <li><span class="bullet">▸</span><span><b>Bundle 586 kB → 33,5 kB</b> — <span class="desc">manualChunks tách vendor</span></span></li>
+            <li><span class="bullet">▸</span><span><b>Bundle 586 kB → 35,4 kB</b> — <span class="desc">manualChunks tách vendor</span></span></li>
           </ul>
         </div>
       </div>
@@ -586,7 +586,7 @@ pre{font-family:var(--mono); font-size:12.6px; line-height:1.75; background:var(
           <ul class="plain">
             <li><span class="bullet">▸</span><span><b>k8s / Helm / cloud ĐÃ LOẠI BỎ</b> — <span class="desc">19/09/2026, giữ compose-only cho vận hành 1 VM</span></span></li>
             <li><span class="bullet">▸</span><span><b>Volume dữ liệu</b> — <span class="desc">hadoop_namenode, hadoop_datanode, elasticsearch_data, kafka_data, …</span></span></li>
-            <li><span class="bullet">▸</span><span><b>Network</b> <code>bigdata_network</code></span></li>
+            <li><span class="bullet">▸</span><span><b>Network</b> <code>bigdata_net</code> (khoá compose: bigdata_network)</span></li>
           </ul>
         </div>
         <div class="card tint-b">
@@ -653,8 +653,7 @@ pre{font-family:var(--mono); font-size:12.6px; line-height:1.75; background:var(
         </div>
       </div>
       <div class="shotwrap">
-        <img src="dashboard-bds-thread.png" alt="Dashboard phân tích cảm xúc — chụp từ dashboard thật đang chạy trên VM">
-        <div class="shot-cap"><b>Ảnh demo:</b> dashboard-bds-thread.png — dashboard thật trên VM (KPI, biểu đồ xu hướng, donut phân bố, bảng bình luận, panel anomaly)</div>
+        <div class="shot-cap"><b>Ảnh demo (đã gỡ):</b> dashboard thật trên VM — KPI, biểu đồ xu hướng, donut phân bố, bảng bình luận, panel anomaly</div>
       </div>
     </div>
   </section>
@@ -666,7 +665,7 @@ pre{font-family:var(--mono); font-size:12.6px; line-height:1.75; background:var(
       <h2 class="slide-title">Reddit benchmark: <span style="color:var(--brand)">50/50 threads</span> — crawler vượt botwall</h2>
       <p class="lead">Benchmark đo thật (21/09/2026): 50 subreddit-threads đối chiếu OK; gặp botwall thì tự xoay browser + backoff, ~30 phút retry.</p>
       <div class="shotwrap">
-        <img src="slide-15-reddit.png" alt="Quy trình crawler Reddit: dual path browser DOM + urllib fallback, retry có backoff">
+        <div class="shot-cap"><b>[Hình đã gỡ]</b> Quy trình crawler Reddit: dual path browser DOM + urllib fallback, retry có backoff</div>
         <div class="shot-cap"><b>Quy trình:</b> dual path (browser thật / urllib) → botwall retry → lưu comment → đối chiếu — kết quả 50/50.</div>
       </div>
       <div class="grid g4">

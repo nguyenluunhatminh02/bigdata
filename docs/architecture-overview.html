@@ -423,7 +423,7 @@
         <div class="top"><span class="mono m-teal">D</span><h3>Realtime Dashboard</h3><span class="ver">React + TS + Vite</span></div>
         <div class="role"><b>Tác dụng:</b> <code>src/dashboard/realtime_server.py</code> (asyncio, port 8008) — REST 6 endpoints (overview, distribution, trend, top, search, anomalies) + <b>WebSocket push mỗi 2s</b>; phát hiện anomaly bằng Z-score (window 30, ngưỡng 2.5). Frontend React/Vite hiển thị biểu đồ real-time.</div>
         <div class="benefit"><b>Lợi ích:</b> Push server→client không cần polling — dashboard "sống"; auth bằng bearer token (<code>DASHBOARD_AUTH</code>), WS dùng subprotocol auth (browser không set Authorization header được).</div>
-        <div class="facts"><b>Facts:</b> <code>WS_PORT=8008</code>, <code>POLL_INTERVAL=2.0</code>, <code>ANOMALY_WINDOW=30</code>, <code>ANOMALY_ZSCORE=2.5</code> · entry chunk giảm 586kB → 33.5kB nhờ recharts manualChunks</div>
+        <div class="facts"><b>Facts:</b> <code>WS_PORT=8008</code>, <code>POLL_INTERVAL=2.0</code>, <code>ANOMALY_WINDOW=30</code>, <code>ANOMALY_ZSCORE=2.5</code> · entry chunk giảm 586kB → 35.4kB nhờ recharts manualChunks (charts chunk 539.7kB tải riêng)</div>
       </div>
 
       <div class="tcard">

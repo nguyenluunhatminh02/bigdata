@@ -35,7 +35,7 @@ can pick up without re-deriving everything.
   domain via docker-compose.prod.yml). Chart existed but was never invoked
   by any CI job/script/compose; helm lint/template results were a static
   verification carried in this doc (STATUS_PROSE removed below).
-- Frontend: `tsc -b` 0 errors + `vite build` clean; entry chunk 586 kB → 33.5 kB
+- Frontend: `tsc -b` 0 errors + `vite build` clean; entry chunk 586 kB → 35.4 kB
   via `recharts` manualChunks.
 - Git: working tree clean of tracked source changes as of the Phase-4/7
   commits; the only tracked modification is `.claude/deep-budget.json`

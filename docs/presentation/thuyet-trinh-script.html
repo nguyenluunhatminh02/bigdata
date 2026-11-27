@@ -1,0 +1,575 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Script Thuyết Trình — Hệ thống phân tích cảm xúc mạng xã hội thời gian thực</title>
+<style>
+  :root {
+    --bg: #0b1020;
+    --bg2: #111830;
+    --card: #151d38;
+    --border: #26315a;
+    --text: #e8ecf8;
+    --muted: #9aa7c7;
+    --accent: #4f8cff;
+    --accent2: #38d9b4;
+    --warn: #ffb454;
+    --danger: #ff6b6b;
+    --ok: #51cf66;
+    --note: #c9b26b;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    line-height: 1.6;
+    min-height: 100vh;
+  }
+  .topbar {
+    position: sticky; top: 0; z-index: 50;
+    display: flex; align-items: center; gap: 12px;
+    padding: 12px 20px;
+    background: rgba(11,16,32,.92);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+  }
+  .topbar h1 { font-size: 15px; font-weight: 600; flex: 1; }
+  .topbar .count { color: var(--muted); font-size: 13px; }
+  .progress { height: 3px; background: var(--border); flex: 1; max-width: 200px; border-radius: 2px; overflow: hidden; }
+  .progress > div { height: 100%; background: var(--accent); width: 0%; transition: width .25s; }
+  nav.toc {
+    position: sticky; top: 61px; z-index: 40;
+    display: flex; gap: 4px; flex-wrap: wrap; padding: 8px 20px;
+    background: rgba(11,16,32,.9);
+    border-bottom: 1px solid var(--border);
+  }
+  nav.toc button {
+    background: var(--card); color: var(--muted);
+    border: 1px solid var(--border); border-radius: 6px;
+    padding: 4px 10px; font-size: 12px; cursor: pointer; transition: .15s;
+  }
+  nav.toc button:hover { color: var(--text); border-color: var(--accent); }
+  nav.toc button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+
+  .slides { max-width: 980px; margin: 0 auto; padding: 28px 20px 120px; }
+
+  .slide {
+    display: none;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 28px 32px;
+    margin-bottom: 24px;
+  }
+  .slide.active { display: block; animation: fade .3s ease; }
+  @keyframes fade { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; } }
+
+  .sec-tag {
+    display: inline-block; font-size: 11px; letter-spacing: 1.5px;
+    color: var(--accent); border: 1px solid var(--accent); border-radius: 4px;
+    padding: 2px 8px; margin-bottom: 10px; text-transform: uppercase;
+  }
+  h2 { font-size: 22px; font-weight: 700; margin-bottom: 14px; line-height: 1.3; }
+  h3 { font-size: 15px; color: var(--accent2); margin: 18px 0 8px; }
+  p  { margin-bottom: 8px; }
+  ul { margin: 6px 0 12px 22px; }
+  li { margin-bottom: 5px; }
+  code {
+    background: #0d1430; border: 1px solid var(--border); border-radius: 4px;
+    padding: 1px 6px; font-size: 13px; color: #9ecbff;
+  }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(280px,1fr)); gap: 12px; margin: 12px 0; }
+  .grid > div { background: var(--bg2); border: 1px solid var(--border); border-radius: 10px; padding: 14px 16px; }
+  .grid .num { font-size: 26px; font-weight: 800; color: var(--accent); display: block; }
+  .grid .lbl { color: var(--muted); font-size: 13px; }
+
+  .notes {
+    margin-top: 20px;
+    background: rgba(201,178,107,.08);
+    border-left: 3px solid var(--note);
+    border-radius: 0 8px 8px 0;
+    padding: 14px 18px;
+  }
+  .notes .n-title { color: var(--note); font-size: 11px; letter-spacing: 1.5px; font-weight: 700; margin-bottom: 6px; text-transform: uppercase; }
+  .notes p { color: #d8d2b8; font-size: 14.5px; }
+
+  .fix { background: rgba(255,180,84,.08); border: 1px solid rgba(255,180,84,.35); border-radius: 8px; padding: 10px 14px; margin-top: 12px; font-size: 13.5px; color: #ffd9a3; }
+  .fix strong { color: var(--warn); }
+  .chip { display:inline-block; background: rgba(81,207,102,.12); border:1px solid rgba(81,207,102,.4); color: var(--ok); border-radius: 20px; padding: 1px 10px; font-size: 11.5px; margin-right: 6px; font-weight:600;}
+  .chip.warn { background: rgba(255,107,107,.1); border-color: rgba(255,107,107,.4); color: var(--danger); }
+
+  .controls {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 60;
+    display: flex; align-items: center; justify-content: center; gap: 16px;
+    padding: 14px;
+    background: rgba(11,16,32,.95);
+    border-top: 1px solid var(--border);
+    backdrop-filter: blur(8px);
+  }
+  .controls button {
+    background: var(--accent); color: #fff; border: none; border-radius: 8px;
+    padding: 10px 22px; font-size: 15px; font-weight: 600; cursor: pointer; transition: .15s;
+  }
+  .controls button:hover { filter: brightness(1.1); }
+  .controls button:disabled { opacity: .4; cursor: not-allowed; }
+  .controls .pos { color: var(--muted); font-size: 13px; min-width: 90px; text-align: center; }
+
+  @media print {
+    .topbar, nav.toc, .controls { display: none; }
+    .slide { display: block !important; page-break-after: always; }
+    body { background: #fff; color: #111; }
+  }
+</style>
+</head>
+<body>
+
+<div class="topbar">
+  <h1>📋 Script thuyết trình — 18 slides (kèm đối chiếu số liệu)</h1>
+  <div class="progress"><div id="prog"></div></div>
+  <div class="count" id="posLabel">1 / 18</div>
+</div>
+
+<nav class="toc" id="toc"></nav>
+
+<div class="slides" id="slides">
+
+<!-- ================= SLIDE 1 ================= -->
+<div class="slide" data-idx="0">
+  <span class="sec-tag">Mở đầu</span>
+  <h2>1 · Mở bài — giới thiệu hệ thống</h2>
+  <p><span class="chip">Slide: Tiêu đề</span><span class="chip warn">Sửa: giữ nguyên</span></p>
+  <ul>
+    <li><strong>Tiêu đề:</strong> Hệ thống phân tích cảm xúc mạng xã hội thời gian thực trên nền tảng Big Data</li>
+    <li><strong>Pipeline:</strong> Kafka · Spark Structured Streaming · FastAPI NLP (PhoBERT / XLM-R / VADER) · Elasticsearch · React</li>
+    <li><strong>GVHD:</strong> Ths Nguyễn Hồ Duy Trí — <strong>Nhóm:</strong> Nguyễn Lưu Nhật Minh (23730190) · Bùi Mạnh Sang (23730221) · Hồng Huy Vinh (23730224) · Huỳnh Thị Tuyết Nhân (22730088)</li>
+  </ul>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Xin chào thầy cô và các bạn. Em xin mở đầu bài bảo vệ đồ án tốt nghiệp mang tên "Hệ thống phân tích cảm xúc mạng xã hội thời gian thực trên nền tảng Big Data". Đây là một pipeline hoàn chỉnh em xây dựng từ tầng thu thập với bảy producer độc lập đổ về một topic Kafka duy nhất, qua xử lý luồng bằng Spark Structured Streaming với micro-batch năm giây, lớp NLP FastAPI dùng PhoBERT cho tiếng Việt và VADER cho tiếng Anh — XLM-R ONNX int8 là thiết kế, chưa ship — rồi lưu trữ trên Elasticsearch và hiển thị trên front-end React với push WebSocket hai giây. Toàn bộ hệ thống chạy compose-only trên một máy ảo duy nhất. Bộ test đạt 475 trên 483 case, coverage 83% đo bằng --cov=src, mọi số liệu đều đối chiếu được về tài liệu trong repo — nói thẳng một ngoại lệ: con số 1.218 bình luận Reddit là số benchmark demo, ghi ở docs/presentation, không nằm trong docs/STATUS.md. Em xin mời thầy cô và các bạn theo dõi phần trình bày tiếp theo.</p>
+  </div>
+  <div class="fix"><strong>Ghi chú:</strong> Số "475/483, 83%" đúng theo STATUS.md. Đừng nói "20 slides" ở phần giới thiệu — thực tế 18.</div>
+</div>
+
+<!-- ================= SLIDE 2 ================= -->
+<div class="slide" data-idx="1">
+  <span class="sec-tag">Mở đầu</span>
+  <h2>2 · Mục lục — 4 phần, một câu chuyện</h2>
+  <p><span class="chip">Slide: Mục lục</span><span class="chip warn">Sửa: "20 SLIDES" → 18</span></p>
+  <div class="grid">
+    <div><span class="num">01</span><span class="lbl">Bài toán &amp; Kiến trúc — đặt vấn đề · 4V · thu thập · Kafka · Lambda · streaming · lưu trữ</span></div>
+    <div><span class="num">02</span><span class="lbl">NLP &amp; ML — tiền xử lý VN · TF-IDF vs PhoBERT · hệ sinh thái · huấn luyện · so sánh</span></div>
+    <div><span class="num">03</span><span class="lbl">Kết quả &amp; Ứng dụng — thực nghiệm · dashboard realtime · giá trị thực tiễn</span></div>
+    <div><span class="num">04</span><span class="lbl">Tổng kết — kết quả · giới hạn trung thực · lộ trình &amp; Q&amp;A</span></div>
+  </div>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Bài thuyết trình gồm bốn phần, mười tám slide, được tổ chức theo một câu chuyện về dữ liệu thời gian thực. Phần một đặt vấn đề và trình bày kiến trúc tổng thể: từ kích thước dữ liệu, khung 4V, tầng thu thập, Kafka, kiến trúc Lambda, streaming cho tới lưu trữ. Phần hai đi sâu vào NLP và machine learning — tiền xử lý tiếng Việt, TF-IDF với PhoBERT, hệ sinh thái mô hình, huấn luyện và so sánh. Phần ba trình bày kết quả thực nghiệm, dashboard thời gian thực và giá trị thực tiễn. Phần bốn tổng kết kết quả đạt được, giới hạn trung thực và lộ trình phát triển, kết thúc bằng phần Q&amp;A. Em xin mời thầy cô theo dõi phần một.</p>
+  </div>
+  <div class="fix"><strong>Sửa trước khi chiếu:</strong> trên slide có chữ "04 CHAPTERS · 20 SLIDES" — cần đổi thành 18 (hoặc che đi) để không bị bắt bài.</div>
+</div>
+
+<!-- ================= SLIDE 3 ================= -->
+<div class="slide" data-idx="2">
+  <span class="sec-tag">Phần 1 · Bài toán</span>
+  <h2>3 · Đặt vấn đề — dữ liệu mạng xã hội thô</h2>
+  <p><span class="chip">Slide: Đặt vấn đề</span><span class="chip">Số liệu đã đối chiếu ✅</span></p>
+  <div class="grid">
+    <div><span class="num">1,6M</span><span class="lbl">dòng tweet trong dataset Sentiment140 (tệp cục bộ 238,8 MB — đã .gitignore, không nằm trong repo)</span></div>
+    <div><span class="num">20.822</span><span class="lbl">bình luận tiếng Việt tự thu thập (13.036 Facebook + 7.786 thương mại điện tử)</span></div>
+    <div><span class="num">7</span><span class="lbl">nguồn dữ liệu</span></div>
+    <div><span class="num">24</span><span class="lbl">feed RSS — 14 VN + 10 quốc tế</span></div>
+    <div><span class="num">5s</span><span class="lbl">Spark micro-batch · Kafka retention 168h</span></div>
+    <div><span class="num">~30'</span><span class="lbl">Botwall chặn crawl — retry 1/50 thread</span></div>
+  </div>
+  <p><strong>Nhiễu teencode:</strong> "ko/hok/iu", không dấu, emoji, đa ngôn ngữ → con người không thể đọc thủ công; cần một pipeline tự động: thu thập → làm sạch → phân tích → trực quan hóa theo thời gian thực.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Em xin mở đầu phần một bằng chính con số đã thúc đẩy đồ án: 1,6 triệu dòng tweet trong dataset Sentiment140 — tệp dữ liệu cục bộ nặng 238,8 MB, được gitignore vì kích thước nên không nằm trong repo. Chưa kể 20.822 bình luận tiếng Việt em tự thu thập, gồm 13.036 bình luận từ Facebook và 7.786 từ các sàn thương mại điện tử. Hệ thống cũng kéo từ bảy nguồn, gồm 24 feed RSS với 14 nguồn Việt Nam và 10 quốc tế, và bị botwall Datadome chặn crawl khoảng 30 phút mỗi năm mươi thread. Dữ liệu nhiễu teencode kiểu "ko, hok, iu", không dấu, emoji và đa ngôn ngữ. Con người không thể đọc thủ công khối lượng này — cần một pipeline tự động: thu thập, làm sạch, phân tích cảm xúc và trực quan hóa theo thời gian thực.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 4 ================= -->
+<div class="slide" data-idx="3">
+  <span class="sec-tag">Phần 1 · Bài toán</span>
+  <h2>4 · Bản chất dữ liệu — khung 4V</h2>
+  <p><span class="chip">Slide: 4V</span><span class="chip">Đối chiếu ✅</span></p>
+  <div class="grid">
+    <div><span class="num">VOLUME</span><span class="lbl">Khối lượng — 1,6M tweet · 20.822 bình luận VN · 1.218 bình luận Reddit trong benchmark demo</span></div>
+    <div><span class="num">VELOCITY</span><span class="lbl">Vận tốc — Spark micro-batch 5s · dashboard push 2s · Kafka 3 partitions, retention 168h để replay</span></div>
+    <div><span class="num">VARIETY</span><span class="lbl">Đa dạng — 7 nguồn: tweet, Reddit/YouTube, bài báo, RSS — đa ngôn ngữ Việt/Anh</span></div>
+    <div><span class="num">VERACITY</span><span class="lbl">Xác thực — nhiễu: teencode, không dấu, botwall Datadome; bản ghi lỗi vào dead-letter queue thay vì âm thầm mất</span></div>
+  </div>
+  <p><strong>Hệ quả thiết kế:</strong> cần kiến trúc đủ khả năng thu thập đa nguồn, xử lý thời gian thực, lưu trữ phân tán và chịu được dữ liệu bẩn.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Để phân tích bản chất dữ liệu, nhóm em đề xuất khung 4V đo lường theo bốn chiều thách thức. Volume — khối lượng lớn với 1,6 triệu tweet, 20.822 bình luận tiếng Việt và 1.218 bình luận Reddit trong benchmark. Velocity — vận tốc cao: Spark micro-batch năm giây, dashboard push hai giây, Kafka ba partition với retention 168 giờ cho phép replay. Variety — đa dạng bảy nguồn gồm tweet, bình luận Reddit và YouTube, bài báo, RSS, đa ngôn ngữ Việt Anh. Veracity — xác thực thấp: dữ liệu nhiễu teencode, không dấu, botwall Datadome; bản ghi lỗi được đưa vào dead-letter queue thay vì âm thầm mất. Hệ quả là hệ thống cần kiến trúc đủ khả năng thu thập đa nguồn, xử lý thời gian thực, lưu trữ phân tán và chịu được dữ liệu bẩn.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 5 ================= -->
+<div class="slide" data-idx="4">
+  <span class="sec-tag">Phần 1 · Kiến trúc</span>
+  <h2>5 · Phần 01 — Kiến trúc &amp; Tầng thu thập</h2>
+  <p><span class="chip">Slide: Chuyển phần</span></p>
+  <p>Bảy producer độc lập đổ về một topic Kafka. Phía sau là kiến trúc Lambda vận hành trên một VM duy nhất — <strong>phân tán theo thành phần, không phân tán theo node</strong>.</p>
+  <p><strong>5 nội dung:</strong> Tầng thu thập · Kafka chi tiết · Kiến trúc Lambda · Spark Streaming · Lưu trữ 2 cấp</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Em xin chuyển sang phần một của đồ án: Kiến trúc và Tầng thu thập dữ liệu. Đây là phần mở đầu kỹ thuật, đặt nền móng cho toàn bộ pipeline. Phần này gồm năm slide nội dung chính: slide sáu trình bày chi tiết bảy producer độc lập đổ về một topic Kafka duy nhất; slide bảy đi sâu vào Kafka — phiên bản Confluent 7.3.0, single broker, retention 168 giờ; slide tám giới thiệu kiến trúc Lambda kết hợp batch và speed layer; slide chín mô tả Spark Streaming và cách cấu hình micro-batch; slide mười trình bày chiến lược lưu trữ hai cấp Elasticsearch và Parquet. Em xin mời thầy cô theo dõi.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 6 ================= -->
+<div class="slide" data-idx="5">
+  <span class="sec-tag">Phần 1 · Thu thập</span>
+  <h2>6 · Tầng thu thập — 7 producer độc lập</h2>
+  <p><span class="chip">Slide: Producers</span><span class="chip">Đối chiếu ✅ 7 producer</span></p>
+  <div class="grid">
+    <div><span class="num">simulated</span><span class="lbl">Sentiment140 · 1,6 triệu dòng</span></div>
+    <div><span class="num">reddit</span><span class="lbl">OAuth2 + crawler dual-path (browser DOM + urllib)</span></div>
+    <div><span class="num">youtube</span><span class="lbl">YouTube API v3</span></div>
+    <div><span class="num">newsapi</span><span class="lbl">NewsAPI key</span></div>
+    <div><span class="num">hackernews</span><span class="lbl">Firebase API</span></div>
+    <div><span class="num">rss</span><span class="lbl">24 feed · poll 180s · 14 VN + 10 intl</span></div>
+    <div><span class="num">data_bot</span><span class="lbl">dữ liệu giả lập sự kiện</span></div>
+  </div>
+  <p><strong>⛨ Crawler Reddit — dual-path vượt botwall Datadome:</strong></p>
+  <ul>
+    <li>✅ Benchmark 50/50 thread — 4 subreddit thật, thu 1.218 bình luận</li>
+    <li>✅ 2 đường lấy dữ liệu: browser DOM (mô phỏng người dùng) + fallback urllib</li>
+    <li>✅ Retry có backoff — 1/50 thread mất ~30 phút, kết quả vẫn hoàn thành</li>
+  </ul>
+  <p><strong>⚙ Thông số Kafka:</strong> Confluent 7.3.0 single broker — 3 partitions, retention 168h + cap 1GB · SCRAM-SHA-512 + AclAuthorizer quyền tối thiểu · <em>chưa có throughput đo cho pipeline đầy đủ</em> — benchmark hiện có (60s) chỉ đo Kafka → Spark → ES; "10K msg/s" là mục tiêu thiết kế.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Tầng thu thập gồm bảy producer độc lập, mỗi producer là một script Python, trong đó hai producer là hackernews và rss được giám sát trực tiếp qua docker-compose overlay boot, còn lại chạy ngoài compose, độc lập về chiến lược lấy dữ liệu. Simulated đọc 1,6 triệu dòng Sentiment140. Reddit dùng OAuth2 kết hợp crawler dual-path. YouTube gọi API v3. NewsAPI và HackerNews dùng API tương ứng. RSS poll 24 feed mỗi 180 giây, 14 Việt Nam và 10 quốc tế. Cuối cùng data_bot phát sinh dữ liệu giả lập sự kiện. Em xin nhấn vào hai điểm kỹ thuật quan trọng. Thứ nhất, crawler Reddit phải vượt botwall Datadome bằng hai đường: browser DOM mô phỏng người dùng và fallback urllib. Benchmark 50/50 thread trên bốn subreddit thật thu được 1.218 bình luận — đây là số benchmark demo ghi ở docs/presentation. Thứ hai, Kafka chạy Confluent 7.3.0 single broker, ba partition, retention 168 giờ, xác thực SCRAM-SHA-512 với quyền tối thiểu. Em nói thẳng về thông lượng: con số 2 msg mỗi giây trước đây chỉ đo riêng simulator, còn benchmark 60 giây hiện có chỉ đo Kafka sang Spark sang ES — chưa có throughput đo cho toàn bộ pipeline; mười nghìn msg mỗi giây là mục tiêu thiết kế, không phải số đo.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 7 ================= -->
+<div class="slide" data-idx="6">
+  <span class="sec-tag">Phần 1 · Broker</span>
+  <h2>7 · Kafka — xương sống thu thập thời gian thực</h2>
+  <p><span class="chip">Slide: Message Broker</span><span class="chip">Đối chiếu ✅</span></p>
+  <p>Single broker trong đồ án, đủ cho throughput hiện tại; hạn chế: replication 1, không dự phòng khi broker chết.</p>
+  <div class="grid">
+    <div><span class="num">cp-kafka 7.3.0</span><span class="lbl">BROKER — Confluent</span></div>
+    <div><span class="num">social-media-topic</span><span class="lbl">TOPIC chính</span></div>
+    <div><span class="num">3</span><span class="lbl">PARTITIONS</span></div>
+    <div><span class="num">1</span><span class="lbl">REPLICATION (single broker)</span></div>
+    <div><span class="num">168h</span><span class="lbl">RETENTION</span></div>
+    <div><span class="num">SCRAM-SHA-512</span><span class="lbl">AUTH</span></div>
+    <div><span class="num">AclAuthorizer</span><span class="lbl">ACL per producer/consumer</span></div>
+    <div><span class="num">dead-letter-queue</span><span class="lbl">DLQ — topic riêng</span></div>
+  </div>
+  <p><strong>⚠️ Kafka KHÔNG phải kho lưu trữ dài hạn</strong> — retention 168h chỉ là khung replay cho Spark Streaming.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Kafka 7.3 là xương sống thu thập dữ liệu thời gian thực của hệ thống. Trong đồ án này em chạy single broker, đủ cho throughput hiện tại — nhưng em nói thẳng đây là điểm hạn chế: replication factor 1 nghĩa là không có dự phòng khi broker chết, và con số này không phải chứng minh khả năng mở rộng. Các thông số quan trọng: broker dùng image cp-kafka 7.3.0, topic chính là social-media-topic với ba partition, retention 168 giờ kèm giới hạn 1 GB mỗi partition đủ để replay lại dữ liệu nếu Spark Streaming có sự cố. Bảo mật dùng SCRAM-SHA-512, ủy quyền qua AclAuthorizer với ACL cho từng producer và consumer. Bản ghi lỗi được đẩy sang dead-letter-queue để xử lý riêng. Pipeline bắt đầu từ bảy producer, xác thực qua SCRAM rồi ghi vào Kafka, sau đó rẽ nhánh: message hợp lệ đi sang social-media-topic, message lỗi đi sang dead-letter-queue. Lưu ý Kafka không phải kho lưu trữ dài hạn, retention 168 giờ chỉ là khung replay cho Spark Streaming.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 8 ================= -->
+<div class="slide" data-idx="7">
+  <span class="sec-tag">Phần 1 · Thiết kế</span>
+  <h2>8 · Kiến trúc Lambda — Speed + Batch layer trên 1 VM</h2>
+  <p><span class="chip">Slide: Thiết kế hệ thống</span><span class="chip warn">Sửa: 19 → 20-22 service</span></p>
+  <p>"Phân tán" = phân tán theo thành phần (Kafka/Spark/HDFS) — vận hành trên 1 VM qua docker-compose, <strong>20 service mặc định · 22 khi bật overlay boot</strong>.</p>
+  <div class="grid">
+    <div><span class="num">01 INGESTION</span><span class="lbl">7 Producers (Reddit / TikTok / YouTube crawler) → Kafka Broker 7.3 · SCRAM-SHA-512 · 3 partitions · DLQ</span></div>
+    <div><span class="num">02 SPEED LAYER</span><span class="lbl">Spark Streaming 3.3 — micro-batch 5s: validate → clean_text → Tokenizer → StopWords → NLP batch (FastAPI · batch 100 · timeout 2000ms · LRU 4096) → Dead Letter Queue cho bản ghi lỗi</span></div>
+    <div><span class="num">03 BATCH LAYER</span><span class="lbl">Parquet → HDFS (cold · replay · training) · batch_analysis + ml_train_pipeline (TF-IDF + LR)</span></div>
+    <div><span class="num">04 SERVING</span><span class="lbl">Elasticsearch 8.12 (hot · upsert theo comment_id) · React Dashboard :8008 (WS 2s · loopback · auth bearer) · Prometheus + Grafana</span></div>
+  </div>
+  <p><strong>Hợp đồng dữ liệu:</strong> at-least-once + sink idempotent (ES upsert theo comment_id, Parquet theo batch) — <em>KHÔNG phải exactly-once tuyệt đối</em>.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide này trình bày kiến trúc Lambda của hệ thống, trong đó "phân tán" được hiểu theo nghĩa thành phần Kafka, Spark, HDFS chạy tách biệt nhưng vận hành trên một VM qua docker-compose với hai mươi service mặc định, và hai mươi hai khi bật overlay boot thêm hai producer được giám sát là hackernews và RSS. Bốn tầng xếp dọc từ trên xuống. Tầng ingestion gồm bảy producer đẩy vào Kafka Broker 7.3 với xác thực SCRAM-SHA-512, ba partition và DLQ. Tầng speed là Spark Streaming 3.3 micro-batch 5 giây, gọi NLP batch qua mapPartitions tới FastAPI với batch 100, timeout 2000ms, LRU 4096; bản ghi lỗi đi sang Dead Letter Queue. Tầng batch lưu Parquet xuống HDFS để replay và huấn luyện, chạy batch_analysis và ml_train_pipeline với TF-IDF và Logistic Regression. Tầng serving gồm Elasticsearch 8.12 upsert theo comment_id, React Dashboard 8008 qua WebSocket 2 giây, và Prometheus với Grafana giám sát. Hợp đồng dữ liệu là at-least-once cộng với sink idempotent, không phải exactly-once tuyệt đối — đây là điểm em nói thẳng trong slide.</p>
+  </div>
+  <div class="fix"><strong>Sửa:</strong> trong slide ghi "20 service, 18 mặc định + 2 profile" — repo hiện tại có <strong>20 service mặc định</strong>, overlay boot thêm hn-producer + rss-producer = <strong>22</strong> (phase 30, commit 4260147). Khi trình bày, nói "20 base, 22 khi bật overlay boot".</div>
+</div>
+
+<!-- ================= SLIDE 9 ================= -->
+<div class="slide" data-idx="8">
+  <span class="sec-tag">Phần 1 · Streaming</span>
+  <h2>9 · Spark Structured Streaming — micro-batch 5s, chống mất dữ liệu</h2>
+  <p><span class="chip">Slide: Xử lý luồng</span><span class="chip warn">Sửa: mapInPandas → mapPartitions</span></p>
+  <div class="grid">
+    <div>
+      <span class="num">⚡ Micro-batch &amp; dual-write</span>
+      <span class="lbl">● 5 giây / batch — BATCH_INTERVAL cấu hình được, 20 shuffle partitions, AQE bật<br>● Mỗi batch ghi 2 nơi: ES upsert theo comment_id (1000 entries / 5MB) + Parquet append HDFS</span>
+    </div>
+    <div>
+      <span class="num">⛨ Fault-tolerance — at-least-once</span>
+      <span class="lbl">● Checkpoint trên HDFS (…/checkpoints + …/dlq)<br>● DLQ: thiếu comment_id/body/created_utc → topic dead-letter-queue, trigger 10s, checkpoint riêng<br>● failOnDataLoss=true + validate_kafka_offsets.py trước khi start (WARN 100 / FAIL 10.000)</span>
+    </div>
+    <div>
+      <span class="num">◯ Tích hợp NLP</span>
+      <span class="lbl">● Batch 100 record — timeout 2000ms, LRU cache 4096, circuit breaker<br>● Model nạp ấm ở lifespan FastAPI — VN → PhoBERT / EN → VADER (XLM-R ONNX int8 là thiết kế, chưa ship)</span>
+    </div>
+  </div>
+  <p><strong>Số thật:</strong> benchmark hiện có (60s) chỉ đo msg/sec Kafka→Spark→ES — ~10K msg/s là mục tiêu thiết kế, chưa phải throughput đo được của pipeline.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Spark Structured Streaming là trái tim của speed layer. Hệ thống chạy micro-batch năm giây một lần, BATCH_INTERVAL cấu hình được, với 20 shuffle partitions và Adaptive Query Execution bật. Mỗi batch thực hiện dual-write: ghi upsert xuống Elasticsearch theo comment_id với ngưỡng 1000 entries hoặc 5MB, đồng thời append Parquet xuống HDFS. Về fault-tolerance, hệ thống dùng checkpoint trên HDFS, có dead-letter queue cho bản ghi thiếu comment_id, body hoặc created_utc với trigger 10 giây và checkpoint riêng, cài đặt failOnDataLoss true và chạy validate_kafka_offsets.py trước khi start với mức WARN 100 và FAIL 10.000. Tích hợp NLP qua mapPartitions gọi FastAPI, batch 100 record, timeout 2000ms, LRU cache 4096 và circuit breaker. Model nạp ấm ở lifespan FastAPI: tiếng Việt dùng PhoBERT, tiếng Anh chạy VADER — XLM-R ONNX int8 là thiết kế trong tài liệu nhưng file chưa ship trong repo, fallback VADER với vn_lexicon. Lưu ý benchmark 60 giây hiện có chỉ đo Kafka sang Spark sang ES, con số khoảng 10K msg mỗi giây là mục tiêu thiết kế chứ chưa phải throughput đo được.</p>
+  </div>
+  <div class="fix"><strong>Sửa:</strong> slide ghi "NLP batch (mapInPandas)" — code thực tế dùng <code>mapPartitions</code> (spark_processor.py:509). Nếu hội đồng hỏi chi tiết, nói đúng là mapPartitions + schema tĩnh để tránh schema-inference crash.</div>
+</div>
+
+<!-- ================= SLIDE 10 ================= -->
+<div class="slide" data-idx="9">
+  <span class="sec-tag">Phần 1 · Lưu trữ</span>
+  <h2>10 · Lưu trữ 2 cấp — HDFS (cold) + Elasticsearch (hot)</h2>
+  <p><span class="chip">Slide: Tầng lưu trữ</span><span class="chip">Đối chiếu ✅ (base :9200; boot remap 9201)</span></p>
+  <div class="grid">
+    <div>
+      <span class="num">🗄 COLD — HDFS 3.2.1</span>
+      <span class="lbl">● namenode (9870/9000) + datanode (9864) — image bde2020, 2 named volumes<br>● Spark ghi Parquet (coalesce(1), append) mỗi micro-batch 5s → hdfs://namenode:9000/user/hadoop/reddit_data<br>● 3 mục đích: replay từ Kafka · batch analysis hằng ngày · dữ liệu huấn luyện ML<br>● Checkpoint Streaming cũng nằm trên HDFS — Kafka replayable × checkpoint HDFS × sink idempotent</span>
+    </div>
+    <div>
+      <span class="num">🔎 HOT — Elasticsearch 8.12.0</span>
+      <span class="lbl">● Single-node :9200 — index reddit_sentiment_index<br>● Spark upsert theo comment_id — sink idempotent, không nhân đôi khi reprocess<br>● Phục vụ: dashboard poll 2s · alerting poll 30s<br>● Kafka KHÔNG phải kho lưu trữ dài hạn — retention 168h chỉ là khung replay</span>
+    </div>
+  </div>
+  <p><strong>Ghi chú thiết kế:</strong> skeleton ban đầu đề xuất HBase — dự án không sử dụng; lưu trữ 2 cấp HDFS + ES đủ cho cả batch lẫn serving.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide này trình bày chiến lược lưu trữ hai cấp của hệ thống. Cấp cold storage dùng HDFS 3.2.1 với namenode trên cổng 9870 và 9000, datanode trên 9864, dùng image bde2020 và hai named volumes. Spark ghi Parquet xuống HDFS mỗi micro-batch năm giây, dùng coalesce 1 và mode append, đường dẫn hdfs://namenode:9000/user/hadoop/reddit_data. HDFS phục vụ ba mục đích: replay từ Kafka, batch analysis hằng ngày, dữ liệu huấn luyện ML. Checkpoint của Streaming cũng nằm trên HDFS, kết hợp Kafka replayable, checkpoint HDFS và sink idempotent cho hợp đồng at-least-once. Cấp hot storage là Elasticsearch 8.12 single-node trên cổng 9200, index reddit_sentiment_index. Spark upsert theo comment_id nên idempotent, dữ liệu không nhân đôi khi reprocess. Dashboard poll 2 giây, alerting poll 30 giây. Lưu ý Kafka không phải kho lưu trữ dài hạn, retention 168 giờ chỉ là khung replay. Skeleton ban đầu đề xuất HBase nhưng dự án không sử dụng — lưu trữ hai cấp HDFS và ES đủ cho cả batch lẫn serving.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 11 ================= -->
+<div class="slide" data-idx="10">
+  <span class="sec-tag">Phần 2 · NLP &amp; ML</span>
+  <h2>11 · Phần 02 — Xử lý ngôn ngữ tự nhiên &amp; Machine Learning</h2>
+  <p><span class="chip">Slide: Chuyển phần</span></p>
+  <p>Tiền xử lý tiếng Việt với teencode, PhoBERT cho inference thời gian thực, TF-IDF + Logistic Regression cho batch — <strong>cùng một bộ tiền xử lý dùng chung (DRY)</strong>.</p>
+  <p><strong>4 nội dung:</strong> Tiền xử lý tiếng Việt · TF-IDF vs PhoBERT · Hệ sinh thái · Huấn luyện &amp; so sánh</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Chúng ta bước sang phần hai, tập trung vào xử lý ngôn ngữ tự nhiên và Machine Learning. Đây là phần thú vị nhất vì nó chạm trực tiếp vào tiếng Việt và đặc thù của mạng xã hội Việt. Phần này gồm bốn slide chính. Slide mười ba trình bày tiền xử lý tiếng Việt với đặc thù teencode như ko, hok, hem chuyển thành không, hay iu chuyển thành yêu. Slide mười bốn so sánh hai hướng trích xuất đặc trưng: TF-IDF kết hợp Logistic Regression cho batch layer trên Spark ML, và PhoBERT qua FastAPI cho speed layer theo thời gian thực. Slide mười lăm giới thiệu hệ sinh thái model và thư viện dùng chung. Slide mười sáu trình bày quá trình huấn luyện và so sánh. Điểm quan trọng: cùng một bộ tiền xử lý nlp/preprocess.py được dùng chung cho cả Spark lẫn FastAPI service, tuân thủ DRY. Cách tiếp cận này đảm bảo kết quả inference thời gian thực và kết quả huấn luyện batch dùng cùng một đặc trưng đầu vào.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 12 ================= -->
+<div class="slide" data-idx="11">
+  <span class="sec-tag">Phần 2 · Tiền xử lý</span>
+  <h2>12 · Tiền xử lý tiếng Việt — 4 bước trong pipeline thật</h2>
+  <p><span class="chip">Slide: Tiền xử lý</span><span class="chip">Đối chiếu ✅</span></p>
+  <p><strong>DRY:</strong> cùng một bộ <code>nlp/preprocess.py</code> dùng chung cho cả Spark lẫn FastAPI service.</p>
+  <div class="grid">
+    <div><span class="num">1 · Làm sạch &amp; chuẩn hóa</span><span class="lbl">19 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase</span></div>
+    <div><span class="num">2 · Dò ngôn ngữ</span><span class="lbl">fastText lid.176 + heuristic dấu tiếng Việt · chuẩn hóa NFD chỉ làm khóa LRU cache — "sản phẩm"/"san pham" dùng chung cache — KHÔNG đưa vào mô hình</span></div>
+    <div><span class="num">3 · Tách từ</span><span class="lbl">Spark Tokenizer — tách theo khoảng trắng, lọc token &lt; 2 ký tự · KHÔNG word-segmentation — PhoBERT/XLM-R tự xử lý subword</span></div>
+    <div><span class="num">4 · Loại stopword</span><span class="lbl">StopWordsRemover — 183 từ ASCII tiếng Anh (kể cả http/com/reddit) · chưa có stopword tiếng Việt — hạn chế thực tế, nêu thẳng</span></div>
+  </div>
+  <p><strong>Routing model:</strong> VN → PhoBERT wonrax, 3 lớp NEG/POS/NEU · EN → VADER (XLM-R ONNX int8 là thiết kế, chưa ship) · KHÁC → NEUTRAL, không đoán bừa.<br>
+  <strong>Teencode</strong> ("ko/hok/hem"→"không", "iu"→"yêu") được hiểu ở lớp dò ngôn ngữ + từ điển fallback — không ở bước làm sạch.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Pipeline tiền xử lý gồm bốn bước, tất cả đều thực thi trong cùng một bộ nlp/preprocess.py dùng chung cho cả Spark lẫn FastAPI service, theo nguyên tắc DRY. Bước một làm sạch và chuẩn hóa: 19 emoji được thay bằng từ cảm xúc như mặt cười thành happy, bỏ URL, @, #, ký tự đặc biệt thay bằng khoảng trắng theo chuẩn Unicode-safe, giữ nguyên dấu tiếng Việt và lowercase. Bước hai dò ngôn ngữ dùng fastText lid.176 cộng heuristic dấu tiếng Việt; chuẩn hóa NFD chỉ làm khóa LRU cache, "sản phẩm" và "san pham" dùng chung cache, không đưa vào mô hình. Bước ba tách từ dùng Spark Tokenizer theo khoảng trắng và lọc token dưới hai ký tự. Bước bốn loại stopword, danh sách thật trong nlp/preprocess.py có đúng 183 từ ASCII tiếng Anh, chưa có danh sách stopword tiếng Việt — đây là hạn chế thực tế được nêu thẳng. Routing model: VN → PhoBERT wonrax 3 lớp NEG/POS/NEU · EN → VADER (XLM-R ONNX int8 là thiết kế, chưa ship) · KHÁC → NEUTRAL, không đoán bừa. Teencode được xử lý ở lớp dò ngôn ngữ và từ điển fallback, không ở bước làm sạch.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 13 ================= -->
+<div class="slide" data-idx="12">
+  <span class="sec-tag">Phần 2 · Đặc trưng</span>
+  <h2>13 · TF-IDF (batch Spark ML) vs PhoBERT (speed layer)</h2>
+  <p><span class="chip">Slide: Trích xuất đặc trưng</span><span class="chip">⚠️ Chưa có accuracy/F1 đo thực — so sánh phương pháp, không so sánh điểm số</span></p>
+  <div class="grid">
+    <div>
+      <span class="num">BATCH LAYER — TF-IDF + Spark ML</span>
+      <span class="lbl">● HashingTF / CountVectorizer + IDF, 10.000 features<br>● Tùy chọn ChiSqSelector (5000 features)<br>● LogisticRegression (maxIter 50) / LinearSVC / NaiveBayes<br>● Đánh giá accuracy split 80/20 seed 42, bài toán nhị phân POS/NEG<br>● Nguồn: src/processing/ml_train_pipeline.py</span>
+    </div>
+    <div>
+      <span class="num">SPEED LAYER — PhoBERT qua FastAPI</span>
+      <span class="lbl">● Pre-finetuned wonrax/phobert-base-vietnamese-sentiment — XLM-R ONNX int8 cho tiếng Anh là thiết kế (xlmr-int8.onnx chưa ship trong repo) — thực tế EN chạy VADER<br>● Kiểm chứng thủ công 6/6 (STATUS.md) / 7/7 (models/README.md) bình luận Sơn Tùng MTP — đọc theo 1 trong 2, đừng nói "100%"<br>● Nguồn: nlp/model_loader.py</span>
+    </div>
+  </div>
+  <p><strong>Vị trí:</strong> TF-IDF + LR phục vụ batch layer (huấn luyện trên Parquet HDFS, chọn model tốt nhất lưu lên HDFS); PhoBERT/XLM-R/VADER phục vụ speed layer theo thời gian thực.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide này so sánh hai hướng trích xuất đặc trưng ở hai vị trí khác nhau trong kiến trúc. Cần nói thẳng từ đầu: dự án chưa có số accuracy hay F1 đo thực nào được commit, nên slide này so sánh phương pháp, không so sánh điểm số. Bên trái là TF-IDF kết hợp Spark ML phục vụ batch layer: HashingTF hoặc CountVectorizer với IDF, 10.000 features, tùy chọn ChiSqSelector 5000 features; mô hình Logistic Regression maxIter 50, LinearSVC, hoặc NaiveBayes; đánh giá accuracy split 80/20 seed 42 cho bài toán nhị phân POS NEG; mã nguồn ở ml_train_pipeline.py. Bên phải là PhoBERT qua FastAPI phục vụ speed layer, dùng model pre-finetuned wonrax, đặc trưng subword từ tokenizer HuggingFace nên không cần TF-IDF hay segmentation; tiếng Anh chạy VADER với vn_lexicon làm fallback — XLM-R ONNX int8 là thiết kế, chưa ship; kiểm chứng thủ công sáu trên sáu bình luận Sơn Tùng MTP kể cả teencode, không diễn thành 100 phần trăm; mã nguồn ở nlp/model_loader.py. TF-IDF + LR huấn luyện trên Parquet HDFS; PhoBERT, XLM-R, VADER phục vụ speed layer thời gian thực.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 14 ================= -->
+<div class="slide" data-idx="13">
+  <span class="sec-tag">Phần 2 · Hệ sinh thái</span>
+  <h2>14 · Hệ sinh thái công nghệ — toàn bộ Big Data trên 1 VM</h2>
+  <p><span class="chip">Slide: Hệ sinh thái</span><span class="chip warn">Sửa: 19 → 20-22 service · bỏ "kibana" · 11 → 6 scrape job đang bật</span></p>
+  <div class="grid">
+    <div><span class="num">🔁 Kafka stack 7.3.0</span><span class="lbl">zookeeper · kafka (SCRAM-SHA-512) · schema-registry</span></div>
+    <div><span class="num">⚡ Spark 3.3.0</span><span class="lbl">master :8080/7077 · worker 2GB/2 cores · submit [profile]</span></div>
+    <div><span class="num">🗄 HDFS 3.2.1</span><span class="lbl">namenode :9870/9000 · datanode :9864 · 2 volumes</span></div>
+    <div><span class="num">🔎 Elastic 8.12.0</span><span class="lbl">elasticsearch (auth bật) · es-provision [profile] <em>(kibana đã gỡ)</em></span></div>
+    <div><span class="num">📈 Monitoring</span><span class="lbl">Prometheus v2.51 (6 scrape job đang bật) · Grafana 10.4 · Alertmanager · cadvisor</span></div>
+    <div><span class="num">🧠 sentiment-service</span><span class="lbl">FastAPI :8000 — PhoBERT (VN) / VADER (EN, fallback) / XLM-R ONNX là thiết kế chưa ship</span></div>
+    <div><span class="num">🚨 alerting-service</span><span class="lbl">:9101 — ngưỡng sentiment âm, webhook Slack/Discord/Telegram</span></div>
+    <div><span class="num">📊 React dashboard</span><span class="lbl">:8008 — bind 127.0.0.1 · auth bearer theo compose, fail-closed khi thiếu token</span></div>
+  </div>
+  <p><strong>Vận hành:</strong> named volumes · network bigdata_net · prod overlay: spark-worker replicas 3, restart always.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide này trình bày toàn bộ hệ sinh thái công nghệ chạy trên một máy ảo duy nhất. Tổng cộng có hai mươi service mặc định trong docker-compose gốc, thêm hai producer được giám sát là hackernews và RSS khi bật overlay boot thành hai mươi hai; ngoài ra còn năm producer Python còn lại chạy ngoài compose. Toàn bộ quản lý bằng Docker Compose với network tên bigdata_net. Bắt đầu từ ngăn trên bên trái: Kafka stack phiên bản 7.3.0 gồm zookeeper, kafka xác thực SCRAM-SHA-512 và schema-registry. Kế bên là Spark 3.3.0 với master cổng 8080 và 7077, worker 2GB RAM hai core. Ô thứ ba là HDFS 3.2.1 với namenode cổng 9870 và 9000, datanode 9864. Ô thứ tư là Elastic 8.12.0 có auth bật. Hàng dưới gồm Monitoring với Prometheus v2.51 sáu scrape job đang bật, Grafana 10.4 và Alertmanager; sentiment-service FastAPI trên cổng 8000 chạy PhoBERT cho tiếng Việt và VADER cho tiếng Anh — XLM-R ONNX là thiết kế chưa ship; alerting-service trên cổng 9101 gọi webhook Slack Discord Telegram; và React dashboard trên cổng 8008 bind localhost. Trong prod overlay spark-worker replicas ba, restart always.</p>
+  </div>
+  <div class="fix"><strong>Sửa:</strong> (1) "19 service, 17 + 2 profile" → "20 service, 18 mặc định + 2 profile · 22 khi bật overlay boot"; (2) slide đang liệt kê "kibana" — đã gỡ khỏi stack ngày 23/09, đừng nhắc; (3) "10 scrape jobs" → <strong>6</strong> (6 scrape_configs đang bật trong prometheus.yml; 4 job_name nữa — kafka/node/spark-master/zookeeper — đang comment, đừng đếm vào).</div>
+</div>
+
+<!-- ================= SLIDE 15 ================= -->
+<div class="slide" data-idx="14">
+  <span class="sec-tag">Phần 2 · Huấn luyện</span>
+  <h2>15 · Các thuật toán trong hệ thống — vai trò &amp; trạng thái</h2>
+  <p><span class="chip">Slide: Huấn luyện &amp; so sánh</span><span class="chip">⚠️ Trung thực: KHÔNG huấn luyện phân tán — pre-trained + job Spark ML single-node thủ công</span></p>
+  <table style="width:100%; border-collapse:collapse; font-size:13.5px; margin:10px 0;">
+    <tr style="background:#0d1430;"><th style="padding:8px; text-align:left; border-bottom:2px solid var(--border);">Phương pháp</th><th style="padding:8px; text-align:left;">Vai trò</th><th style="padding:8px; text-align:left;">Nguồn code</th><th style="padding:8px; text-align:left;">Trạng thái</th></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">HashingTF + IDF × LogisticRegression</td><td style="padding:8px;">Huấn luyện batch — 10.000 features</td><td style="padding:8px;"><code>ml_train_pipeline.py</code></td><td style="padding:8px;">🟡 Sẵn sàng — chạy thủ công</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">CountVectorizer + IDF · HashingTF (ngram 3)</td><td style="padding:8px;">2 vectorizer thay thế</td><td style="padding:8px;"><code>ml_train_pipeline.py</code></td><td style="padding:8px;">🟡 Sẵn sàng</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">LinearSVC · NaiveBayes (multinomial)</td><td style="padding:8px;">Mô hình dự phòng — chọn best theo val accuracy</td><td style="padding:8px;"><code>ml_train_pipeline.py</code></td><td style="padding:8px;">🟡 Sẵn sàng</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">PhoBERT (wonrax, pre-finetuned)</td><td style="padding:8px;">Speed layer — tiếng Việt</td><td style="padding:8px;"><code>nlp/model_loader.py</code></td><td style="padding:8px;">🟢 Đang phục vụ · 6/6 thủ công</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">XLM-R ONNX int8</td><td style="padding:8px;">Speed layer — tiếng Anh <em>(thiết kế)</em></td><td style="padding:8px;"><code>nlp/model_loader.py</code></td><td style="padding:8px;">🟡 Thiết kế — chưa ship, EN thực tế chạy VADER</td></tr>
+    <tr><td style="padding:8px;">VADER + vn_lexicon</td><td style="padding:8px;">Fallback khi mô hình lỗi</td><td style="padding:8px;"><code>nlp/fallback.py</code></td><td style="padding:8px;">🟢 Đang phục vụ</td></tr>
+  </table>
+  <p><strong>Đánh giá pipeline batch:</strong> accuracy split 80/20 (seed 42), nhị phân POS/NEG (bỏ NEUTRAL), ngưỡng MIN_SAMPLES = 5000; confusion matrix tính lúc chạy nhưng không persist.<br>
+  <strong>Inference thuần CPU</strong> (CPUExecutionProvider). ~500 req/s · ~10ms là <em>mục tiêu thiết kế</em> — chưa có benchmark đo con số này.</p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide này tổng hợp các thuật toán đang có trong hệ thống, kèm vai trò và trạng thái thật. Trước tiên em nói thẳng: dự án KHÔNG huấn luyện phân tán. Mô hình đang phục vụ là pre-trained, còn job Spark ML chạy single-node và thủ công. Hàng đầu bảng là HashingTF kết hợp IDF và LogisticRegression cho pipeline batch, 10 nghìn features, file ml_train_pipeline.py, trạng thái sẵn sàng nhưng chạy thủ công. Hai hàng kế là CountVectorizer với ngram ba và hai mô hình dự phòng LinearSVC cùng NaiveBayes multinomial. Phía dưới là ba mô hình đang phục vụ: PhoBERT của wonrax cho tiếng Việt, VADER cho tiếng Anh, và vn_lexicon làm fallback khi mô hình lỗi. Lưu ý XLM-R ONNX int8 là thiết kế cho tiếng Anh nhưng file chưa ship trong repo nên thực tế EN chạy VADER. Pipeline batch đánh giá trên split 80/20 seed 42, bỏ NEUTRAL, ngưỡng MIN_SAMPLES 5000. Inference thuần CPU với CPUExecutionProvider. Mục tiêu thiết kế năm trăm req/s và mười mili giây chưa có benchmark đo — em không diễn thành con số thực.</p>
+  </div>
+</div>
+
+<!-- ================= SLIDE 16 ================= -->
+<div class="slide" data-idx="15">
+  <span class="sec-tag">Phần 3 · Kết quả</span>
+  <h2>16 · Phần 03 — Giá trị thực tiễn</h2>
+  <p><span class="chip">Slide: Chuyển phần</span></p>
+  <div class="grid">
+    <div><span class="num">📊</span><span class="lbl">Dashboard thời gian thực</span></div>
+    <div><span class="num">✅</span><span class="lbl">Tổng kết &amp; Q&amp;A</span></div>
+  </div>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Chúng ta bước sang phần ba, tập trung vào kết quả thực nghiệm và giá trị thực tiễn. Đây là phần quan trọng nhất vì em sẽ chỉ ra những gì hệ thống thực sự làm được và những gì còn giới hạn. Phần này gồm ba slide: slide mười bảy trình bày dashboard thời gian thực với WebSocket hai giây và cảnh báo đột biến cảm xúc, slide mười tám tổng kết kết quả thực nghiệm đo trên dữ liệu thật, chất lượng phần mềm như coverage 83 phần trăm, 475 trên 483 test passed, cùng kiểm chứng độc lập 24 trên 25 claim đối chiếu được với repo. Nguyên tắc xuyên suốt: mọi số đo trên slide đều truy được về code hoặc tài liệu trong repo, không có con số accuracy hay F1 ảo — ngoại lệ duy nhất là 1.218 bình luận Reddit, số benchmark demo ghi ở docs/presentation.</p>
+  </div>
+  <div class="fix"><strong>Ghi chú:</strong> slide nói "20 slides" là không khớp — thực tế 18. Nếu thầy cô hỏi vì sao số slide lệch, giải thích đây là bản trình bày rút gọn.</div>
+</div>
+
+<!-- ================= SLIDE 17 ================= -->
+<div class="slide" data-idx="16">
+  <span class="sec-tag">Phần 3 · Dashboard</span>
+  <h2>17 · Dashboard — WebSocket 2 giây + cảnh báo đột biến cảm xúc</h2>
+  <p><span class="chip">Slide: Trực quan hóa</span><span class="chip warn">Sửa: bỏ "7 inactive + 2 firing" · "11 jobs" → 6 đang bật · giữ nguyên window 900s/30% (đây mới là giá trị chạy thật)</span></p>
+  <p><strong>React :8008</strong> bind 127.0.0.1, auth bearer theo compose, fail-closed khi thiếu token — không expose ra internet.</p>
+  <div class="grid">
+    <div>
+      <span class="num">📊 THIẾT KẾ</span>
+      <span class="lbl">● WS push 2s (KPI, biểu đồ, bình luận) — không cần refresh; recharts, bundle 35,4 kB<br>● Bảo mật: bind 127.0.0.1, auth bearer theo compose, fail-closed khi thiếu token<br>● Anomaly: Z-score rolling window 30 mẫu, cảnh báo |z| &gt; 2,5 (negative_spike / positive_surge)</span>
+    </div>
+    <div>
+      <span class="num">🚨 CẢNH BÁO ĐỘT BIẾN</span>
+      <span class="lbl">● alerting-service :9101 — ngưỡng 30% negative, window 900s, check 60s (docker-compose đặt cứng; container KHÔNG nạp .env)<br>● Webhook Slack / Discord / Telegram · check 60s<br>● Observability: Prometheus 6 scrape job đang bật (+4 job_name đã comment: kafka/node/spark-master/zookeeper) · Grafana provisioning ES datasource (một số panel query job đang bị tắt — kafka/spark health hiển thị rỗng)</span>
+    </div>
+  </div>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide này trình bày dashboard thời gian thực. Dashboard viết bằng React, chạy trên cổng 8008, dùng thư viện recharts và bundle entry 35,4 kilobyte sau tối ưu. Cơ chế đẩy là WebSocket hai giây cho KPI, biểu đồ và bình luận, không cần refresh trang. Về bảo mật, dashboard bind 127.0.0.1 và auth bearer theo compose, fail-closed khi thiếu token, không expose ra internet. Phát hiện đột biến dùng Z-score với rolling window ba mươi mẫu, cảnh báo khi |z| vượt 2,5, gồm negative_spike và positive_surge. Phía cảnh báo có alerting-service trên cổng 9101; ngưỡng ba mươi phần trăm sentiment âm trong cửa sổ chín trăm hai mươi giây, check mỗi sáu mươi giây — đây là ba giá trị docker-compose đặt cứng cho service, KHÔNG phải giá trị trong .env, vì service không có env_file nên .env không bao giờ tới container. Webhook gửi sang Slack Discord Telegram. Observability có Prometheus sáu scrape job đang bật, Grafana provisioning, chín alert rules. Bên phải là placeholder cho ảnh chụp dashboard thật, sẽ thêm sau khi demo ba thread Reddit về bất động sản.</p>
+  </div>
+  <div class="fix"><strong>Giữ nguyên:</strong> slide ghi "ALERT_WINDOW=900, NEG_THRESHOLD_PCT=30, check 60s" và đây là con số ĐÚNG — docker-compose.yml đặt cứng 3 biến này cho alerting-service, và service không có <code>env_file</code> nên <code>.env</code> (120/25/30) không bao giờ tới container. Đừng sửa slide theo .env. "9 alert rules (7 inactive + 2 firing)" — chỉ nên nói "9 alert rules", không nói trạng thái runtime.</div>
+</div>
+
+<!-- ================= SLIDE 18 ================= -->
+<div class="slide" data-idx="17">
+  <span class="sec-tag">Phần 3 · Tổng kết</span>
+  <h2>18 · Tổng kết — kết quả, giới hạn trung thực, lộ trình</h2>
+  <p><span class="chip">Slide: Tổng kết</span><span class="chip">Nguyên tắc: mọi số truy được về code/tài liệu</span></p>
+  <div class="grid">
+    <div>
+      <span class="num">✅ ĐÃ HOÀN THÀNH</span>
+      <span class="lbl">● Pipeline Big Data hoàn chỉnh trên 1 VM — 7 nguồn → Kafka → Spark Streaming → NLP → ES + dashboard thời gian thực</span>
+    </div>
+    <div>
+      <span class="num">⚠️ GIỚI HẠN — NÊU THẲNG</span>
+      <span class="lbl">● Huấn luyện chưa phân tán — job Spark ML single-node, chạy thủ công<br>● Fine-tune mô hình VN chờ GPU/Colab — script sẵn sàng, chưa từng chạy<br>● HDFS/ES verified statically — pass gần nhất chưa boot đủ full stack<br>● Throughput lớn là mục tiêu thiết kế — ~10K msg/s · ~500 req/s chưa đo được</span>
+    </div>
+  </div>
+  <p><strong>Cảm ơn đã lắng nghe.</strong></p>
+  <div class="notes">
+    <div class="n-title">🎤 Speaker script</div>
+    <p>Slide cuối cùng tổng kết dự án một cách trung thực. Bên trái là phần đã hoàn thành: pipeline Big Data hoàn chỉnh trên một máy ảo từ bảy nguồn qua Kafka, Spark Streaming, NLP tới Elasticsearch và dashboard thời gian thực; chất lượng có 483 tests với 475 passed, coverage 83 phần trăm, integration 15 trên 15, security regression 44 trên 44, P0 về không; kiểm chứng độc lập 24 trên 25 claim. Bên phải là giới hạn nêu thẳng: huấn luyện chưa phân tán, job Spark ML chạy single-node và thủ công; fine-tune mô hình Việt Nam chờ GPU Colab, script sẵn sàng nhưng chưa từng chạy; HDFS và ES verified statically, pass gần nhất chưa boot đủ full stack; throughput lớn chỉ là mục tiêu thiết kế — mười nghìn msg/s và năm trăm req/s chưa đo được. Verdict: hệ thống đủ tốt để gọi là hệ thống — chạy thật, đo thật, biết rõ giới hạn. Lộ trình mở trong repo: fine-tune XLM-R trên Colab, benchmark throughput thực, boot full stack. Em xin cảm ơn thầy cô đã lắng nghe và sẵn sàng trả lời câu hỏi.</p>
+  </div>
+</div>
+
+<!-- ================= PHỤ LỤC ================= -->
+<div class="slide" data-idx="18">
+  <span class="sec-tag">Phụ lục</span>
+  <h2>Phụ lục · Bảng khác biệt Slide vs Repo (để phòng vấn)</h2>
+  <table style="width:100%; border-collapse:collapse; font-size:13px; margin:10px 0;">
+    <tr style="background:#0d1430;"><th style="padding:8px; text-align:left; border-bottom:2px solid var(--border);">Chỗ slide ghi</th><th style="padding:8px; text-align:left;">Repo thật</th><th style="padding:8px; text-align:left;">Cách xử lý</th></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"04 CHAPTERS · 20 SLIDES", "gồm bốn phần 20 slide"</td><td style="padding:8px;">18 slides thực</td><td style="padding:8px;">Nói "18 slide"</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"19 service / 17 mặc định + 2 profile"</td><td style="padding:8px;">20 mặc định + overlay boot thêm hn-producer, rss-producer = 22</td><td style="padding:8px;">Nói "20 base · 22 khi bật overlay boot"</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">Elastic "· kibana"</td><td style="padding:8px;">Kibana gỡ 23/09/2026</td><td style="padding:8px;">Không nhắc kibana</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"NLP batch (mapInPandas)"</td><td style="padding:8px;"><code>mapPartitions</code> + schema tĩnh</td><td style="padding:8px;">Nói "mapPartitions"</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"Prometheus 10 scrape jobs"</td><td style="padding:8px;">6 scrape_configs bật; 4 job_name đã comment</td><td style="padding:8px;">Nói "6 scrape job đang bật"</td></tr><tr><td style="padding:8px; border-bottom:1px solid var(--border);">"33,5 kB", "~130 từ stopword", "18 emoji", "lọc token &lt; 2 ký tự", "7 named volumes", "bigdata_network", "auth bearer mặc định bật"</td><td style="padding:8px;">35,4 kB · 181 từ Spark (không có http/com/reddit) · 19 emoji · Spark Tokenizer không có minLength · 9 volume · network thật <code>bigdata_net</code> · auth theo compose, fail-closed khi thiếu token</td><td style="padding:8px;">Đã sửa trong file .pptx ngày 26/09</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"ALERT_WINDOW=900, NEG_THRESHOLD_PCT=30, check 60s"</td><td style="padding:8px;">Khớp — compose đặt cứng 900/30/60, không có <code>env_file</code></td><td style="padding:8px;">Giữ nguyên slide</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"9 alert rules (7 inactive + 2 firing)"</td><td style="padding:8px;">9 rules; trạng thái runtime không cố định</td><td style="padding:8px;">Chỉ nói "9 alert rules"</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"ES :9200"</td><td style="padding:8px;">base 9200 / boot remap 9201</td><td style="padding:8px;">Nói chuẩn theo stack đang chạy</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"Spark 3.3", topic "social-media-topic", "3 partitions", "168h"</td><td style="padding:8px;">Khớp 100%</td><td style="padding:8px;">✅ Giữ nguyên</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"19 emoji" (bản pptx cũ)</td><td style="padding:8px;"><code>EMOJI_MAP</code> 19 key — preprocess.py:17-22</td><td style="padding:8px;">Nói "19 emoji"</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"Kiểm chứng 6/6"</td><td style="padding:8px;">6/6 (STATUS.md:86) nhưng models/README.md ghi 7/7 — tự mâu thuẫn</td><td style="padding:8px;">Đọc theo con số hội đồng hỏi, đừng nói "100%"</td></tr>
+    <tr><td style="padding:8px; border-bottom:1px solid var(--border);">"EN → XLM-R ONNX int8 đang phục vụ"</td><td style="padding:8px;"><code>xlmr-int8.onnx</code> chưa ship — EN thực tế chạy VADER (fallback.py)</td><td style="padding:8px;">Nói "EN chạy VADER; XLM-R int8 là thiết kế chưa ship"</td></tr>
+  </table>
+  <p><strong>Điểm mạnh nên nhấn khi Q&amp;A:</strong> SSRF guard fail-closed 2 lớp (allowlist + DNS-rebinding re-check) · auth 3 tầng (bearer + bootstrap + subprotocol constant-time) · DLQ + checkpoint HDFS + sink idempotent = at-least-once · mọi số liệu traceable về docs/STATUS.md (ngoại lệ duy nhất: 1.218 bình luận Reddit là số benchmark demo ở docs/presentation).</p>
+  <div class="notes">
+    <div class="n-title">🎤 Phòng vấn</div>
+    <p>Nếu thầy cô bắt con số: mọi chênh lệch ở trên đều do số liệu được cập nhật sau khi làm slide — nói thẳng "bản slide này được cập nhật theo repo hiện tại". Ngoại lệ duy nhất cần nói trước: 1.218 bình luận Reddit là số benchmark demo (docs/presentation), không nằm trong STATUS.md. Đừng bao giờ khẳng định con số không có trong repo.</p>
+  </div>
+</div>
+
+</div>
+
+<div class="controls">
+  <button id="prevBtn" onclick="go(-1)" disabled>← Trước</button>
+  <span class="pos" id="posLabel2">1 / 18</span>
+  <button id="nextBtn" onclick="go(1)">Sau →</button>
+</div>
+
+<script>
+  const slides = Array.from(document.querySelectorAll('.slide'));
+  const toc = document.getElementById('toc');
+  let cur = 0;
+
+  slides.forEach((s, i) => {
+    const b = document.createElement('button');
+    b.textContent = (i + 1) + (i === 18 ? ' · Phụ lục' : '');
+    b.dataset.i = i;
+    b.onclick = () => show(i);
+    toc.appendChild(b);
+  });
+  const tocBtns = Array.from(toc.querySelectorAll('button'));
+
+  function show(i) {
+    cur = Math.max(0, Math.min(slides.length - 1, i));
+    slides.forEach((s, k) => s.classList.toggle('active', k === cur));
+    tocBtns.forEach((b, k) => b.classList.toggle('active', k === cur));
+    document.getElementById('posLabel').textContent = (cur + 1) + ' / ' + slides.length;
+    document.getElementById('posLabel2').textContent = (cur + 1) + ' / ' + slides.length;
+    document.getElementById('prog').style.width = ((cur + 1) / slides.length * 100) + '%';
+    document.getElementById('prevBtn').disabled = cur === 0;
+    document.getElementById('nextBtn').disabled = cur === slides.length - 1;
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function go(d) { show(cur + d); }
+  document.addEventListener('keydown', e => {
+    if (e.key === 'ArrowRight' || e.key === 'PageDown' || e.key === ' ') { e.preventDefault(); show(cur + 1); }
+    if (e.key === 'ArrowLeft' || e.key === 'PageUp') { e.preventDefault(); show(cur - 1); }
+    if (e.key === 'Home') show(0);
+    if (e.key === 'End') show(slides.length - 1);
+  });
+
+  show(0);
+</script>
+</body>
+</html>

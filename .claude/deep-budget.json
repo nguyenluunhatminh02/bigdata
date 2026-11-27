@@ -1,6 +1,6 @@
 {
   "targetTokens": 10000000000,
-  "usedReal": 16480000,
+  "usedReal": 4563040,
   "usedGuess": 0,
   "completed": false,
   "phases": {
@@ -59,6 +59,30 @@
       "review": "13 adversary findings (3 skeptics) -> 13 per-finding verdicts: 9 REAL / 4 REFUTED. REFUTED are verification artifacts: 2 cited pre-correction fabricated SHAs not in repo/history, trufflehog 'resolution change' is the pin's purpose, esc-in-attribute misread the quote context. REAL & FIXED: anomaly.type className sink (esc() applied); fetch-depth: 0 on 4 checkouts (verifier read pre-fix snapshot); pins uncommitted (this commit). REAL & CONFIRMED: all-pins-commits, no other unescaped renderers, esc() order/encoding correctness, stored-XSS path closed. REAL & DOCUMENTED: GITLEAKS_LICENSE org-only hard-fail (personal account — n/a), post-pin upstream major-tag drift inherent. Completeness-critic stage started but returned no result (workflow task cleaned up) — noted, not claimed. Background security review (2 MEDIUM, query-token in auth.ts + realtime_server.py /api/token): ACKNOWLEDGED not-applicable-to-this-deployment — VITE_DASHBOARD_TOKEN unset repo-wide (no .env/compose/ci value), so the ?token= branch is dead by construction; the real DASHBOARD_TOKEN never ships in the bundle by design; added a code comment in auth.ts warning future deployers away from the query transport. Not dismissed, documented.",
       "notVerified": "workflows not executed (no gh auth in this env) — pins target current tag commits and may drift; GITLEAKS_LICENSE unset (personal account — not required); no live browser render of escaped comments",
       "commit": "3cceb78 ci(security): SHA-pin all GitHub Actions, gitleaks on docker jobs, escape legacy dashboard XSS"
+    },
+    "phase51_citation_audit": {
+      "status": "done",
+      "completedAt": "2026-09-26",
+      "scope": "Muc 'Tai lieu tham khao' cua docs/report/*.docx (12 refs)",
+      "workflow": "verify-citations: 20 agents find->refute, 1,117,475 subagent-tokens, 541 tool-uses, 42m; 18/20 done (2x HTTP 429 verified by hand)",
+      "result": "5 verified / 4 fabricated / 3 partly-wrong",
+      "fabricated": [
+        "ref1 'Nguyen Van A' -> Shapira/Palino/Sivaram/Petty; OL raw edition OL33934863M = 4 authors, Narkhede is ed.1(2017) only",
+        "ref3 'Introducing a Bigger, Faster BERT'/'Lvecchiox' -> arXiv:1909.11942 is ALBERT (Lan, Chen, Goodman, Gimpel, Sharma, Soricut)",
+        "ref4 'Nguyen Thi Lan Huong' + arXiv:2009.15865 -> ID 404; real = PhoBERT arXiv:2003.00744 / DOI 10.18653/v1/2020.findings-emnlp.92",
+        "ref7 'VietAI / Lang Tri' arXiv:2010.00702 -> that ID is 'Learned Dual-View Reflection Removal' (Niklaus et al.)"
+      ],
+      "corrected": [
+        "ref2 Spark: title is literally 'Apache Spark', CACM 59(11) 56-65 2016, 14 authors, 2nd = Xin R.S. (not Chowdhury S.) -- Crossref 10.1145/2934664 + OpenAlex + S2 agree",
+        "ref5 VADER: added 'Text', pages 81-90 -> 216-225",
+        "ref9 RFC 7231: 'Resnick M.' -> Reschke J.",
+        "ref10 gitleaks: year 2020 -> 2018 (repo created_at 2018-01-27); owner = org 'gitleaks'",
+        "ref11 Kafka: /33/documentation/ is a redirect stub -> real version-pinned /33/getting-started/introduction/"
+      ],
+      "extra_finding_beyond_bibliography": "fastText lid.176 is NOT deployed: requirements.txt:17 commented out, Dockerfile.sentiment does not install it, nlp/models/ has no lid.176.bin, no download step. Report claimed it 3x -> rewritten as 'heuristic (fastText optional)'. Also arXiv:1612.03651 does not exist (0 entries, control 1909.11942=1) -> replaced with arXiv:1607.01759 'Bag of Tricks for Efficient Text Classification'.",
+      "discipline": "Dropped unverified claims rather than guessing: ALBERT 'ICLR 2020' (abs page + arXiv API + OpenAlex all show no venue; OpenReview 404/403; ICLR virtual 0 hits) removed; ref2 page range removed until the real CACM record was located.",
+      "verification": "ZIP testzip OK; 20/20 XML well-formed (defusedxml); 193 body paragraphs + 24 tables; 19/19 new strings present, 12/12 fabricated strings absent; 4 members + MSSV + advisor intact; TRUONG placeholder kept; image2 re-rendered 74897->76899 B, other 3 byte-identical",
+      "open": "user review 611KB DOCX; Word Ctrl+A F9 for TOC; commit decision for docs/report/; ARCHITECTURE.md:181 still says 'fastText lid.176' as if active"
     }
   },
   "phase6_docs_sync": {
@@ -97,6 +121,7 @@
     "verdict": "NOT production-ready. [verified] suite+compose+dataset+SCRAM-live; [unverified] helm/frontend/SCRAM-today/18-service; [blocked] live ES/Spark/HDFS, ONNX export"
   },
   "completedTasks": [
+    "Phase 49: deploy analyzer (deterministic total smoke 200) + commit ORT thread-pin 000911f + EN VADER-fallback documented — suite 556 collected",
     "Phase 48: analyzer pre-write total snapshot (_append_docs) + EN label-order live verify + disposed stale frontend RSS item — suite 548 pass / 8 skip, analyze_server 79% cov",
     "Phase 4: integration tests — live dashboard WS+REST -> demo fake-ES over real sockets (13 tests); 4 real bugs fixed (3 production + 1 test-infra websockets stub pollution); full suite 338 pass / 8 skip",
     "Phase 7: final verification (322 pass, 48%, build clean, YAML clean) + 6 honest conventional commits; tracked tree clean",
@@ -107,8 +132,8 @@
   ],
   "sessionId": "unknown",
   "startedAt": "now",
-  "lastUpdated": "2026-09-24",
-  "lastTranscriptPath": "/home/kronosss2002/.claude/projects/-home-kronosss2002-bigdata/3c331370-45c2-4f13-a8a8-1088da5167bc.jsonl",
+  "lastUpdated": "now",
+  "lastTranscriptPath": "/home/kronosss2002/.claude/projects/-home-kronosss2002-bigdata/1a8cc4e4-c577-4aba-86bf-7dce9a20cb18.jsonl",
   "checkpointsSeen": [
     9000000,
     97000000,
@@ -229,7 +254,16 @@
     68000000,
     70000000,
     72000000,
-    16000000
+    16000000,
+    52000000,
+    910000000,
+    912000000,
+    914000000,
+    915000000,
+    918000000,
+    107000000,
+    165000000,
+    193000000
   ],
   "phase3_helm": {
     "status": "done",
@@ -286,5 +320,160 @@
     "suite": "548 passed / 8 skipped (was 545); analyze_server.py coverage 79%; no new ruff CI-gate findings (3 pre-existing identical on HEAD).",
     "commit": "fix(analyzer): snapshot ES total before analyze write (Phase 48)",
     "open": "Phase 49: deploy analyzer (rebuild+recreate) + prod smoke of deterministic total; split/commit ORT thread-pin perf pair; decide xlmr-int8.onnx bake-in vs documented VADER fallback."
+  },
+  "phase49": {
+    "status": "done",
+    "date": "2026-09-24",
+    "summary": "Phase 49 deployed + committed: analyzer rebuilt/recreated (was PRE-Phase-48) — smoke POST /api/analyze via Caddy 200 in 0.38s with deterministic total=586 (pre-write snapshot). Perf pair resolved: 600s timeout already in d00c9d0; ORT thread-pin committed 000911f (25.8s→0.6s/pass, already live in image). EN path: VADER-fallback + heuristic = documented intended (nlp/models/README.md); xlmr-int8 bake-in deferred (135MB+). Suite at HEAD: 556 collected (unchanged).",
+    "verify": "pytest --collect-only 556; analyzer healthy; smoke total deterministic",
+    "commit": "000911f perf(nlp): pin ONNX Runtime thread count to container CPU quota",
+    "open": "Phase 50: report (docs/report) numbers NOW stale vs 556 — pending user decision on DocX fix list (test table per-file, SASL_SSL row, 'hai thành viên', '483 thu', TOC updateFields, dư luận, SON TUNG, metadata)."
+  },
+  "phase": 56,
+  "status": "DONE",
+  "result": "Báo cáo đồ án DOCX: audit số liệu (Phase 50) + audit toàn bộ danh mục trích dẫn (Phase 51). 4 trích dẫn bịa bị xoá, 6 mục sai một phần được sửa, 3 lỗi ngoài danh mục được sửa (fastText không hề được triển khai, arXiv ID do tôi tự bịa, số stopword 183->181), và giới hạn input được viết lại chính xác theo từng thành phần. Mọi ref còn lại đều dựa trên nguồn sơ cấp. 611,609 bytes; ZIP + 20/20 XML OK; 30,453 ký tự / 5,338 từ.",
+  "open": "Phase 54: user reviews the 611 KB DOCX; open in Word and press Ctrl+A then F9 to populate the TOC and the figure/table lists; decide whether to commit docs/report/ (untracked, 611 KB binary).",
+  "phase51_citation_audit": {
+    "status": "done",
+    "completedAt": "2026-09-26",
+    "summary": "Bibliography audit: 12 refs were all self-added earlier this session with zero verification. Two adversarial workflows (find->refute) found 4 fully fabricated refs, 6 partly-wrong, and 2 errors outside the bibliography. Every surviving ref is now backed by a primary source (Crossref / ACL Anthology / arXiv / RFC Editor / Open Library raw edition JSON / GitHub API / OpenAlex).",
+    "workflows": [
+      {
+        "runId": "wf_a2ec2b1c",
+        "name": "verify-citations",
+        "agents": 20,
+        "tokens": 1117475,
+        "toolUses": 541,
+        "outcome": "18/20 done (2 x 429, hand-verified) -> 5 verified / 4 wrong / 3 partly-wrong"
+      },
+      {
+        "runId": "wf_b5f670f1-ed4",
+        "name": "verify-corrected-refs",
+        "agents": 19,
+        "outcome": "adversarial pass over the 12 CORRECTED refs; 9 first-pass agents died on 429, resumed"
+      }
+    ],
+    "fabricated_removed": [
+      "[1] 'Nguyễn Văn A. (2021). Kafka...' - real book; Open Library raw edition OL33934863M (ISBN 9781492043089) lists exactly 4 author keys (Shapira/Palino/Sivaram/Petty). Narkhede OL7495903A is 1st edition (2017) only.",
+      "[3] 'Introducing a Bigger, Faster BERT' / 'Lvecchiox' - arXiv:1909.11942 is actually ALBERT (Lan Z., Chen M., Goodman S., Gimpel K., Sharma P., Soricut R.)",
+      "[4] 'Nguyễn Thị Lan Hương' / arXiv:2009.15865 - DOI 404 'Article not found'; real paper is PhoBERT, arXiv:2003.00744, Findings EMNLP 2020, DOI 10.18653/v1/2020.findings-emnlp.92",
+      "[7] 'VietAI / Lăng Trí' / arXiv:2010.00702 - that ID resolves to 'Learned Dual-View Reflection Removal' (Niklaus et al., computer vision)"
+    ],
+    "partly_wrong_corrected": [
+      "[2] Spark - I had written 'Apache Spark: A Unified Engine for Large-Scale Data Engineering, CACM 63(12), 2020'. Crossref 10.1145/2934664 + OpenAlex agree: title is literally 'Apache Spark', CACM 59(11), 56-65, 2016, 14 authors, 2nd author Reynold S. Xin. Title/journal/pages/year all wrong.",
+      "[5] VADER - missing 'Text' in title; pages 81-90 -> 216-225; AND second author fabricated middle initial 'Gilbert E. E.' -> 'Gilbert E.' (see vader_initials_finding).",
+      "[9] RFC 7231 - 'Resnick M.' fabricated -> Reschke J. (RFC header: 'R. Fielding (Ed.), J. Reschke (Ed.)').",
+      "[10] gitleaks - year 2020 wrong, repo created_at is 2018-01-27; owner is the organization 'gitleaks', not a person.",
+      "[11] Kafka docs - kafka.apache.org/33/documentation/ is a redirect stub ('Documentation Redirect' / 'Redirecting...'), not documentation. Replaced with version-pinned /33/getting-started/introduction/ (HTTP 200)."
+    ],
+    "vader_initials_finding": {
+      "status": "FIXED",
+      "defect": "Report cited 'Hutto C. J. và Gilbert E. E. (2014)'. The double initial E. E. is fabricated.",
+      "decisive_primary_source": "Camera-ready PDF committed by the corresponding author in 2014: github.com/cjhutto/vaderSentiment -> additional_resources/hutto_ICWSM_2014.tar.gz -> hutto_ICWSM_2014/vader_icwsm2014_final.pdf. pdftotext page 1 byline reads verbatim 'C.J. Hutto' / 'Eric Gilbert' - no middle initial.",
+      "provenance_of_the_error": "The authors' own README.rst 'Citation Information' section recommends 'Hutto, C.J. & Gilbert, E.E. (2014)'. The E.E. is a typo in their self-published preferred-citation string that propagated into thousands of downstream references; Crossref's family:'Tuan Nguyen'-style quirk is absent here and every registry renders 'Eric Gilbert'.",
+      "decision": "The paper's own byline outranks metadata about the paper, so the bibliography now reads 'Gilbert E.'.",
+      "verified_by": "both the adversarial workflow agent AND an independent local re-check (archive downloaded, tar extracted, pdftotext run on page 1)"
+    },
+    "extra_finding_beyond_bibliography": {
+      "fasttext_not_deployed": "Report claimed fastText 'lid.176' was in use in 3 places. It is NOT deployed: nlp/requirements.txt:17 has it commented (# fasttext>=0.9,<1), docker/Dockerfile.sentiment does not install it, nlp/models/ has no lid.176.bin, there is no download step (grep dl.fbaipublicfiles empty), and nlp/language_router.py:40 logs 'not found - using heuristic'. Real runtime path is the Vietnamese-diacritic heuristic. All 3 claims rewritten to 'heuristic (fastText optional)'.",
+      "fabricated_arxiv_id_introduced_during_the_fix": "arXiv:1612.03651 does not exist (API returns 0 entries 3/3; control 1909.11942 returns 1 entry, proving the API works). I had invented it while replacing ref[7]. Correct id is arXiv:1607.01759 = 'Bag of Tricks for Efficient Text Classification' (Joulin, Grave, Bojanowski, Mikolov - exactly 4 authors; I had wrongly added Douze + Jégou).",
+      "stopword_count": "Report said 'StopWordsRemover 183 từ'. Extracted org/apache/spark/ml/feature/stopwords/english.txt from spark-mllib_2.12-3.4.1.jar and counted directly: 181. Local pyspark could not confirm (StopWordsRemover._get_stop_words removed; getStopWords() needs an instance; SparkSession start fails on a too-new JVM with java.nio.DirectByteBuffer.<init>(long,int)). Report now reads 181.",
+      "input_caps": "Report conflated four different limits into one sentence. Now each cap is named with its owning component: NLP service 4096 chars/text + 1000 items on /batch_predict; dashboard /api/comments limit 1..500; analyzer _BODY_CAP=4000 chars and max_comments<=1000."
+    },
+    "drop_rather_than_guess": [
+      "ALBERT 'ICLR 2020' - the ONLY source claiming it was Semantic Scholar (not reproducible after 429). arXiv abs page has no journal_ref/comments, arXiv API shows none, OpenAlex primary_location is 'arXiv (Cornell University)', OpenReview v1 404 / v2 403, ICLR virtual 2020 page 0 hits, authors' README 0 mentions. Claim REMOVED, entry now says 'arXiv preprint' only.",
+      "[2] page range '58-65' (earlier draft) - Crossref had no record under the old title, doi.org/10.1145/3380627.3383962 -> 404, OpenAlex 0, DBLP reset, Semantic Scholar 429. Range DROPPED rather than guessed; later recovered as 56-65 once the correct CACM record was located."
+    ],
+    "verified_and_left_unchanged": [
+      "compose service counts 20 dev / 22 boot",
+      "pytest 556 collected, tests/test_security.py 46",
+      "crawl limiter _CRAWL_BUDGET=3, _CRAWL_WINDOW_S=10.0, _crawl_slots[0] = now + 60.0",
+      "docs/STATUS.md:120 '45.8% POS / 9.3% NEG / 45.0% NEU, 76% Vietnamese'",
+      "YouTube 2000 comments; dataset 20,822 raw -> 6,186 balanced"
+    ],
+    "final_verification": {
+      "docx_bytes": 611609,
+      "testzip": "OK",
+      "xml_parts_wellformed": "20/20 (defusedxml)",
+      "images": 5,
+      "text": "30,453 chars / 5,338 words",
+      "content_checks": "10/10 pass (181 stopwords; no '183 từ'; cap precision; heuristic language routing; no ICLR; Spark 59(11) not 63(12); no 1612.03651; 'Gilbert E. (2014)' and no 'Gilbert E. E.'; no Narkhede but Petty K. present; 12 refs intact)"
+    },
+    "open": [
+      "user reviews the 611 KB DOCX",
+      "open in Word and press Ctrl+A then F9 to populate the TOC and the figure/table lists (they are declared statically; the TOC is a real field)",
+      "decide whether to commit docs/report/ (untracked, contains a 611 KB binary)",
+      "optional consistency fix: ARCHITECTURE.md:181 still says fastText 'lid.176' as if in use; nlp/models/README.md already records the reality"
+    ]
+  },
+  "phase53_refute_adjudication": {
+    "status": "done",
+    "completedAt": "2026-09-26",
+    "ref5_disagreement": {
+      "verdict": "adjudicated in favour of the fix already applied: 'Gilbert E.' (not 'Gilbert E. E.')",
+      "agent1_said": "WRONG - the camera-ready PDF byline ('C.J. Hutto / Eric Gilbert') outranks all metadata; README's E.E. is the authors' own typo",
+      "agent2_said": "CORRECT - the PDF has no middle initial, but the authors' README is authoritative for how they wish to be cited and nothing contradicts E.E.",
+      "both_right_about_facts": "Both read the same PDF. The dispute is over the premise, not the evidence.",
+      "neither_reached_the_decisive_source": "Both confined themselves to registries + README. Neither queried the publisher's deposited record.",
+      "adjudication_source": "Crossref content negotiation on the paper's own DOI, i.e. AAAI's deposited metadata: Accept 'text/x-bibliography; style=apa' -> 'Hutto, C., & Gilbert, E. (2014)'; Accept 'application/x-bibtex' -> 'author={Hutto, C. and Gilbert, Eric}'. Both transforms render a single initial E.",
+      "principle": "'How do the authors want to be cited' and 'what is printed on the paper' are two different questions. When they conflict, the publisher's deposited metadata adjudicates - not aggregators, not the authors' self-recommended citation."
+    },
+    "refs_never_covered_by_any_agent": {
+      "1": "Kafka 2nd ed - Open Library raw edition OL33934863M: title 'Kafka', subtitle 'The Definitive Guide', O'Reilly 2021, 425 pages, ISBN 9781492043089, exactly 4 author keys -> Gwen Shapira, Todd Palino, Rajini Sivaram, Krit Petty. Work OL19543498W lists 5 editions: 2017 (First Edition, ISBN 9781491936160) + three 2021 printings. Narkhede absent from the 2021 edition.",
+      "7": "fastText - export.arxiv.org API returned 406 but the abs page returned HTTP 200 (40179 bytes): exactly 4 authors Joulin/Grave/Bojanowski/Mikolov; Journal ref = None, so describing it as an arXiv preprint is exact and no venue/DOI may be claimed.",
+      "11": "Kafka docs - https://kafka.apache.org/33/getting-started/introduction/ returns HTTP 200, '<title>Introduction | Apache Kafka</title>', 68421 bytes, confirmed not a redirect stub.",
+      "12": "Internal docs - all four files exist but under docs/, not the repo root. Citation corrected to 'docs/ARCHITECTURE.md, docs/STATUS.md, docs/SECURITY-CONTRACT.md, docs/VERIFY-REPORT.md' so a reader can actually locate them (previously listed as bare filenames).",
+      "note": "refs 1, 7, 11, 12 produced zero agent results (429 or never scheduled). Verified directly against primary sources instead of trusting a gap."
+    },
+    "final_verification": {
+      "docx_bytes": 611610,
+      "testzip": "OK",
+      "xml_parts_wellformed": "20/20 (defusedxml)",
+      "images": 5,
+      "text": "30,473 chars / 5,338 words",
+      "content_checks": "10/10 pass"
+    },
+    "gotcha": "zipfile.ZipFile(<path>) raised FileNotFoundError on the Vietnamese filename even though os.listdir saw the file and open(p,'rb') read it fine (PK\\x03\\x04). Shell-layer name mangling, not a corrupt file. Workaround: resolve the name via os.listdir and pass it into Python."
+  },
+  "phase54_deck_reconciliation": {
+    "status": "done",
+    "completedAt": "2026-09-26",
+    "gap": "Never opened the source PPTX in any prior session; report was fixed without cross-checking the deck.",
+    "deck": "docs/presentation/thuyet-trinh-big-data (1).pptx - 2,326,502 bytes, 18 slides, 10.00x5.62in, 4 parts",
+    "team_advisor_match": "100% - GVHD Ths Nguyen Ho Duy Tri; 23730190/23730221/23730224/22730088 all match the report",
+    "deck_errors_confirmed": [
+      "D21 slide12: StopWordsRemover \"~130 tu (ke ca http/com/reddit)\" - WRONG TWICE: Spark list is 181 entries and contains no http/com/reddit",
+      "D10/D23 slides 8+14: \"19 service\" - actually 20 (dev) / 22 (boot overlay)",
+      "D17/D24 slides 10+14: \"7 named volumes\" - actually 9",
+      "D30 slide17: bundle 33,5 kB - actual entry index-DHBJ60y5.js is 35,4 kB (recharts split into charts-Csx7zYn4.js at 539,7 kB)"
+    ],
+    "key_insight": "Slide 12 conflates TWO distinct stopword lists: Spark StopWordsRemover (spark_processor.py:473) = 181 words, no http/com/reddit; FastAPI-side nlp/preprocess.py STOPWORDS = 158 words, DOES include http/com/reddit. The deck took the membership from one and a count fitting neither.",
+    "deck_correct": [
+      "18 emoji in EMOJI_MAP (counted exactly 18 keys)",
+      "dashboard binds 127.0.0.1:8008",
+      "clean_text preserves Vietnamese diacritics (normalize_diacritics is a separate LRU-key function)"
+    ],
+    "deck_also_wrong": "slide 12 claims Tokenizer filters tokens <2 chars - no minLength in the Spark path; that filter only exists in nlp/preprocess.py",
+    "workflow": "wf_d8929545-541, 34 agents: 1 independent re-extraction of the deck + 33 per-claim verifiers + 1 synthesizer"
+  },
+  "phase55_deck_reconciliation": {
+    "status": "in_progress",
+    "designArtifact": "docs/ARCHITECTURE-DESIGN.md",
+    "report": "docs/report/Bao-cao-do-an-Phan-tish-cam-xuc-thoi-gian-thuc.docx (611730 bytes, 10/10 checks)",
+    "fixesApplied": [
+      "report bundle 33,5 -> 35,4 kB (+ charts chunk 539,7 kB) — do truc tiep file build",
+      "report alerting: them caveat compose override 900/60/30",
+      "docs/ARCHITECTURE.md:181 fastText claim -> heuristic (model vang, fasttext chua cai)"
+    ],
+    "deckErrorsFound": [
+      "19 service -> 20 (dev) / 22 (boot)",
+      "7 named volume -> 9",
+      "~130 stopword incl http/com/reddit -> Spark 181 (khong co 3 tu do); 183 la bo rieng preprocess",
+      "Spark Tokenizer minLength 2 -> khong co; thuoc preprocess.tokenize",
+      "18 emoji -> 19",
+      "CountVectorizer 10000 features -> chi HashingTF",
+      "bundle 33,5 -> 35,4 kB"
+    ],
+    "lesson": "parallel agent fan-out triggers 429; serial is reliable"
   }
 }

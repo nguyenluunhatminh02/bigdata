@@ -178,7 +178,7 @@ Single Python server that serves both HTTP (REST + static files) and WebSocket o
 **Files**: `nlp/preprocess.py`, `nlp/language_router.py`, `nlp/fallback.py`, `nlp/model_loader.py`, `nlp/sentiment_service.py`
 
 - **Primary model**: ONNX-exported XLM-RoBERTa fine-tune (`nlp/models/xlmr-int8.onnx`) — **loaded only if the file exists** (it does not ship in the repo; `scripts/export_vn_onnx.py` exports it). Without it, the service runs the transformers pipeline (PhoBERT-VN for Vietnamese, XLM-R/VADER for English) + underthesea/VADER fallbacks — VN fallback is underthesea (never VN→VADER silently).
-- **Language routing**: fastText `lid.176` with a Vietnamese-diacritic heuristic fallback → sets `language` (vn/en/other) on every doc.
+- **Language routing**: Vietnamese-diacritic heuristic (always available, offline) with an optional fastText `lid.176` path — the `fasttext` package is not installed in the image and `nlp/models/lid.176.bin` does not ship, so the heuristic is what actually runs today → sets `language` (vn/en/other) on every doc.
 - **Fallback chain**: if the model is unavailable, English → VADER, Vietnamese → underthesea (never VN→VADER silently).
 - **Shared cleaner**: `nlp/preprocess.py` is the canonical Unicode-safe cleaner used by BOTH Spark streaming and the FastAPI service, so scores are path-stable (keeps VN diacritics).
 - **Spark integration**: `src/processing/nlp_client.py` calls the service from `mapInPandas` (batched, pooled HTTP, LRU cache, circuit breaker). Fine-tune/export scripts in `nlp/finetune/` + `scripts/export_onnx.py`.

@@ -389,7 +389,7 @@
         <div class="arch-row">
           <div class="band-label">Ingestion</div>
           <div class="arch-band">
-            <div class="a-item"><div class="at">7 Producers</div><div class="ad">Simulator · Reddit · YouTube · NewsAPI · HN · RSS · Data Bot</div></div>
+            <div class="a-item"><div class="at">7 Producers</div><div class="ad">Simulator · Reddit · YouTube · NewsAPI · Data Bot (script) + HN · RSS (container supervised)</div></div>
             <div class="a-item brand"><div class="at">Kafka Broker</div><div class="ad">SCRAM-SHA-512 · topic <code>social-media-topic</code> · DLQ</div></div>
           </div>
         </div>
@@ -598,7 +598,7 @@ retention 168h cố định — không hạ xuống 24h</code>
           <h3 class="block-title">React dashboard :8008</h3>
           <ul class="plain">
             <li><span class="bullet">▪</span><span><b>Chart-first:</b> <span class="desc">KPI hero + trend/distribution/score/source charts + anomaly ticker + live comment wall</span></span></li>
-            <li><span class="bullet">▪</span><span><b>Hiệu năng bundle:</b> <span class="desc">entry chunk 586 kB → <b>33,5 kB</b> nhờ manualChunks recharts; <code>tsc -b</code> 0 lỗi, vite build sạch</span></span></li>
+            <li><span class="bullet">▪</span><span><b>Hiệu năng bundle:</b> <span class="desc">entry chunk 586 kB → <b>35,4 kB</b> nhờ manualChunks recharts; <code>tsc -b</code> 0 lỗi, vite build sạch</span></span></li>
             <li><span class="bullet">▪</span><span><b>REST API:</b> <span class="desc"><code>/api/comments</code> giới hạn 1..500, body max 4096 ký tự, batch max 1000</span></span></li>
             <li><span class="bullet">▪</span><span><b>WebSocket crawl:</b> <span class="desc">rate-limit 3 lệnh/10s mỗi kết nối, 1 crawl slot toàn cục / 60s</span></span></li>
           </ul>
@@ -769,7 +769,7 @@ retention 168h cố định — không hạ xuống 24h</code>
         <div class="card tint-g">
           <h3 class="block-title">Đã hoàn thành</h3>
           <ul class="check">
-            <li><span class="ic ok">✓</span><span>Pipeline Lambda đầy đủ, 7 producers, 19 dịch vụ compose</span></li>
+            <li><span class="ic ok">✓</span><span>Pipeline Lambda đầy đủ, 7 producer (2 container + 5 script), 20 dịch vụ compose</span></li>
             <li><span class="ic ok">✓</span><span>NLP VN/EN verified trên dữ liệu thật + dataset 6.186 rows tự thu thập</span></li>
             <li><span class="ic ok">✓</span><span>Kafka SCRAM + ES auth + dashboard hardening, 44/44 regression</span></li>
             <li><span class="ic ok">✓</span><span>Quy trình xác minh 103 agent, 24/25 claims, hợp đồng bảo mật thành luật</span></li>

@@ -279,7 +279,7 @@ card(s, 6.85, 4.15, 5.8, 2.6, title="Thông số Kafka", accent=BRAND,
 s = add_slide()
 kicker(s, "05 · Thiết kế hệ thống")
 title(s, "Kiến trúc Lambda: Speed + Batch layer trên 1 VM")
-cap(s, "\"Phân tán\" ở đây là phân tán theo thành phần kiến trúc (Kafka / Spark / HDFS) — vận hành trên 1 VM duy nhất qua docker-compose, 19 service (17 chạy mặc định + 2 theo profile).")
+cap(s, "\"Phân tán\" ở đây là phân tán theo thành phần kiến trúc (Kafka / Spark / HDFS) — vận hành trên 1 VM duy nhất qua docker-compose, 20 service (18 chạy mặc định + 2 theo profile).")
 rows = [
     ("INGESTION", [
         ("7 Producers", "script Python ngoài compose → topic social-media-topic", INK),
@@ -340,7 +340,7 @@ card(s, 6.85, 2.35, 5.8, 3.6, title="Hot storage — Elasticsearch 8.12.0", acce
      ]))
 txt(s, 0.7, 6.2, 12.0, 0.7,
     [[("Ghi chú thiết kế:", True, INK, FONT),
-      (" skeleton ban đầu đề xuất HBase — dự án không sử dụng; lưu trữ 2 cấp HDFS + ES đủ cho cả batch lẫn serving, với đúng 7 named volumes trong compose.", False, INK_DIM, FONT)]],
+      (" skeleton ban đầu đề xuất HBase — dự án không sử dụng; lưu trữ 2 cấp HDFS + ES đủ cho cả batch lẫn serving, với 9 named volumes trong compose.", False, INK_DIM, FONT)]],
     size=13)
 
 # ===========================================================================
@@ -351,13 +351,13 @@ kicker(s, "07 · Tiền xử lý văn bản")
 title(s, "Tiền xử lý tiếng Việt — 4 bước trong pipeline thật")
 steps = [
     ("1", "Làm sạch & chuẩn hóa", "nlp/preprocess.py",
-     "18 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase", True),
+     "19 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase", True),
     ("2", "Dò ngôn ngữ", "language_router",
      "fastText lid.176 + heuristic dấu tiếng Việt · chuẩn hóa NFD chỉ làm khóa LRU cache — \"sản phẩm\"/\"san pham\" dùng chung cache — KHÔNG đưa vào mô hình", True),
     ("3", "Tách từ", "Spark Tokenizer",
-     "Tách theo khoảng trắng, lọc token < 2 ký tự · KHÔNG word-segmentation tiếng Việt — PhoBERT/XLM-R tự xử lý bằng tokenizer subword", True),
+     "Tách theo khoảng trắng, KHÔNG có minLength (min_len=2 thuộc preprocess.tokenize) · KHÔNG word-segmentation tiếng Việt — PhoBERT/XLM-R tự xử lý bằng tokenizer subword", True),
     ("4", "Loại stopword", "StopWordsRemover",
-     "~130 từ ASCII tiếng Anh (kể cả http/com/reddit) · chưa có danh sách stopword tiếng Việt — hạn chế thực tế, nêu thẳng", False),
+     "181 từ ASCII tiếng Anh của Spark (KHÔNG kể cả http/com/reddit) · chưa có danh sách stopword tiếng Việt — hạn chế thực tế, nêu thẳng", False),
 ]
 for i, (num, t, lib, d, done) in enumerate(steps):
     x = 0.7 + i * 3.09
@@ -392,7 +392,7 @@ title(s, "TF-IDF (batch Spark ML) vs PhoBERT (speed layer)")
 cap(s, "So sánh kiến trúc – vai trò: dự án chưa có số accuracy/F1 đo thực nào được commit, nên slide này so sánh phương pháp, không so sánh điểm số.")
 card(s, 0.7, 2.4, 5.6, 3.9, title="TF-IDF + Spark ML — batch layer", accent=POS, title_color=POS,
      items=bullets([
-         ("·", "HashingTF / CountVectorizer + IDF, 10.000 features"),
+         ("·", "HashingTF (numFeatures=10.000) / CountVectorizer (minDF=2, maxDF=0.95) + IDF"),
          ("·", "Tùy chọn ChiSqSelector (5000 features)"),
          ("·", "LogisticRegression (maxIter 50) / LinearSVC / NaiveBayes"),
          ("·", "Đánh giá accuracy split 80/20 seed 42, bài toán nhị phân POS/NEG"),
@@ -417,16 +417,16 @@ txt(s, 0.7, 6.5, 12.0, 0.6,
 # ===========================================================================
 s = add_slide()
 kicker(s, "09 · Hệ sinh thái công nghệ")
-title(s, "19 service trên 1 VM: toàn bộ hệ sinh thái big data")
+title(s, "20 service trên 1 VM: toàn bộ hệ sinh thái big data")
 tiles9 = [
     ("🔁", "Kafka stack 7.3.0", "zookeeper · kafka (SCRAM-SHA-512) · schema-registry", BRAND),
     ("⚡", "Spark 3.3.0", "master :8080/7077 · worker 2GB/2 cores · submit [profile]", BRAND),
     ("🗄️", "HDFS 3.2.1", "namenode :9870/9000 · datanode :9864 · 2 volumes", POS),
     ("🔎", "Elastic 8.12.0", "elasticsearch (auth bật) · kibana · es-provision [profile]", AMBER),
-    ("📈", "Monitoring", [[("Prometheus v2.51 (11 scrape jobs — exporter vắng: node-exporter/zookeeper/Kafka JMX) · Grafana 10.4 · Alertmanager · cadvisor", False, INK_FAINT, FONT), (" · 22/09: 6/11 target UP", False, AMBER, FONT)]], TEAL),
+    ("📈", "Monitoring", [[("Prometheus v2.51 (6 scrape job đang bật; kafka/node/spark-master/zookeeper đã comment trong prometheus.yml) · Grafana 10.4 · Alertmanager · cadvisor", False, INK_FAINT, FONT), (" · 22/09: 6/6 target UP", False, AMBER, FONT)]], TEAL),
     ("🧠", "sentiment-service", [[("FastAPI :8000 — PhoBERT / XLM-R ONNX / VADER", False, INK_FAINT, FONT), (" · 22/09: fallback NLP", False, AMBER, FONT)]], BRAND),
     ("🚨", "alerting-service", ":9101 — ngưỡng sentiment âm, webhook Slack/Discord/Telegram", NEG),
-    ("📊", "React dashboard", ":8008 — bind 127.0.0.1 · auth bearer mặc định bật", TEAL),
+    ("📊", "React dashboard", ":8008 — bind 127.0.0.1 · auth bearer theo compose, fail-closed khi thiếu token", TEAL),
 ]
 for i, (em, n, d, c) in enumerate(tiles9):
     x = 0.7 + (i % 4) * 3.09
@@ -438,9 +438,9 @@ for i, (em, n, d, c) in enumerate(tiles9):
     txt(s, x + 0.2, y + 0.98, 2.5, 0.6, d, size=9.5, color=INK_FAINT, align=PP_ALIGN.CENTER, line_spacing=1.1)
 txt(s, 0.7, 6.2, 12.0, 0.9,
     [[("Vận hành:", True, INK, FONT),
-      (" 7 named volumes duy nhất · network bigdata_network · prod overlay: spark-worker replicas 3, restart always; 7 producers là script Python ngoài compose, không phải container.", False, INK_DIM, FONT)],
+      (" 9 named volumes duy nhất · network bigdata_net · prod overlay: spark-worker replicas 3, restart always; 7 producers là script Python ngoài compose, không phải container.", False, INK_DIM, FONT)],
      [("Observability đang nợ (22/09):", True, AMBER, FONT),
-      (" node-exporter · zookeeper-exporter · kafka-jmx chưa vào compose → 6/11 target UP (đo live), mục tiêu 11/11.", False, INK_DIM, FONT)]],
+      (" node-exporter · zookeeper-exporter · kafka-jmx chưa vào compose → 4 job còn lại đã comment trong prometheus.yml, nên chỉ có 6 scrape job hoạt động (đo live 22/09: 6/6 target UP).", False, INK_DIM, FONT)]],
     size=12.5)
 
 # ===========================================================================
@@ -480,7 +480,7 @@ title(s, "Các thuật toán & phương pháp trong hệ thống")
 cap(s, "So sánh vai trò kiến trúc (ma trận 3×3 có thật trong code) — không có số accuracy/F1 đo thực nào được commit; giá trị \"0.85\" trong test là mock, không trích dẫn.")
 rows11 = [
     ("HashingTF + IDF × LogisticRegression", "Huấn luyện batch — đặc trưng 10.000 chiều", "ml_train_pipeline.py", "Sẵn sàng — chạy thủ công", AMBER),
-    ("CountVectorizer + IDF · HashingTF đơn (ngram 3)", "2 vectorizer thay thế trong ma trận so sánh", "ml_train_pipeline.py", "Sẵn sàng", NEU),
+    ("CountVectorizer (minDF=2, maxDF=0.95) + IDF · HashingTF đơn (ngram 3)", "2 vectorizer thay thế trong ma trận so sánh", "ml_train_pipeline.py", "Sẵn sàng", NEU),
     ("LinearSVC · NaiveBayes (multinomial)", "Mô hình dự phòng — chọn best theo validation accuracy", "ml_train_pipeline.py", "Sẵn sàng", NEU),
     ("PhoBERT (wonrax, pre-finetuned)", "Speed layer — tiếng Việt", "nlp/model_loader.py", "Đang phục vụ · 6/6 thủ công", POS),
     ("XLM-R ONNX int8", "Speed layer — tiếng Anh", "nlp/model_loader.py", "Đang phục vụ", POS),
@@ -567,7 +567,7 @@ card(s, 0.7, 4.4, 5.9, 2.5, title="Chất lượng phần mềm", accent=POS, ti
      items=bullets([
          ("✓", "**Coverage 83%** — thật trên `--cov=src` (22/09/2026 đo lại: 475 passed/483 collected); STATUS.md 20/09 ghi 469/453/74% — ghi kèm ngày đo"),
          ("✓", "**Integration 15/15** — live dashboard → fake ES + WS round-trip; security regression 44/44"),
-         ("✓", "**Frontend tối ưu:** bundle entry 586 kB → 33,5 kB"),
+         ("✓", "**Frontend tối ưu:** bundle entry 586 kB → 35,4 kB"),
      ]))
 card(s, 6.85, 4.4, 5.8, 2.5, title="Kiểm chứng độc lập", accent=TEAL, title_color=TEAL,
      items=bullets([
@@ -584,8 +584,8 @@ kicker(s, "14 · Trực quan hóa thời gian thực")
 title(s, "Dashboard: WebSocket 2 giây + cảnh báo đột biến cảm xúc")
 card(s, 0.7, 2.35, 6.0, 2.1, title="Thiết kế", accent=BRAND, title_color=BRAND,
      items=bullets([
-         ("▸", "**React :8008** — WS push 2s (KPI, biểu đồ, bình luận) không cần refresh; recharts, bundle 33,5 kB"),
-         ("▸", "**Bảo mật:** bind 127.0.0.1, auth bearer mặc định bật"),
+         ("▸", "**React :8008** — WS push 2s (KPI, biểu đồ, bình luận) không cần refresh; recharts, bundle 35,4 kB"),
+         ("▸", "**Bảo mật:** bind 127.0.0.1, auth bearer theo compose, fail-closed khi thiếu token"),
          ("▸", "**Anomaly:** Z-score rolling window 30 mẫu, cảnh báo |z| > 2,5 (negative_spike / positive_surge)"),
      ]))
 box(s, 0.7, 4.62, 6.0, 2.2, fill=None, line=BRAND, shape=MSO_SHAPE.ROUNDED_RECTANGLE)
@@ -593,7 +593,7 @@ txt(s, 1.0, 4.8, 5.4, 0.4, "Cảnh báo đột biến", size=15, color=BRAND, bo
 txt(s, 1.0, 5.25, 5.4, 1.5, bullets([
     ("▸", "**alerting-service :9101** — ngưỡng 30% negative trong cửa sổ 15 phút (compose: ALERT_WINDOW=900, NEG_THRESHOLD_PCT=30; mặc định code 25%/120s)"),
     ("▸", "**Webhook** Slack / Discord / Telegram · check 60s"),
-    ("▸", "**Observability:** Prometheus 11 scrape jobs (config) · Grafana provisioning · 9 alert rules (7 inactive + 2 firing = mirror của model fallback NLP)"),
+    ("▸", "**Observability:** Prometheus 6 scrape job đang bật (4 job còn lại đã comment) · Grafana provisioning · 9 alert rules (trạng thái runtime — kiểm tại /alerts)"),
 ]), size=12, line_spacing=1.1, space_after=6)
 # placeholder cho ảnh dashboard (Ảnh nằm trong deck — dùng image nếu có file)
 try:
