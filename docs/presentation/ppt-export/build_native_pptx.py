@@ -353,7 +353,7 @@ steps = [
     ("1", "Làm sạch & chuẩn hóa", "nlp/preprocess.py",
      "19 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase", True),
     ("2", "Dò ngôn ngữ", "language_router",
-     "fastText lid.176 + heuristic dấu tiếng Việt · chuẩn hóa NFD chỉ làm khóa LRU cache — \"sản phẩm\"/\"san pham\" dùng chung cache — KHÔNG đưa vào mô hình", True),
+     "heuristic dấu tiếng Việt (mặc định, chạy offline; fastText lid.176 chỉ dùng nếu cài và có model) · chuẩn hóa NFD chỉ làm khóa LRU cache — \"sản phẩm\"/\"san pham\" dùng chung cache — KHÔNG đưa vào mô hình", True),
     ("3", "Tách từ", "Spark Tokenizer",
      "Tách theo khoảng trắng, KHÔNG có minLength (min_len=2 thuộc preprocess.tokenize) · KHÔNG word-segmentation tiếng Việt — PhoBERT/XLM-R tự xử lý bằng tokenizer subword", True),
     ("4", "Loại stopword", "StopWordsRemover",
@@ -438,9 +438,9 @@ for i, (em, n, d, c) in enumerate(tiles9):
     txt(s, x + 0.2, y + 0.98, 2.5, 0.6, d, size=9.5, color=INK_FAINT, align=PP_ALIGN.CENTER, line_spacing=1.1)
 txt(s, 0.7, 6.2, 12.0, 0.9,
     [[("Vận hành:", True, INK, FONT),
-      (" 9 named volumes duy nhất · network bigdata_net · prod overlay: spark-worker replicas 3, restart always; 7 producers là script Python ngoài compose, không phải container.", False, INK_DIM, FONT)],
-     [("Observability đang nợ (22/09):", True, AMBER, FONT),
-      (" node-exporter · zookeeper-exporter · kafka-jmx chưa vào compose → 4 job còn lại đã comment trong prometheus.yml, nên chỉ có 6 scrape job hoạt động (đo live 22/09: 6/6 target UP).", False, INK_DIM, FONT)]],
+      (" 9 named volumes duy nhất · network bigdata_net · prod overlay: spark-worker replicas 3, restart always; 5 producers là script Python trên host, 2 (hn/rss) đã là container có restart policy + healthcheck.", False, INK_DIM, FONT)],
+     [("Observability (22/09):", True, AMBER, FONT),
+      (" 6 scrape job đang bật, đo live 6/6 target UP; 4 job của node-exporter · zookeeper-exporter · kafka-jmx và 1 job khác đã comment trong prometheus.yml — đây là lựa chọn cấu hình, không phải target đang hỏng.", False, INK_DIM, FONT)]],
     size=12.5)
 
 # ===========================================================================

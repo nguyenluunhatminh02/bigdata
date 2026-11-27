@@ -361,7 +361,7 @@
   <p><strong>DRY:</strong> cùng một bộ <code>nlp/preprocess.py</code> dùng chung cho cả Spark lẫn FastAPI service.</p>
   <div class="grid">
     <div><span class="num">1 · Làm sạch &amp; chuẩn hóa</span><span class="lbl">19 emoji → từ cảm xúc (😊→happy) · bỏ URL/@/# · ký tự đặc biệt → khoảng trắng (Unicode-safe) · GIỮ NGUYÊN dấu tiếng Việt · lowercase</span></div>
-    <div><span class="num">2 · Dò ngôn ngữ</span><span class="lbl">fastText lid.176 + heuristic dấu tiếng Việt · chuẩn hóa NFD chỉ làm khóa LRU cache — "sản phẩm"/"san pham" dùng chung cache — KHÔNG đưa vào mô hình</span></div>
+    <div><span class="num">2 · Dò ngôn ngữ</span><span class="lbl">heuristic dấu tiếng Việt (mặc định, chạy offline; fastText lid.176 chỉ dùng nếu cài và có model) · chuẩn hóa NFD chỉ làm khóa LRU cache — "sản phẩm"/"san pham" dùng chung cache — KHÔNG đưa vào mô hình</span></div>
     <div><span class="num">3 · Tách từ</span><span class="lbl">Spark Tokenizer — tách theo khoảng trắng, lọc token &lt; 2 ký tự · KHÔNG word-segmentation — PhoBERT/XLM-R tự xử lý subword</span></div>
     <div><span class="num">4 · Loại stopword</span><span class="lbl">StopWordsRemover — 183 từ ASCII tiếng Anh (kể cả http/com/reddit) · chưa có stopword tiếng Việt — hạn chế thực tế, nêu thẳng</span></div>
   </div>

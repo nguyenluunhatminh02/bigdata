@@ -50,7 +50,7 @@ SLIDES = [
     ),
     (
         "Tiền xử lý tiếng Việt — 4 bước",
-        "1. Làm sạch/chuẩn hóa (19 emoji, bỏ URL/@/#, Unicode-safe, giữ dấu). 2. Dò ngôn ngữ (fastText + heuristic, NFD chỉ cho cache). "
+        "1. Làm sạch/chuẩn hóa (19 emoji, bỏ URL/@/#, Unicode-safe, giữ dấu). 2. Dò ngôn ngữ (heuristic dấu VN mặc định; fastText lid.176 chỉ nếu có model, NFD chỉ cho cache). "
         "3. Tách từ (Spark Tokenizer, subword — không cần word-segmentation). 4. Loại stopword (181 từ EN của Spark, chưa có VN — nêu thẳng). "
         "VN: PhoBERT · EN: XLM-R ONNX int8 fallback VADER · Khác: NEUTRAL.",
     ),
